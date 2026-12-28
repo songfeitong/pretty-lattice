@@ -200,6 +200,76 @@ def test_degenerate_polyhedron_centers_are_skipped_without_warning(
     assert "warnings" not in scene
 
 
+def test_polyhedron_faces_are_translation_invariant_and_closed_manifold() -> None:
+    center = [2.0, 0.0, 2.0]
+    relative_ligands = [
+        [-1.0, -1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, -1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [1.0, 1.0, 1.0],
+        [-1.0, 0.0, 1.0002],
+    ]
+    original_positions = [
+        center,
+        *([center[axis] + delta[axis] for axis in range(3)] for delta in relative_ligands),
+    ]
+    periodic_shift = [12.0, 0.0, 0.0]
+    shifted_positions = [
+        [position[axis] + periodic_shift[axis] for axis in range(3)]
+        for position in original_positions
+    ]
+
+    original_faces = polyhedra_module._polyhedron_faces_from_positions(original_positions)
+    shifted_faces = polyhedra_module._polyhedron_faces_from_positions(shifted_positions)
+
+    assert original_faces == shifted_faces
+    assert _edge_incidence_counts(original_faces) == {2}
+    assert _edge_incidence_counts(shifted_faces) == {2}
+    assert polyhedra_module._is_closed_oriented_manifold(original_faces)
+    assert polyhedra_module._is_closed_oriented_manifold(shifted_faces)
+
+
+def test_polyhedron_faces_fall_back_to_convex_hull_when_merge_is_not_manifold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cube_positions = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+        [0.0, 1.0, 1.0],
+        [1.0, 1.0, 1.0],
+    ]
+    monkeypatch.setattr(
+        polyhedra_module,
+        "_merge_coplanar_hull_faces",
+        lambda _positions, _triangles: [[0, 1, 2]],
+    )
+
+    faces = polyhedra_module._polyhedron_faces_from_positions(cube_positions)
+
+    assert len(faces) == 12
+    assert _edge_incidence_counts(faces) == {2}
+    assert polyhedra_module._is_closed_oriented_manifold(faces)
+
+
+def _edge_incidence_counts(faces: list[list[int]]) -> set[int]:
+    counts: dict[tuple[int, int], int] = {}
+    for face in faces:
+        for index in range(3):
+            start = face[index]
+            end = face[(index + 1) % 3]
+            edge = (start, end) if start < end else (end, start)
+            counts[edge] = counts.get(edge, 0) + 1
+    return set(counts.values())
+
+
 def _face_coordinate_keys(
     positions: list[list[float]],
     faces: list[list[int]],

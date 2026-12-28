@@ -8,6 +8,7 @@ from pymatgen.core import Structure
 
 import pretty_lattice.structures.connectivity as connectivity_module
 import pretty_lattice.structures.polyhedra as polyhedra_module
+from pretty_lattice.structures.neighbors import NeighborAnalysisError
 from pretty_lattice.structures.normalization import normalize_structure_for_preview
 from pretty_lattice.structures.periodic_images import (
     atom_record_to_spec,
@@ -42,9 +43,9 @@ from pretty_lattice.structures.warning_policy import suppress_third_party_struct
 ConnectivityMode = Literal["auto", "always", "never"]
 
 # Only catch expected third-party numerical/geometry/analysis errors (including
-# QhullError < RuntimeError and LinAlgError < ValueError); let internal bugs
-# such as KeyError or TypeError surface loudly.
-_ANALYSIS_FAILURE_ERRORS = (ValueError, RuntimeError, ArithmeticError)
+# NeighborAnalysisError from the pymatgen analyzer boundary, QhullError < RuntimeError,
+# and LinAlgError < ValueError); let internal bugs such as KeyError or TypeError surface loudly.
+_ANALYSIS_FAILURE_ERRORS = (NeighborAnalysisError, ValueError, RuntimeError, ArithmeticError)
 
 
 @dataclass(frozen=True)

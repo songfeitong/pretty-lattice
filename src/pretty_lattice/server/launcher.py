@@ -74,17 +74,33 @@ def display_url(host: str, port: int) -> str:
 
 
 def connect_host(host: str) -> str:
-    if host in _LOCALHOST_ALIASES:
-        return LOCALHOST_DISPLAY_HOST
+    if host == "0.0.0.0":
+        return "127.0.0.1"
+    if host == "::":
+        return "::1"
     return host
 
 
+def probe_host_for_socket(sock: socket.socket, fallback_host: str) -> str:
+    """Return the concrete IP address to probe for a pre-bound listening socket."""
+    getsockname = getattr(sock, "getsockname", None)
+    if callable(getsockname):
+        try:
+            sockname = getsockname()
+        except OSError:
+            sockname = None
+        if isinstance(sockname, tuple) and sockname and isinstance(sockname[0], str):
+            return connect_host(sockname[0])
+    return connect_host(fallback_host)
+
+
 def wait_for_server(host: str, port: int, timeout_seconds: float = 30.0) -> bool:
+    probe_host = connect_host(host)
     deadline = time.monotonic() + timeout_seconds
 
     while time.monotonic() < deadline:
         try:
-            with socket.create_connection((host, port), timeout=0.2):
+            with socket.create_connection((probe_host, port), timeout=0.2):
                 return True
         except OSError:
             time.sleep(0.05)
@@ -198,19 +214,23 @@ def _run_reload_server(
     *,
     host: str,
     port: int,
+    sock: socket.socket,
     log_options: dict[str, object],
 ) -> None:
     import uvicorn
+    from uvicorn.supervisors import ChangeReload
 
+    config = uvicorn.Config(
+        "pretty_lattice.server.app:create_app",
+        host=host,
+        port=port,
+        factory=True,
+        reload=True,
+        **log_options,
+    )
+    server = uvicorn.Server(config)
     try:
-        uvicorn.run(
-            "pretty_lattice.server.app:create_app",
-            host=host,
-            port=port,
-            factory=True,
-            reload=True,
-            **log_options,
-        )
+        ChangeReload(config, target=server.run, sockets=[sock]).run()
     except KeyboardInterrupt:
         pass
 
@@ -229,22 +249,22 @@ def run_gui(
         fallback_to_available_port=fallback_to_available_port,
     )
     url = display_url(host, selected_port)
-    probe_host = connect_host(host)
+    probe_host = probe_host_for_socket(sock, host)
     log_options = uvicorn_log_options(verbose)
-
-    if reload:
-        # Uvicorn's reloader spawns a subprocess that re-binds host:port itself.
-        sock.close()
-        print_startup_banner(url)
-        if not no_open:
-            start_browser_opener(url, probe_host, selected_port)
-        _run_reload_server(host=host, port=selected_port, log_options=log_options)
-        return
 
     try:
         print_startup_banner(url)
         if not no_open:
             start_browser_opener(url, probe_host, selected_port)
+
+        if reload:
+            _run_reload_server(
+                host=host,
+                port=selected_port,
+                sock=sock,
+                log_options=log_options,
+            )
+            return
 
         from pretty_lattice.server.app import create_app
 

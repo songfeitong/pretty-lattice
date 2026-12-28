@@ -211,7 +211,7 @@ def parse_bond_cutoff_overrides(value: str | None) -> dict[str, BondCutoffRange]
 
     try:
         payload = json.loads(value)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, ValueError) as exc:
         raise InvalidBondCutoffOverridesError(
             "Bond cutoff overrides must be a JSON object."
         ) from exc
@@ -238,8 +238,13 @@ def parse_bond_cutoff_overrides(value: str | None) -> dict[str, BondCutoffRange]
             raise InvalidBondCutoffOverridesError(
                 f"Bond cutoff for '{family_key}' must use numeric bounds."
             )
-        numeric_minimum = float(minimum)
-        numeric_maximum = float(maximum)
+        try:
+            numeric_minimum = float(minimum)
+            numeric_maximum = float(maximum)
+        except (ValueError, OverflowError) as exc:
+            raise InvalidBondCutoffOverridesError(
+                f"Bond cutoff for '{family_key}' must satisfy 0 <= min < max."
+            ) from exc
         if (
             not math.isfinite(numeric_minimum)
             or not math.isfinite(numeric_maximum)

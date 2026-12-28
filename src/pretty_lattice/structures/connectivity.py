@@ -9,6 +9,7 @@ from pymatgen.core import Structure
 from pretty_lattice.structures.contract import BOND_FAMILY_KEY_SEPARATOR
 from pretty_lattice.structures.neighbors import (
     NeighborRecord,
+    bounded_search_structure,
     cutoff_override_neighbor_records_by_site,
     enforce_neighbor_search_cost,
     neighbor_analyzer_for_bond_algorithm,
@@ -351,17 +352,23 @@ def _base_neighbor_records_by_site(
     if neighbor_analyzer is None:
         return vesta_neighbor_records_by_site(structure, sites=sites, limits=limits)
 
+    initial_radius = neighbor_analyzer_search_radius(neighbor_analyzer)
     enforce_neighbor_search_cost(
         structure,
-        neighbor_analyzer_search_radius(neighbor_analyzer),
+        initial_radius,
         custom_cutoffs=False,
+        limits=limits,
+    )
+    guarded_structure = bounded_search_structure(
+        structure,
+        initial_radius=initial_radius,
         limits=limits,
     )
     return [
         neighbor_records_for_site(
             neighbor_analyzer=neighbor_analyzer,
             site_index=site_index,
-            structure=structure,
+            structure=guarded_structure,
         )
         for site_index in range(len(structure))
     ]
@@ -446,8 +453,13 @@ def _normalize_cutoff_overrides(
             elements[1],
             element_order=element_order,
         )
-        minimum = float(cutoff_range["min"])
-        maximum = float(cutoff_range["max"])
+        try:
+            minimum = float(cutoff_range["min"])
+            maximum = float(cutoff_range["max"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidBondCutoffOverridesError(
+                f"Bond cutoff for '{supplied_key}' must satisfy 0 <= min < max."
+            ) from exc
         if (
             not math.isfinite(minimum)
             or not math.isfinite(maximum)

@@ -108,6 +108,33 @@ describe("scene API", () => {
     }
   });
 
+  test("forwards includeConnectivity for true, false, and omitted values", async () => {
+    const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, _init?: RequestInit) => {
+        urls.push(String(input));
+        return mockSceneJsonResponse();
+      },
+      { preconnect: originalFetch.preconnect },
+    );
+
+    try {
+      const file = new File(["data_NaCl"], "NaCl.cif", { type: "chemical/x-cif" });
+      await uploadStructurePreview(file, { includeConnectivity: true });
+      await uploadStructurePreview(file, { includeConnectivity: false });
+      await uploadStructurePreview(file, { includeConnectivity: undefined });
+
+      expect(urls).toEqual([
+        "/api/structure-preview?includeConnectivity=true",
+        "/api/structure-preview?includeConnectivity=false",
+        "/api/structure-preview",
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   test("syncs built-in and custom bond search error codes from scene_contract.json", () => {
     expect(PREVIEW_LIMIT_ERROR_CODES.bondSearchTooExpensive).toBe("bond-search-too-expensive");
     expect(PREVIEW_LIMIT_ERROR_CODES.bondCutoffSearchTooExpensive).toBe(

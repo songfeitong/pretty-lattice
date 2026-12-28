@@ -274,7 +274,9 @@ function previewEndpointForOptions(options: { bondAlgorithm?: BondAlgorithm; inc
   if (options.bondAlgorithm) {
     params.set("bondAlgorithm", options.bondAlgorithm);
   }
-  if (options.includeConnectivity) params.set("includeConnectivity", "true");
+  if (options.includeConnectivity !== undefined) {
+    params.set("includeConnectivity", String(options.includeConnectivity));
+  }
 
   const query = params.toString();
   if (!query) {

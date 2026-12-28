@@ -21,6 +21,7 @@ from pretty_lattice.structures.schema import (
 
 # Allowance for multipart framing and structured JSON cutoff overrides beyond the file payload.
 MAX_MULTIPART_OVERHEAD_BYTES = 1 * 1024 * 1024
+_UNIQUE_MULTIPART_FIELDS = frozenset({"file", "filename", "bondCutoffOverrides", "metadata"})
 
 router = APIRouter()
 
@@ -110,11 +111,23 @@ async def _extract_multipart_upload(
         request,
         max_bytes=MAX_STRUCTURE_UPLOAD_BYTES + MAX_MULTIPART_OVERHEAD_BYTES,
     )
-    header_prefix = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode(
-        "latin-1", errors="ignore"
-    )
+    if "\r" in content_type or "\n" in content_type:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Malformed multipart structure upload."},
+        )
+    try:
+        header_prefix = (
+            f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
+        )
+    except UnicodeEncodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Malformed multipart structure upload."},
+        ) from exc
+
     message = BytesParser(policy=default_email_policy).parsebytes(header_prefix + raw_body)
-    if not message.is_multipart():
+    if not message.is_multipart() or message.defects:
         raise HTTPException(
             status_code=400,
             detail={"message": "Malformed multipart structure upload."},
@@ -125,9 +138,24 @@ async def _extract_multipart_upload(
     explicit_filename: str | None = None
     form_cutoff_overrides: str | None = None
     metadata_raw: str | None = None
+    seen_fields: set[str] = set()
 
     for part in message.iter_parts():
+        if part.defects:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Malformed multipart structure upload."},
+            )
         field_name = part.get_param("name", header="content-disposition")
+        if isinstance(field_name, str) and field_name in _UNIQUE_MULTIPART_FIELDS:
+            if field_name in seen_fields:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": f"Multipart upload contains duplicate '{field_name}' parts."
+                    },
+                )
+            seen_fields.add(field_name)
         raw_part = part.get_payload(decode=True)
         part_bytes = raw_part if isinstance(raw_part, bytes) else b""
         if field_name == "file":

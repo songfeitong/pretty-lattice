@@ -327,6 +327,7 @@ def test_custom_family_cutoff_range_is_inclusive_and_cannot_add_a_new_family() -
         ('{"Sr|O": {"min": 3, "max": 2}}', "0 <= min < max"),
         ('{"Sr|O": {"min": 0, "max": NaN}}', "0 <= min < max"),
         ('{"Sr|O": {"min": 0, "max": Infinity}}', "0 <= min < max"),
+        (f'{{"Sr|O": {{"min": 0, "max": {10**400}}}}}', "0 <= min < max"),
     ],
 )
 def test_parse_bond_cutoff_overrides_rejects_malformed_inputs(
@@ -754,6 +755,80 @@ def test_empty_bond_result_is_not_a_warning(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert scene["bonds"] == []
     assert "warnings" not in scene
+
+
+def test_custom_family_cutoff_max_boundary_includes_float_rounding_edge() -> None:
+    # In an 8 Å cubic cell, 2.74 - 2.0 rounds to 0.7400000000000002, causing raw
+    # get_neighbor_list(0.74) to drop the bond unless the query radius includes tolerance.
+    structure = Structure(
+        Lattice.cubic(8.0),
+        ["H", "H"],
+        [[2.0, 4.0, 4.0], [2.74, 4.0, 4.0]],
+        coords_are_cartesian=True,
+    )
+    assert structure.get_distance(0, 1) > 0.74
+    assert len(structure.get_neighbor_list(0.74)[0]) == 0
+
+    scene = build_scene_response(
+        structure,
+        bond_algorithm="minimum-distance",
+        bond_cutoff_overrides={"H|H": {"min": 0.0, "max": 0.74}},
+    )
+
+    assert len(scene["bonds"]) == 1
+    assert scene["bonds"][0]["length"] == pytest.approx(0.74)
+
+
+@pytest.mark.parametrize(
+    "structure",
+    [
+        Structure(
+            Lattice.cubic(5.6),
+            [{"Na": 0.6, "K": 0.4}, "Cl"],
+            [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
+        ),
+        Structure(
+            Lattice.cubic(5.0),
+            ["Og", "Og"],
+            [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
+        ),
+    ],
+    ids=["disordered-Na0.6K0.4Cl", "missing-radius-Og"],
+)
+def test_crystal_nn_incompatible_structures_degrade_by_default_and_fail_recalculation(
+    structure: Structure,
+) -> None:
+    default_scene = build_scene_response(structure, bond_algorithm="crystal-nn")
+
+    assert default_scene["atoms"]
+    assert default_scene["bonds"] == []
+    assert default_scene["warnings"][0]["code"] == "bond-analysis-failed"
+
+    with pytest.raises(CustomBondRecalculationError, match="CrystalNN"):
+        build_scene_response(
+            structure,
+            bond_algorithm="crystal-nn",
+            include_connectivity=True,
+        )
+
+
+def test_crystal_nn_voronoi_expansion_on_vacuum_slab_trips_bond_search_limit() -> None:
+    slab = Structure(
+        Lattice.orthorhombic(4.0, 4.0, 32.0),
+        ["Cu"],
+        [[0.0, 0.0, 0.5]],
+    )
+
+    with pytest.raises(PreviewLimitExceeded, match="Periodic neighbor search") as exc_info:
+        build_scene_spec(
+            slab,
+            options=SceneBuildOptions(
+                bond_algorithm="crystal-nn",
+                limits=PreviewLimits(max_bond_search_candidates=90),
+            ),
+        )
+
+    assert exc_info.value.code == "bond-search-too-expensive"
 
 
 def test_scene_build_options_supports_custom_and_disabled_limits() -> None:

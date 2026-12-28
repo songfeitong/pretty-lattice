@@ -7,7 +7,9 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 WEB_ROOT = PROJECT_ROOT / "web"
@@ -152,17 +154,62 @@ def publish_release_artifacts(staging_dir: Path, dist_dir: Path) -> list[Path]:
     return published
 
 
+WHEEL_SCENE_CONTRACT = "pretty_lattice/structures/scene_contract.json"
+SDIST_SCENE_CONTRACT_SUFFIX = "/src/pretty_lattice/structures/scene_contract.json"
+
+
+class _AssetReferenceParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.asset_paths: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for attr_name, value in attrs:
+            if attr_name not in {"src", "href"} or not value:
+                continue
+            normalized = _normalize_local_asset_reference(value)
+            if normalized is not None and normalized not in self.asset_paths:
+                self.asset_paths.append(normalized)
+
+
+def _normalize_local_asset_reference(value: str) -> str | None:
+    parsed = urlsplit(value.strip())
+    if parsed.scheme or parsed.netloc:
+        return None
+    path = parsed.path
+    if path.startswith("/assets/"):
+        return path.lstrip("/")
+    if path.startswith("./assets/"):
+        return path[2:]
+    if path.startswith("assets/"):
+        return path
+    return None
+
+
+def _extract_local_asset_references(index_html: str) -> list[str]:
+    parser = _AssetReferenceParser()
+    parser.feed(index_html)
+    return parser.asset_paths
+
+
 def verify_wheel_static_assets(wheel_path: Path) -> None:
     with zipfile.ZipFile(wheel_path) as wheel:
         names = set(wheel.namelist())
-
-    index_name = "pretty_lattice/web_static/index.html"
-    has_assets = any(name.startswith("pretty_lattice/web_static/assets/") for name in names)
-    missing: list[str] = []
-    if index_name not in names:
-        missing.append(index_name)
-    if not has_assets:
-        missing.append("pretty_lattice/web_static/assets/")
+        index_name = "pretty_lattice/web_static/index.html"
+        has_assets = any(name.startswith("pretty_lattice/web_static/assets/") for name in names)
+        missing: list[str] = []
+        if WHEEL_SCENE_CONTRACT not in names:
+            missing.append(WHEEL_SCENE_CONTRACT)
+        if index_name not in names:
+            missing.append(index_name)
+        if not has_assets:
+            missing.append("pretty_lattice/web_static/assets/")
+        if index_name in names:
+            index_html = wheel.read(index_name).decode("utf-8")
+            for asset_rel in _extract_local_asset_references(index_html):
+                expected = f"pretty_lattice/web_static/{asset_rel}"
+                if expected not in names:
+                    missing.append(expected)
 
     if missing:
         lines = "\n".join(f"  - {name}" for name in missing)
@@ -173,18 +220,35 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
 
 def verify_sdist_static_assets(sdist_path: Path) -> None:
     with tarfile.open(sdist_path, "r:gz") as archive:
-        names = {member.name for member in archive.getmembers() if member.isfile()}
-
-    has_pyproject = any(name.endswith("/pyproject.toml") for name in names)
-    has_index = any(name.endswith("/src/pretty_lattice/web_static/index.html") for name in names)
-    has_assets = any("/src/pretty_lattice/web_static/assets/" in name for name in names)
-    missing: list[str] = []
-    if not has_pyproject:
-        missing.append("pyproject.toml")
-    if not has_index:
-        missing.append("src/pretty_lattice/web_static/index.html")
-    if not has_assets:
-        missing.append("src/pretty_lattice/web_static/assets/")
+        members_by_name = {
+            member.name: member for member in archive.getmembers() if member.isfile()
+        }
+        names = set(members_by_name)
+        has_pyproject = any(name.endswith("/pyproject.toml") for name in names)
+        has_scene_contract = any(name.endswith(SDIST_SCENE_CONTRACT_SUFFIX) for name in names)
+        index_entries = sorted(
+            name for name in names if name.endswith("/src/pretty_lattice/web_static/index.html")
+        )
+        has_assets = any("/src/pretty_lattice/web_static/assets/" in name for name in names)
+        missing: list[str] = []
+        if not has_pyproject:
+            missing.append("pyproject.toml")
+        if not has_scene_contract:
+            missing.append("src/pretty_lattice/structures/scene_contract.json")
+        if not index_entries:
+            missing.append("src/pretty_lattice/web_static/index.html")
+        if not has_assets:
+            missing.append("src/pretty_lattice/web_static/assets/")
+        if index_entries:
+            index_entry = index_entries[0]
+            extracted = archive.extractfile(members_by_name[index_entry])
+            if extracted is not None:
+                index_html = extracted.read().decode("utf-8")
+                static_prefix = index_entry.removesuffix("index.html")
+                for asset_rel in _extract_local_asset_references(index_html):
+                    expected = f"{static_prefix}{asset_rel}"
+                    if expected not in names:
+                        missing.append(f"src/pretty_lattice/web_static/{asset_rel}")
 
     if missing:
         lines = "\n".join(f"  - {name}" for name in missing)

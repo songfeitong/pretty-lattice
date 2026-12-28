@@ -19,6 +19,7 @@ from pretty_lattice.structures.periodic_images import (
 )
 from pretty_lattice.structures.preview_limits import (
     DEFAULT_PREVIEW_LIMITS,
+    PreviewLimitExceeded,
     PreviewLimits,
     enforce_bond_search_cost,
 )
@@ -31,6 +32,113 @@ from pretty_lattice.structures.schema import (
 # Cap subcell divisions per axis so encoded 3D bin indices always fit in signed int64.
 _MAX_SUBCELLS_PER_AXIS = 1_000_000
 _SQRT_3 = math.sqrt(3.0)
+BOND_CUTOFF_TOLERANCE = 1e-10
+
+# Pymatgen neighbor analyzers (e.g. CrystalNN) can raise AttributeError on disordered sites
+# or TypeError on elements without radii (e.g. Og); convert those at the third-party boundary.
+_PYMATGEN_ANALYZER_INCOMPATIBILITY_ERRORS = (
+    ValueError,
+    RuntimeError,
+    ArithmeticError,
+    AttributeError,
+    TypeError,
+    LookupError,
+)
+
+
+class NeighborAnalysisError(RuntimeError):
+    """Raised when a third-party neighbor analyzer cannot analyze a structure."""
+
+
+class _BoundedSearchStructure:
+    """Lightweight Structure proxy enforcing bond-search cost limits on expanded radii."""
+
+    def __init__(
+        self,
+        structure: Structure,
+        *,
+        limits: PreviewLimits,
+        initial_checked_radius: float,
+    ) -> None:
+        self._structure = structure
+        self._limits = limits
+        self._checked_radius = initial_checked_radius
+        self._cumulative_candidates = 0
+
+    @property
+    def __class__(self) -> type[Structure]:
+        return self._structure.__class__
+
+    def __len__(self) -> int:
+        return len(self._structure)
+
+    def __iter__(self):
+        return iter(self._structure)
+
+    def __getitem__(self, index):
+        return self._structure[index]
+
+    def __getattr__(self, name: str):
+        return getattr(self._structure, name)
+
+    def _enforce_radius(self, radius: float) -> None:
+        numeric_radius = float(radius)
+        if numeric_radius > self._checked_radius:
+            enforce_neighbor_search_cost(
+                self._structure,
+                numeric_radius,
+                custom_cutoffs=False,
+                limits=self._limits,
+            )
+            self._checked_radius = numeric_radius
+
+    def _record_candidates(self, count: int) -> None:
+        self._cumulative_candidates += max(0, count)
+        enforce_bond_search_cost(
+            self._cumulative_candidates,
+            custom_cutoffs=False,
+            limits=self._limits,
+        )
+
+    def get_sites_in_sphere(self, pt, r: float, *args, **kwargs):
+        self._enforce_radius(r)
+        sites = self._structure.get_sites_in_sphere(pt, r, *args, **kwargs)
+        # Exclude the center site itself when counting neighbor candidates.
+        self._record_candidates(len(sites) - 1)
+        return sites
+
+    def get_neighbors(self, site, r: float, *args, **kwargs):
+        self._enforce_radius(r)
+        neighbors = self._structure.get_neighbors(site, r, *args, **kwargs)
+        self._record_candidates(len(neighbors))
+        return neighbors
+
+    def get_all_neighbors(self, r: float, *args, **kwargs):
+        self._enforce_radius(r)
+        neighbors = self._structure.get_all_neighbors(r, *args, **kwargs)
+        self._record_candidates(sum(len(site_neighbors) for site_neighbors in neighbors))
+        return neighbors
+
+    def get_neighbor_list(self, r: float, *args, **kwargs):
+        self._enforce_radius(r)
+        neighbor_list = self._structure.get_neighbor_list(r, *args, **kwargs)
+        self._record_candidates(len(neighbor_list[0]))
+        return neighbor_list
+
+
+def bounded_search_structure(
+    structure: Structure,
+    *,
+    initial_radius: float,
+    limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
+) -> Structure:
+    if limits is None or type(structure) is _BoundedSearchStructure:
+        return structure
+    return _BoundedSearchStructure(  # type: ignore[return-value]
+        structure,
+        limits=limits,
+        initial_checked_radius=initial_radius,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,13 +209,26 @@ def neighbor_records_for_site(
     neighbor_analyzer: NeighborAnalyzer,
     site_index: int,
     structure: Structure,
+    limits: PreviewLimits | None = None,
 ) -> list[NeighborRecord]:
+    guarded_structure = (
+        bounded_search_structure(structure, initial_radius=0.0, limits=limits)
+        if limits is not None
+        else structure
+    )
+    try:
+        nn_info = neighbor_analyzer.get_nn_info(guarded_structure, site_index)
+    except PreviewLimitExceeded:
+        raise
+    except _PYMATGEN_ANALYZER_INCOMPATIBILITY_ERRORS as exc:
+        raise NeighborAnalysisError(str(exc)) from exc
+
     return [
         NeighborRecord(
             site_index=int(neighbor["site_index"]),
             image=normalize_image_offset(neighbor.get("image", CANONICAL_IMAGE_OFFSET)),
         )
-        for neighbor in neighbor_analyzer.get_nn_info(structure, site_index)
+        for neighbor in nn_info
     ]
 
 
@@ -170,9 +291,10 @@ def cutoff_override_neighbor_records_by_site(
     limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
 ) -> list[list[NeighborRecord]]:
     max_distance = max(cutoff_range["max"] for cutoff_range in cutoff_overrides.values())
+    query_distance = max_distance + BOND_CUTOFF_TOLERANCE
     center_indices, target_indices, images, distances = bounded_neighbor_list(
         structure,
-        max_distance,
+        query_distance,
         custom_cutoffs=True,
         limits=limits,
     )
@@ -193,8 +315,8 @@ def cutoff_override_neighbor_records_by_site(
         numeric_distance = float(distance)
         if (
             cutoff_range is None
-            or numeric_distance < cutoff_range["min"] - 1e-10
-            or numeric_distance > cutoff_range["max"] + 1e-10
+            or numeric_distance < cutoff_range["min"] - BOND_CUTOFF_TOLERANCE
+            or numeric_distance > cutoff_range["max"] + BOND_CUTOFF_TOLERANCE
         ):
             continue
         neighbors_by_site[int(center_index)].append(

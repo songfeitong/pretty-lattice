@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import io
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -71,18 +72,103 @@ def test_main_cleans_web_static_in_finally_when_build_fails(
     assert cleaned == ["cleaned"]
 
 
+def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
+    tmp_path: Path,
+) -> None:
+    build_release = _load_build_release_module()
+    index_html = (
+        b'<!doctype html><html><head>'
+        b'<link rel="stylesheet" href="/assets/app.css">'
+        b'<script type="module" src="./assets/index.js"></script>'
+        b"</head></html>"
+    )
+    valid_wheel = tmp_path / "pretty_lattice-0.2.0-py3-none-any.whl"
+    _write_zip(
+        valid_wheel,
+        {
+            "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    build_release.verify_wheel_static_assets(valid_wheel)
+
+    missing_contract = tmp_path / "missing-contract.whl"
+    _write_zip(
+        missing_contract,
+        {
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    with pytest.raises(SystemExit, match="scene_contract.json"):
+        build_release.verify_wheel_static_assets(missing_contract)
+
+    missing_js_bundle = tmp_path / "missing-js.whl"
+    _write_zip(
+        missing_js_bundle,
+        {
+            "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    with pytest.raises(SystemExit, match="pretty_lattice/web_static/assets/index.js"):
+        build_release.verify_wheel_static_assets(missing_js_bundle)
+
+
 def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -> None:
     build_release = _load_build_release_module()
+    index_html = (
+        b'<!doctype html><html><head>'
+        b'<link rel="stylesheet" href="/assets/app.css">'
+        b'<script type="module" src="/assets/index.js"></script>'
+        b"</head></html>"
+    )
     valid_sdist = tmp_path / "pretty_lattice-0.2.0.tar.gz"
     _write_tar_gz(
         valid_sdist,
         {
             "pretty_lattice-0.2.0/pyproject.toml": b"[project]\nname='pretty-lattice'\n",
-            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": b"<html/>",
+            "pretty_lattice-0.2.0/src/pretty_lattice/structures/scene_contract.json": (
+                b'{"version": 2}'
+            ),
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",
         },
     )
     build_release.verify_sdist_static_assets(valid_sdist)
+
+    missing_contract_sdist = tmp_path / "missing-contract.tar.gz"
+    _write_tar_gz(
+        missing_contract_sdist,
+        {
+            "pretty_lattice-0.2.0/pyproject.toml": b"[project]\nname='pretty-lattice'\n",
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    with pytest.raises(SystemExit, match="scene_contract.json"):
+        build_release.verify_sdist_static_assets(missing_contract_sdist)
+
+    missing_js_sdist = tmp_path / "missing-js.tar.gz"
+    _write_tar_gz(
+        missing_js_sdist,
+        {
+            "pretty_lattice-0.2.0/pyproject.toml": b"[project]\nname='pretty-lattice'\n",
+            "pretty_lattice-0.2.0/src/pretty_lattice/structures/scene_contract.json": (
+                b'{"version": 2}'
+            ),
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    with pytest.raises(SystemExit, match="src/pretty_lattice/web_static/assets/index.js"):
+        build_release.verify_sdist_static_assets(missing_js_sdist)
 
     incomplete_sdist = tmp_path / "incomplete.tar.gz"
     _write_tar_gz(
@@ -93,6 +179,12 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
     )
     with pytest.raises(SystemExit, match="Source distribution is missing required files"):
         build_release.verify_sdist_static_assets(incomplete_sdist)
+
+
+def _write_zip(path: Path, entries: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in entries.items():
+            archive.writestr(name, data)
 
 
 def _write_tar_gz(path: Path, entries: dict[str, bytes]) -> None:

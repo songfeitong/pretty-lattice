@@ -7,10 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from anyio import CapacityLimiter
-from fastapi import FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Match
+from starlette.types import Scope
 
 from pretty_lattice import __version__
 from pretty_lattice.server.cache import PREVIEW_TASK_CONCURRENCY, RecentStructureCache
@@ -80,6 +83,15 @@ def _is_api_path(path: str) -> bool:
     return normalized == "api" or normalized.startswith("api/")
 
 
+class _NonApiRoute(APIRoute):
+    """Exclude /api and /api/* at match time so unknown API methods return 404, not 405."""
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        if scope.get("type") == "http" and _is_api_path(str(scope.get("path", ""))):
+            return Match.NONE, {}
+        return super().matches(scope)
+
+
 def _mount_static_web(
     app: FastAPI,
     static_root: Path | None = None,
@@ -100,20 +112,22 @@ def _mount_static_web(
     if assets_root.is_dir():
         app.mount("/assets", StaticFiles(directory=assets_root), name="assets")
 
-    @app.get("/", include_in_schema=False)
+    spa_router = APIRouter(route_class=_NonApiRoute)
+
+    @spa_router.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(index_file)
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @spa_router.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str) -> FileResponse:
-        if _is_api_path(path):
-            raise HTTPException(status_code=404, detail="Not Found")
         static_file = _resolve_static_file(resolved_static_root, path)
         if static_file is not None:
             return FileResponse(static_file)
         if path == "favicon.ico":
             raise HTTPException(status_code=404)
         return FileResponse(index_file)
+
+    app.include_router(spa_router)
 
 
 def _resolve_static_root(
@@ -161,7 +175,9 @@ def _dev_static_candidates() -> list[Path]:
 
 
 def _mount_missing_web_page(app: FastAPI) -> None:
-    @app.get("/", include_in_schema=False)
+    fallback_router = APIRouter(route_class=_NonApiRoute)
+
+    @fallback_router.get("/", include_in_schema=False)
     def missing_web() -> HTMLResponse:
         return HTMLResponse(
             """
@@ -258,8 +274,8 @@ cd web && bun run dev</code>
             status_code=503,
         )
 
-    @app.get("/{path:path}", include_in_schema=False)
+    @fallback_router.get("/{path:path}", include_in_schema=False)
     def missing_web_fallback(path: str) -> HTMLResponse:
-        if _is_api_path(path):
-            raise HTTPException(status_code=404, detail="Not Found")
         return missing_web()
+
+    app.include_router(fallback_router)

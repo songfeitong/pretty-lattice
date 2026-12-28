@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Iterable
-from dataclasses import dataclass, field
 
 from pymatgen.core import Structure
 from scipy.spatial import ConvexHull, QhullError
@@ -27,14 +27,8 @@ from pretty_lattice.structures.visibility import (
 )
 
 PLANE_NORMAL_DOT_TOLERANCE = 1.0 - 1e-6
-PLANE_OFFSET_TOLERANCE = 1e-6
-
-
-@dataclass
-class _PlaneCluster:
-    normal: list[float]
-    offset: float
-    vertex_indices: set[int] = field(default_factory=set)
+PLANE_DISTANCE_TOLERANCE = 1e-5
+_DEGENERATE_AREA_TOLERANCE = 1e-12
 
 
 def build_polyhedra(
@@ -159,73 +153,302 @@ def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[
     if len(positions) < 4:
         return []
 
+    # Center coordinates locally so hull triangulation and plane tolerances are
+    # translation-invariant across periodic images.
+    centroid = _centroid(positions)
+    centered_positions = [_subtract(position, centroid) for position in positions]
+
     try:
-        hull_faces = ConvexHull(positions).simplices
+        hull_simplices = ConvexHull(centered_positions).simplices
     except (QhullError, ValueError):
         return []
 
-    return _merge_coplanar_hull_faces(positions, hull_faces)
+    hull_triangles = _outward_hull_triangles(centered_positions, hull_simplices)
+    if not hull_triangles:
+        return []
+
+    merged_faces = _merge_coplanar_hull_faces(centered_positions, hull_triangles)
+    if _is_closed_oriented_manifold(merged_faces):
+        return merged_faces
+    return hull_triangles
+
+
+def _outward_hull_triangles(
+    centered_positions: list[list[float]],
+    hull_simplices: Iterable[Iterable[int]],
+) -> list[list[int]]:
+    origin = [0.0, 0.0, 0.0]
+    triangles: list[list[int]] = []
+    for simplex in hull_simplices:
+        face_indices = [int(index) for index in simplex]
+        if len(set(face_indices)) != 3:
+            continue
+        oriented = _outward_oriented_face(
+            face_indices,
+            hull_centroid=origin,
+            positions=centered_positions,
+        )
+        face_positions = [centered_positions[index] for index in oriented]
+        if _triangle_area(face_positions) <= _DEGENERATE_AREA_TOLERANCE:
+            continue
+        triangles.append(oriented)
+    return triangles
 
 
 def _merge_coplanar_hull_faces(
-    positions: list[list[float]], hull_faces: Iterable[Iterable[int]]
+    centered_positions: list[list[float]],
+    hull_triangles: list[list[int]],
 ) -> list[list[int]]:
-    hull_centroid = _centroid(positions)
-    plane_clusters: list[_PlaneCluster] = []
+    origin = [0.0, 0.0, 0.0]
+    normals: list[list[float]] = []
+    offsets: list[float] = []
+    areas: list[float] = []
+    edge_to_triangles: dict[tuple[int, int], list[int]] = {}
 
-    for face in hull_faces:
-        face_indices = tuple(int(index) for index in face)
-        if len(set(face_indices)) != 3:
-            continue
-
-        face_positions = [positions[index] for index in face_indices]
-        plane = _outward_facet_plane(face_positions, hull_centroid=hull_centroid)
+    for triangle_index, triangle in enumerate(hull_triangles):
+        face_positions = [centered_positions[index] for index in triangle]
+        plane = _outward_facet_plane(face_positions, hull_centroid=origin)
         if plane is None:
-            continue
+            return []
         normal, offset = plane
+        normals.append(normal)
+        offsets.append(offset)
+        areas.append(_triangle_area(face_positions))
 
-        cluster = _find_matching_plane_cluster(plane_clusters, normal=normal, offset=offset)
-        if cluster is None:
-            plane_clusters.append(
-                _PlaneCluster(
-                    normal=normal,
-                    offset=offset,
-                    vertex_indices=set(face_indices),
-                )
-            )
-        else:
-            cluster.vertex_indices.update(face_indices)
+        for edge_index in range(3):
+            start = triangle[edge_index]
+            end = triangle[(edge_index + 1) % 3]
+            undirected_edge = (start, end) if start < end else (end, start)
+            edge_to_triangles.setdefault(undirected_edge, []).append(triangle_index)
 
+    # Seed connected components from largest facets first with coordinate tie-breakers
+    # so clustering is stable across vertex permutations and periodic shifts.
+    seed_order = sorted(
+        range(len(hull_triangles)),
+        key=lambda idx: (
+            -round(areas[idx], 8),
+            tuple(sorted(_position_key(centered_positions[v]) for v in hull_triangles[idx])),
+        ),
+    )
+
+    visited: set[int] = set()
     faces: list[list[int]] = []
-    seen_faces: set[tuple[int, int, int]] = set()
-    for cluster in plane_clusters:
-        vertex_indices = sorted(cluster.vertex_indices)
-        if len(vertex_indices) < 3:
+
+    for seed_index in seed_order:
+        if seed_index in visited:
             continue
 
-        ordered_indices = _ordered_coplanar_vertex_indices(
-            positions,
-            normal=cluster.normal,
-            vertex_indices=vertex_indices,
+        seed_normal = normals[seed_index]
+        seed_offset = offsets[seed_index]
+        seed_vertices = hull_triangles[seed_index]
+        component: list[int] = [seed_index]
+        visited.add(seed_index)
+        queue: deque[int] = deque([seed_index])
+
+        while queue:
+            current = queue.popleft()
+            current_triangle = hull_triangles[current]
+            for edge_index in range(3):
+                start = current_triangle[edge_index]
+                end = current_triangle[(edge_index + 1) % 3]
+                undirected_edge = (start, end) if start < end else (end, start)
+                for neighbor in edge_to_triangles.get(undirected_edge, ()):
+                    if neighbor in visited:
+                        continue
+                    if not _facets_are_coplanar(
+                        centered_positions=centered_positions,
+                        seed_normal=seed_normal,
+                        seed_offset=seed_offset,
+                        seed_vertices=seed_vertices,
+                        candidate_normal=normals[neighbor],
+                        candidate_offset=offsets[neighbor],
+                        candidate_vertices=hull_triangles[neighbor],
+                    ):
+                        continue
+                    visited.add(neighbor)
+                    component.append(neighbor)
+                    queue.append(neighbor)
+
+        if len(component) == 1:
+            faces.append(hull_triangles[seed_index])
+            continue
+
+        boundary_cycle = _cluster_boundary_cycle(
+            centered_positions=centered_positions,
+            triangles=[hull_triangles[idx] for idx in component],
         )
-        if len(ordered_indices) < 3:
-            continue
+        if boundary_cycle is None:
+            return []
 
-        anchor = ordered_indices[0]
-        for index in range(1, len(ordered_indices) - 1):
-            face_indices = _outward_oriented_face(
-                [anchor, ordered_indices[index], ordered_indices[index + 1]],
-                hull_centroid=hull_centroid,
-                positions=positions,
-            )
-            face_key = tuple(sorted(face_indices))
-            if face_key in seen_faces:
-                continue
-
-            seen_faces.add(face_key)
-            faces.append(face_indices)
+        triangulated = _triangulate_coplanar_cycle(
+            centered_positions=centered_positions,
+            cycle=boundary_cycle,
+            normal=seed_normal,
+        )
+        if triangulated is None:
+            return []
+        faces.extend(triangulated)
 
     return faces
+
+
+def _facets_are_coplanar(
+    *,
+    centered_positions: list[list[float]],
+    seed_normal: list[float],
+    seed_offset: float,
+    seed_vertices: list[int],
+    candidate_normal: list[float],
+    candidate_offset: float,
+    candidate_vertices: list[int],
+) -> bool:
+    if _dot(candidate_normal, seed_normal) <= PLANE_NORMAL_DOT_TOLERANCE:
+        return False
+    if any(
+        abs(_dot(seed_normal, centered_positions[vertex]) + seed_offset) > PLANE_DISTANCE_TOLERANCE
+        for vertex in candidate_vertices
+    ):
+        return False
+    if any(
+        abs(_dot(candidate_normal, centered_positions[vertex]) + candidate_offset)
+        > PLANE_DISTANCE_TOLERANCE
+        for vertex in seed_vertices
+    ):
+        return False
+    return True
+
+
+def _cluster_boundary_cycle(
+    *,
+    centered_positions: list[list[float]],
+    triangles: list[list[int]],
+) -> list[int] | None:
+    directed_edges: set[tuple[int, int]] = set()
+    for triangle in triangles:
+        for edge_index in range(3):
+            edge = (triangle[edge_index], triangle[(edge_index + 1) % 3])
+            if edge in directed_edges:
+                return None
+            directed_edges.add(edge)
+
+    boundary_edges = [
+        (start, end) for start, end in directed_edges if (end, start) not in directed_edges
+    ]
+    if len(boundary_edges) < 3:
+        return None
+
+    next_vertex: dict[int, int] = {}
+    in_degree: dict[int, int] = {}
+    for start, end in boundary_edges:
+        if start in next_vertex:
+            return None
+        next_vertex[start] = end
+        in_degree[end] = in_degree.get(end, 0) + 1
+
+    if len(in_degree) != len(next_vertex) or any(count != 1 for count in in_degree.values()):
+        return None
+
+    start_vertex = min(
+        next_vertex,
+        key=lambda vertex: _position_key(centered_positions[vertex]),
+    )
+    cycle: list[int] = []
+    current = start_vertex
+    while len(cycle) < len(boundary_edges):
+        cycle.append(current)
+        current = next_vertex[current]
+        if current == start_vertex:
+            break
+
+    if current != start_vertex or len(cycle) != len(boundary_edges):
+        return None
+    return cycle
+
+
+def _triangulate_coplanar_cycle(
+    *,
+    centered_positions: list[list[float]],
+    cycle: list[int],
+    normal: list[float],
+) -> list[list[int]] | None:
+    if len(cycle) < 3:
+        return None
+
+    # Canonical fan from the minimum-coordinate boundary vertex whenever all
+    # resulting triangles have positive outward area.
+    anchor = cycle[0]
+    fan_faces = [[anchor, cycle[index], cycle[index + 1]] for index in range(1, len(cycle) - 1)]
+    if all(
+        _oriented_area_along_normal(centered_positions, face, normal) > _DEGENERATE_AREA_TOLERANCE
+        for face in fan_faces
+    ):
+        return fan_faces
+
+    # Fall back to deterministic convex ear clipping when collinear boundary
+    # vertices make the anchor fan degenerate.
+    remaining = list(cycle)
+    clipped_faces: list[list[int]] = []
+    while len(remaining) > 3:
+        clipped = False
+        vertex_count = len(remaining)
+        for index in range(vertex_count):
+            prev_vertex = remaining[(index - 1) % vertex_count]
+            curr_vertex = remaining[index]
+            next_vertex = remaining[(index + 1) % vertex_count]
+            candidate = [prev_vertex, curr_vertex, next_vertex]
+            if (
+                _oriented_area_along_normal(centered_positions, candidate, normal)
+                > _DEGENERATE_AREA_TOLERANCE
+            ):
+                clipped_faces.append(candidate)
+                remaining.pop(index)
+                clipped = True
+                break
+        if not clipped:
+            return None
+
+    if (
+        _oriented_area_along_normal(centered_positions, remaining, normal)
+        <= _DEGENERATE_AREA_TOLERANCE
+    ):
+        return None
+    clipped_faces.append(remaining)
+    return clipped_faces
+
+
+def _is_closed_oriented_manifold(faces: list[list[int]]) -> bool:
+    if len(faces) < 4:
+        return False
+    directed_edges: set[tuple[int, int]] = set()
+    for face in faces:
+        if len(face) != 3 or len(set(face)) != 3:
+            return False
+        for edge_index in range(3):
+            edge = (face[edge_index], face[(edge_index + 1) % 3])
+            if edge in directed_edges:
+                return False
+            directed_edges.add(edge)
+    return all((end, start) in directed_edges for start, end in directed_edges)
+
+
+def _triangle_area(face_positions: list[list[float]]) -> float:
+    return 0.5 * _norm(
+        _cross(
+            _subtract(face_positions[1], face_positions[0]),
+            _subtract(face_positions[2], face_positions[0]),
+        )
+    )
+
+
+def _oriented_area_along_normal(
+    positions: list[list[float]],
+    face_indices: list[int],
+    normal: list[float],
+) -> float:
+    p0 = positions[face_indices[0]]
+    p1 = positions[face_indices[1]]
+    p2 = positions[face_indices[2]]
+    return 0.5 * _dot(_cross(_subtract(p1, p0), _subtract(p2, p0)), normal)
 
 
 def _outward_facet_plane(
@@ -247,94 +470,6 @@ def _outward_facet_plane(
         normal = [-value for value in normal]
     offset = -_dot(normal, face_positions[0])
     return normal, offset
-
-
-def _find_matching_plane_cluster(
-    clusters: list[_PlaneCluster],
-    *,
-    normal: list[float],
-    offset: float,
-) -> _PlaneCluster | None:
-    for cluster in clusters:
-        if (
-            _dot(normal, cluster.normal) > PLANE_NORMAL_DOT_TOLERANCE
-            and abs(offset - cluster.offset) < PLANE_OFFSET_TOLERANCE
-        ):
-            return cluster
-    return None
-
-
-def _ordered_coplanar_vertex_indices(
-    positions: list[list[float]],
-    *,
-    normal: list[float],
-    vertex_indices: list[int],
-) -> list[int]:
-    projected_vertices = _projected_coplanar_vertices(
-        positions,
-        normal=normal,
-        vertex_indices=vertex_indices,
-    )
-    ordered_indices = _projected_convex_hull_indices(projected_vertices)
-    if len(ordered_indices) < 3:
-        return []
-
-    minimum_index = min(
-        range(len(ordered_indices)),
-        key=lambda index: _position_key(positions[ordered_indices[index]]),
-    )
-    return ordered_indices[minimum_index:] + ordered_indices[:minimum_index]
-
-
-def _projected_coplanar_vertices(
-    positions: list[list[float]],
-    *,
-    normal: list[float],
-    vertex_indices: list[int],
-) -> list[tuple[float, float, int]]:
-    dropped_axis = max(range(3), key=lambda axis: abs(normal[axis]))
-    projected_axes = [axis for axis in range(3) if axis != dropped_axis]
-    unique_vertices: dict[tuple[float, float, float], tuple[float, float, int]] = {}
-
-    for index in vertex_indices:
-        position = positions[index]
-        unique_vertices.setdefault(
-            _position_key(position),
-            (position[projected_axes[0]], position[projected_axes[1]], index),
-        )
-
-    return sorted(unique_vertices.values(), key=lambda vertex: (vertex[0], vertex[1]))
-
-
-def _projected_convex_hull_indices(
-    projected_vertices: list[tuple[float, float, int]],
-) -> list[int]:
-    if len(projected_vertices) <= 1:
-        return [vertex[2] for vertex in projected_vertices]
-
-    lower: list[tuple[float, float, int]] = []
-    for vertex in projected_vertices:
-        while len(lower) >= 2 and _projected_cross(lower[-2], lower[-1], vertex) <= 1e-10:
-            lower.pop()
-        lower.append(vertex)
-
-    upper: list[tuple[float, float, int]] = []
-    for vertex in reversed(projected_vertices):
-        while len(upper) >= 2 and _projected_cross(upper[-2], upper[-1], vertex) <= 1e-10:
-            upper.pop()
-        upper.append(vertex)
-
-    return [vertex[2] for vertex in [*lower[:-1], *upper[:-1]]]
-
-
-def _projected_cross(
-    origin: tuple[float, float, int],
-    middle: tuple[float, float, int],
-    end: tuple[float, float, int],
-) -> float:
-    return (middle[0] - origin[0]) * (end[1] - origin[1]) - (
-        middle[1] - origin[1]
-    ) * (end[0] - origin[0])
 
 
 def _outward_oriented_face(

@@ -16,9 +16,13 @@ runner = CliRunner()
 
 
 class _FakeSocket:
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, host: str = "127.0.0.1") -> None:
         self.port = port
+        self.host = host
         self.closed = False
+
+    def getsockname(self) -> tuple[str, int]:
+        return (self.host, self.port)
 
     def close(self) -> None:
         self.closed = True
@@ -277,10 +281,10 @@ def test_display_url_and_connect_host_handle_wildcards_and_ipv6() -> None:
     assert launcher.display_url("2001:db8::1", 8765) == "http://[2001:db8::1]:8765/"
     assert launcher.display_url("192.168.1.5", 8765) == "http://192.168.1.5:8765/"
 
-    assert launcher.connect_host("0.0.0.0") == "localhost"
-    assert launcher.connect_host("::") == "localhost"
-    assert launcher.connect_host("127.0.0.1") == "localhost"
-    assert launcher.connect_host("::1") == "localhost"
+    assert launcher.connect_host("0.0.0.0") == "127.0.0.1"
+    assert launcher.connect_host("::") == "::1"
+    assert launcher.connect_host("127.0.0.1") == "127.0.0.1"
+    assert launcher.connect_host("::1") == "::1"
     assert launcher.connect_host("192.168.1.5") == "192.168.1.5"
 
 
@@ -331,7 +335,7 @@ def test_run_gui_verbose_enables_server_logs(monkeypatch) -> None:
 
 
 def test_run_gui_wildcard_host_opens_localhost(monkeypatch) -> None:
-    fake_sock = _FakeSocket(8765)
+    fake_sock = _FakeSocket(8765, host="0.0.0.0")
     opener_calls: list[tuple[str, str, int]] = []
 
     monkeypatch.setattr(
@@ -349,7 +353,85 @@ def test_run_gui_wildcard_host_opens_localhost(monkeypatch) -> None:
     result = runner.invoke(cli.app, ["--host", "0.0.0.0"])
 
     assert result.exit_code == 0
-    assert opener_calls == [("http://localhost:8765/", "localhost", 8765)]
+    assert opener_calls == [("http://localhost:8765/", "127.0.0.1", 8765)]
+
+
+def test_run_gui_reload_passes_prebound_socket_to_change_reload_and_closes_in_finally(
+    monkeypatch,
+) -> None:
+    import uvicorn
+    import uvicorn.supervisors
+
+    fake_sock = _FakeSocket(8765, host="::1")
+    reload_calls: list[dict[str, object]] = []
+    opener_calls: list[tuple[str, str, int]] = []
+
+    class FakeServer:
+        def __init__(self, config: object) -> None:
+            self.config = config
+
+        def run(self, sockets: list[object] | None = None) -> None:
+            pass
+
+    class FakeChangeReload:
+        def __init__(self, config: object, target: object, sockets: list[object]) -> None:
+            reload_calls.append(
+                {
+                    "config": config,
+                    "target": target,
+                    "sockets": sockets,
+                    "closed_before_run": fake_sock.closed,
+                }
+            )
+
+        def run(self) -> None:
+            assert fake_sock.closed is False
+
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(
+        launcher,
+        "start_browser_opener",
+        lambda url, host, port: opener_calls.append((url, host, port)),
+    )
+    monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(uvicorn.supervisors, "ChangeReload", FakeChangeReload)
+
+    result = runner.invoke(cli.app, ["--host", "localhost", "--reload"])
+
+    assert result.exit_code == 0
+    assert fake_sock.closed is True
+    assert opener_calls == [("http://localhost:8765/", "::1", 8765)]
+    assert len(reload_calls) == 1
+    assert reload_calls[0]["sockets"] == [fake_sock]
+    assert reload_calls[0]["closed_before_run"] is False
+    config = reload_calls[0]["config"]
+    assert isinstance(config, uvicorn.Config)
+    assert config.reload is True
+    assert config.factory is True
+
+
+def test_probe_host_for_socket_and_dual_stack_wait_for_server_isolate_address_families() -> None:
+    ipv4_wildcard = _FakeSocket(8765, host="0.0.0.0")
+    ipv6_wildcard = _FakeSocket(8765, host="::")
+    ipv6_loopback = _FakeSocket(8765, host="::1")
+
+    assert launcher.probe_host_for_socket(ipv4_wildcard, "localhost") == "127.0.0.1"
+    assert launcher.probe_host_for_socket(ipv6_wildcard, "localhost") == "::1"
+    assert launcher.probe_host_for_socket(ipv6_loopback, "localhost") == "::1"
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as ipv4_server:
+        ipv4_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        ipv4_server.bind(("127.0.0.1", 0))
+        ipv4_server.listen()
+        port = int(ipv4_server.getsockname()[1])
+
+        assert launcher.wait_for_server("127.0.0.1", port, timeout_seconds=0.3) is True
+        # Probing ::1 on the same port must NOT connect to the unrelated IPv4 listener.
+        assert launcher.wait_for_server("::1", port, timeout_seconds=0.15) is False
 
 
 def test_run_gui_handles_keyboard_interrupt_without_traceback(monkeypatch) -> None:

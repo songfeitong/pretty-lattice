@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from pymatgen.core import Lattice, Structure
 
 import pretty_lattice.server.app as app_module
 import pretty_lattice.server.prewarm as prewarm_module
@@ -349,6 +350,135 @@ async def test_structure_preview_multipart_rejects_missing_file_and_oversized_fi
 
 
 @pytest.mark.anyio
+async def test_structure_preview_multipart_rejects_truncated_and_duplicate_parts() -> None:
+    payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
+    boundary = "test-boundary-123"
+    headers = {"content-type": f"multipart/form-data; boundary={boundary}"}
+
+    truncated_body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="SrTiO3.cif"\r\n'
+        "Content-Type: chemical/x-cif\r\n\r\n"
+    ).encode() + payload
+    truncated_overrides = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="SrTiO3.cif"\r\n'
+        "Content-Type: chemical/x-cif\r\n\r\n"
+    ).encode() + payload + (
+        f"\r\n--{boundary}\r\n"
+        'Content-Disposition: form-data; name="bondCutoffOverrides"\r\n\r\n'
+        '{"Sr|O":{"min":0,'
+    ).encode()
+    duplicate_file = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="SrTiO3.cif"\r\n'
+        "Content-Type: chemical/x-cif\r\n\r\n"
+    ).encode() + payload + (
+        f"\r\n--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="second.cif"\r\n'
+        "Content-Type: chemical/x-cif\r\n\r\n"
+    ).encode() + payload + f"\r\n--{boundary}--\r\n".encode()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        truncated_body_resp = await client.post(
+            "/api/structure-preview",
+            content=truncated_body,
+            headers=headers,
+        )
+        truncated_overrides_resp = await client.post(
+            "/api/structure-preview",
+            content=truncated_overrides,
+            headers=headers,
+        )
+        duplicate_file_resp = await client.post(
+            "/api/structure-preview",
+            content=duplicate_file,
+            headers=headers,
+        )
+
+    assert truncated_body_resp.status_code == 400
+    assert "Malformed multipart" in truncated_body_resp.json()["detail"]["message"]
+    assert truncated_overrides_resp.status_code == 400
+    assert "Malformed multipart" in truncated_overrides_resp.json()["detail"]["message"]
+    assert duplicate_file_resp.status_code == 400
+    assert "duplicate 'file'" in duplicate_file_resp.json()["detail"]["message"]
+
+
+@pytest.mark.anyio
+async def test_structure_preview_rejects_huge_json_integer_cutoff_override_with_400() -> None:
+    payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            "/api/structure-preview?bondAlgorithm=crystal-nn",
+            content=payload,
+            headers={
+                "x-pretty-lattice-filename": "SrTiO3.cif",
+                "x-pretty-lattice-bond-cutoff-overrides": f'{{"Sr|O":{{"min":0,"max":{10**400}}}}}',
+            },
+        )
+
+    assert response.status_code == 400
+    assert "0 <= min < max" in response.json()["detail"]["message"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("filename", "structure"),
+    [
+        (
+            "disordered.cif",
+            Structure(
+                Lattice.cubic(5.6),
+                [{"Na": 0.6, "K": 0.4}, "Cl"],
+                [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
+            ),
+        ),
+        (
+            "Og.cif",
+            Structure(
+                Lattice.cubic(5.0),
+                ["Og", "Og"],
+                [[0.0, 0.0, 0.0], [0.5, 0.5, 0.5]],
+            ),
+        ),
+    ],
+)
+async def test_structure_preview_handles_disordered_and_missing_radius_structures_without_500(
+    filename: str,
+    structure: Structure,
+) -> None:
+    payload = structure.to(fmt="cif").encode("utf-8")
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        default_response = await client.post(
+            "/api/structure-preview",
+            content=payload,
+            headers={"x-pretty-lattice-filename": filename},
+        )
+        explicit_response = await client.post(
+            "/api/structure-preview?includeConnectivity=true",
+            content=payload,
+            headers={"x-pretty-lattice-filename": filename},
+        )
+
+    assert default_response.status_code == 200
+    default_body = default_response.json()
+    assert default_body["atoms"]
+    assert default_body["bonds"] == []
+    assert default_body["warnings"][0]["code"] == "bond-analysis-failed"
+
+    assert explicit_response.status_code == 422
+    assert explicit_response.json()["detail"]["code"] == "bond-recalculation-failed"
+
+
+@pytest.mark.anyio
 async def test_structure_preview_upload_endpoint_rejects_invalid_family_cutoffs() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
@@ -577,6 +707,29 @@ async def test_missing_static_root_returns_actionable_page_and_json_404_for_unkn
         assert missing_api_response.json() == {"detail": "Not Found"}
         assert bare_api_response.status_code == 404
         assert bare_api_response.json() == {"detail": "Not Found"}
+
+
+@pytest.mark.anyio
+async def test_unknown_api_methods_return_404_while_known_api_route_wrong_method_returns_405(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>Pretty Lattice</title>")
+
+    for app in (
+        create_app(static_root=tmp_path, dev_static_fallback=False),
+        create_app(static_root=tmp_path / "missing", dev_static_fallback=False),
+    ):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            for method in ("GET", "POST", "HEAD", "OPTIONS"):
+                response = await client.request(method, "/api/missing")
+                assert response.status_code == 404, (method, response.status_code)
+
+            wrong_method = await client.get("/api/structure-preview")
+            assert wrong_method.status_code == 405
 
 
 @pytest.mark.anyio
