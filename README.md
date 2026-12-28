@@ -101,6 +101,10 @@ prl render SrTiO3.cif --spec fig.json -o fig.pdf
 prl schema
 ```
 
+Single-file renders automatically reuse a local Python worker and headless browser.
+The worker exits after five idle minutes. Use `prl worker status` to list workers,
+`prl worker stop` to drain and stop them, or `prl render --no-daemon` for an isolated run.
+
 For AI coding/research agents, see [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md).
 
 ## Examples

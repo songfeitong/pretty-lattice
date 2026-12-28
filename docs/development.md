@@ -41,6 +41,19 @@ The default `--backend auto` tries GPU rendering and retries with SwiftShader on
 on WebGL2 context creation failure. Both attempts share the browser timeout.
 Use `--backend software` to start with SwiftShader.
 
+Single-file renders start a local worker on demand. Use `prl worker status --json`
+to check its PID, backend, uptime, pending jobs and completed renders. Workers
+exit after 300 idle seconds by default. Set `PRETTY_LATTICE_WORKER_IDLE_SECONDS`
+to a positive number to change this. Set `PRETTY_LATTICE_RUNTIME_DIR` to a
+private directory (0700 on POSIX) to isolate state, especially in tests.
+`prl worker stop [--json]` drains and stops all workers in that directory.
+A worker accepts one active job and 16 waiting jobs. If it returns
+`worker-busy`, retry after the pending count drops.
+
+Use `prl render --no-daemon` for isolated CI jobs, or add `--verbose` to that
+command for browser and server logs. `prl render --batch MANIFEST.json` runs a
+single in-process session and closes it after the batch.
+
 CLI flags override the input FigureSpec. The output extension selects PNG, JPEG,
 PDF or a ZIP archive. For separate components, use `--no-combined --legend --axes
 -o figure.zip`. The archive uses `--format`, then the spec format, then PNG.

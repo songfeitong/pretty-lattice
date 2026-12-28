@@ -813,6 +813,7 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
         cli.app,
         [
             "render",
+            "--no-daemon",
             str(source),
             "--output",
             str(output),
@@ -923,6 +924,7 @@ def test_render_output_inference(tmp_path, render_calls, ext, options, fmt):
         cli.app,
         [
             "render",
+            "--no-daemon",
             str(FIXTURE_DIR / "SrTiO3.cif"),
             "-o",
             str(output),
@@ -962,7 +964,7 @@ def test_render_output_inference(tmp_path, render_calls, ext, options, fmt):
 def test_render_cli_rejects_invalid_input_before_discovery(
     monkeypatch, tmp_path, ext, options, expected
 ):
-    monkeypatch.setattr("pretty_lattice.render_engine.discover_browser", pytest.fail)
+    monkeypatch.setattr("pretty_lattice.render_client.discover_browser", pytest.fail)
     spec = tmp_path / "base.json"
     spec.write_text('{"export":{"background":"transparent"}}')
     args = [str(spec) if arg == "base" else arg for arg in options]
@@ -982,7 +984,7 @@ def test_render_cli_rejects_invalid_input_before_discovery(
 
 
 def test_render_refuses_input_aliases_and_colliding_outputs(tmp_path, monkeypatch):
-    monkeypatch.setattr("pretty_lattice.render_engine.discover_browser", pytest.fail)
+    monkeypatch.setattr("pretty_lattice.render_client.discover_browser", pytest.fail)
     source = tmp_path / "source.cif"
     source.write_text("original")
     alias = tmp_path / "alias.png"
@@ -1011,7 +1013,7 @@ def test_render_keyboard_interrupt_exits_130(monkeypatch, tmp_path):
     def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("pretty_lattice.render_engine.render_file", interrupt)
+    monkeypatch.setattr("pretty_lattice.render_client.render_file", interrupt)
     result = runner.invoke(cli.app, ["render", "file.cif", "-o", str(tmp_path / "out.png")])
     assert result.exit_code == 130
     assert result.stdout == "" and "interrupted" in result.stderr

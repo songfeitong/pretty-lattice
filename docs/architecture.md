@@ -36,7 +36,10 @@ Owns structure IO, crystallographic/materials analysis, `SceneSpec` generation, 
 - CLI (`cli.py` via `PrettyLatticeGroup`):
   - `prl [FILE] [--spec SPEC]` / `prl gui ...`: starts the local GUI (preloading `FILE` + `SPEC` via an ephemeral `/api/launch-session` token without adding UI chrome).
   - `prl inspect FILE [--json]`: fast Python-only structure summary, bond families, polyhedra, and view suggestions.
-  - `prl render FILE -o OUT [--spec SPEC]`: starts an ephemeral `127.0.0.1:0` server + headless Chromium hitting `/render#<token>`, which runs the exact shared export pipeline and `POST`s binary PNG/JPG/PDF/ZIP back for atomic publish (with automatic GPU → SwiftShader fallback).
+  - `prl render FILE -o OUT [--spec SPEC]` uses a detached worker by default. The lightweight client reads inputs, sends structure bytes, a basename and validated options over loopback, checks the binary result and atomically replaces each output. Only the client knows the destinations.
+  - `render_runtime.py` isolates workers by protocol, Python environment and sources, built web assets, browser, backend and idle timeout. A startup lock protects discovery and generation-owned state cleanup. Superseded workers drain independently and expire when idle.
+  - `render_worker.py` authenticates CLI requests on a dedicated loopback port. A bounded FIFO feeds one `RenderSession` with cached structures and scenes. Chromium uses a separate server and `/render#session=<sessionToken>`, with a fresh token for each result. The session replaces failed browsers and keeps SwiftShader fallback local to a job.
+  - `--no-daemon` runs the original one-shot renderer. `--batch` owns an in-process `RenderSession` for the whole manifest.
   - `prl schema`: prints the machine-readable `FigureSpec v1` JSON Schema.
 - Stack: Python 3.12+, `uv`, FastAPI, Uvicorn, Typer, Pydantic, `pymatgen-core`, NumPy, SciPy.
 

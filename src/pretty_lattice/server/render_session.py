@@ -5,20 +5,18 @@ import sys
 import threading
 from concurrent.futures import CancelledError
 from contextlib import ExitStack
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Self
 
+from pretty_lattice.render_protocol import Backend, RenderedFigure
 from pretty_lattice.server.render_cache import RenderCache
 from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
 from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
 
 if TYPE_CHECKING:
     from subprocess import Popen
-
-    from pretty_lattice.render_engine import Backend
 
 
 class SessionState(StrEnum):
@@ -28,14 +26,6 @@ class SessionState(StrEnum):
     RECOVERING = auto()
     DRAINING = auto()
     STOPPED = auto()
-
-
-@dataclass(frozen=True)
-class RenderedFigure:
-    result: RenderResult
-    backend: Backend
-    output_format: str
-    scene_warnings: list[dict]
 
 
 class RenderSession:
@@ -125,6 +115,7 @@ class RenderSession:
         zip_output: bool = False,
         fit: bool = False,
         include_resolved_spec: bool = False,
+        cancelled: threading.Event | None = None,
     ) -> RenderedFigure:
         """Render structure bytes using a validated, merged FigureSpec."""
         from pretty_lattice.render_engine import _scene_options
@@ -143,6 +134,7 @@ class RenderSession:
                 zip_output=zip_output,
                 fit_to_aspect=fit,
                 include_resolved_spec=include_resolved_spec,
+                cancelled=cancelled,
             )
             result, selected = self.render_job(job)
             return RenderedFigure(
@@ -195,6 +187,8 @@ class RenderSession:
         recycle = True
         try:
             self._check_open()
+            if job.cancelled is not None and job.cancelled.is_set():
+                raise CancelledError
             if self._process is not None and self._process.poll() is not None:
                 self._recycle()
             if self._process is None:

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
+import pretty_lattice.render_client as client
 import pretty_lattice.render_engine as engine
 from pretty_lattice.server import routes
 from pretty_lattice.server.app import create_app
@@ -193,15 +194,15 @@ def test_discovery_precedence(monkeypatch, tmp_path):
     for path in (explicit, env, system, fallback):
         path.touch(mode=0o700)
     monkeypatch.setenv("PRETTY_LATTICE_BROWSER", str(env))
-    monkeypatch.setattr(engine, "_system_browsers", lambda: [system])
-    monkeypatch.setattr(engine.shutil, "which", lambda _: str(fallback))
+    monkeypatch.setattr(client, "_system_browsers", lambda: [system])
+    monkeypatch.setattr(client.shutil, "which", lambda _: str(fallback))
     assert engine.discover_browser(explicit) == explicit
     assert engine.discover_browser() == env
     monkeypatch.delenv("PRETTY_LATTICE_BROWSER")
     assert engine.discover_browser() == system
     system.unlink()
     assert engine.discover_browser() == fallback
-    monkeypatch.setattr(engine.shutil, "which", lambda _: None)
+    monkeypatch.setattr(client.shutil, "which", lambda _: None)
     with pytest.raises(ValueError, match="--browser"):
         engine.discover_browser()
 

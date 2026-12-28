@@ -4,51 +4,14 @@ import json
 import secrets
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from threading import Event
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
-
-from pretty_lattice.figure_spec import parse_figure_spec
+from pretty_lattice.render_protocol import OUTPUT_TYPES as OUTPUT_TYPES
+from pretty_lattice.render_protocol import RenderError as RenderError
+from pretty_lattice.render_protocol import RenderMeta as RenderMeta
+from pretty_lattice.render_protocol import RenderResult
+from pretty_lattice.render_protocol import RenderWarning as RenderWarning
 from pretty_lattice.server.render_cache import SceneSnapshot
-
-OUTPUT_TYPES = {
-    "png": ("image/png", b"\x89PNG\r\n\x1a\n"),
-    "jpg": ("image/jpeg", b"\xff\xd8\xff"),
-    "pdf": ("application/pdf", b"%PDF-"),
-    "zip": ("application/zip", b"PK\x03\x04"),
-}
-
-
-class _RenderMessage(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
-
-
-class RenderError(_RenderMessage):
-    stage: Literal["init", "fetch", "resolve", "prepare", "render", "upload"]
-    message: str = Field(min_length=1)
-    code: str | None = None
-
-
-class RenderWarning(_RenderMessage):
-    code: str
-    path: str
-    message: str
-
-
-class RenderMeta(_RenderMessage):
-    fileName: str = Field(min_length=1)
-    mimeType: str
-    width: PositiveInt | None
-    height: PositiveInt | None
-    warnings: tuple[RenderWarning, ...]
-    webglRenderer: str | None
-    resolvedSpec: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class RenderResult:
-    data: bytes
-    meta: RenderMeta
 
 
 @dataclass(frozen=True)
@@ -58,6 +21,7 @@ class RenderJob:
     payload: bytes = field(repr=False)
     output_format: str
     include_resolved_spec: bool
+    cancelled: Event | None = field(default=None, repr=False)
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32), init=False, repr=False)
     _completion: Future[RenderResult | RenderError] = field(
         default_factory=Future, init=False, repr=False
@@ -75,6 +39,7 @@ class RenderJob:
         zip_output: bool = False,
         fit_to_aspect: bool = False,
         include_resolved_spec: bool = False,
+        cancelled: Event | None = None,
     ) -> RenderJob:
         payload = {
             "fileName": file_name,
@@ -97,23 +62,13 @@ class RenderJob:
             payload=encoded,
             output_format="zip" if zip_output else spec.get("export", {}).get("format", "png"),
             include_resolved_spec=include_resolved_spec,
+            cancelled=cancelled,
         )
 
     def validate_result(self, data: bytes, mime_type: str, raw_meta: bytes) -> RenderResult:
-        meta = RenderMeta.model_validate_json(raw_meta)
-        expected, magic = OUTPUT_TYPES[self.output_format]
-        if mime_type != expected or meta.mimeType != expected or not data.startswith(magic):
-            raise ValueError(f"Expected {expected} content type and file signature.")
-        for dimension in (meta.width, meta.height):
-            if (dimension is None) != (self.output_format == "zip"):
-                raise ValueError("Invalid dimensions for render output.")
-        if self.include_resolved_spec and meta.resolvedSpec is None:
-            raise ValueError("Missing resolvedSpec.")
-        if meta.resolvedSpec is not None:
-            if "version" not in meta.resolvedSpec:
-                raise ValueError("Missing resolvedSpec.version.")
-            parse_figure_spec(meta.resolvedSpec)
-        return RenderResult(data, meta)
+        return RenderResult.validate(
+            data, mime_type, raw_meta, self.output_format, self.include_resolved_spec
+        )
 
     def done(self) -> bool:
         return self._completion.done()

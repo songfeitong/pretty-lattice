@@ -11,6 +11,7 @@ from pymatgen.core import Lattice, Structure
 
 import pretty_lattice.server.app as app_module
 import pretty_lattice.server.prewarm as prewarm_module
+import pretty_lattice.server.static as static_module
 import pretty_lattice.structures.connectivity as connectivity_module
 from pretty_lattice import __version__
 from pretty_lattice.server.app import create_app, resolve_static_root
@@ -879,15 +880,15 @@ def test_resolve_static_root_ignores_untrusted_cwd_web_dist(
     fake_bundled.mkdir()
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(app_module.resources, "files", lambda _pkg: fake_bundled)
-    monkeypatch.setattr(app_module, "_dev_static_candidates", lambda: [])
+    monkeypatch.setattr(static_module.resources, "files", lambda _pkg: fake_bundled)
+    monkeypatch.setattr(static_module, "_dev_static_candidates", lambda: [])
 
     assert resolve_static_root(trusted_dev_fallback=True) is None
 
     # Even with real _dev_static_candidates, untrusted cwd/web/dist is never returned.
     monkeypatch.undo()
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(app_module.resources, "files", lambda _pkg: fake_bundled)
+    monkeypatch.setattr(static_module.resources, "files", lambda _pkg: fake_bundled)
     resolved = resolve_static_root(trusted_dev_fallback=True)
     assert resolved != untrusted_dist
     assert resolve_static_root(trusted_dev_fallback=False) is None

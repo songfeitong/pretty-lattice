@@ -399,6 +399,9 @@ def render(
     output: Annotated[
         Path | None, typer.Option("--output", "-o", help="PNG, JPG, PDF or ZIP path.")
     ] = None,
+    no_daemon: Annotated[
+        bool, typer.Option("--no-daemon", help="Render in this process without a worker.")
+    ] = False,
     batch: Annotated[
         Path | None, typer.Option("--batch", help="Render a JSON manifest in a shared browser.")
     ] = None,
@@ -439,7 +442,8 @@ def render(
     backend: Annotated[str, typer.Option(help="auto, gpu or software.")] = "auto",
     timeout: Annotated[float, typer.Option(help="Browser timeout in seconds.")] = 120,
     verbose: Annotated[
-        bool, typer.Option("--verbose", help="Show browser and server logs.")
+        bool,
+        typer.Option("--verbose", help="Show worker details or isolated browser and server logs."),
     ] = False,
 ) -> None:
     """Export a figure using the GUI renderer in a headless Chromium browser."""
@@ -448,10 +452,18 @@ def render(
 
     try:
         with redirect_stdout(sys.stderr):
-            from pretty_lattice.render_engine import render_batch, render_file
-
             if batch is not None:
-                shared = {"batch", "json_output", "browser", "backend", "timeout", "verbose"}
+                from pretty_lattice.render_engine import render_batch
+
+                shared = {
+                    "batch",
+                    "no_daemon",
+                    "json_output",
+                    "browser",
+                    "backend",
+                    "timeout",
+                    "verbose",
+                }
                 if any(
                     name not in shared and not _parameter_uses_default(ctx, name)
                     for name in ctx.params
@@ -490,6 +502,10 @@ def render(
                         components=_explicit(legend=legend, crystalAxes=axes),
                     ),
                 )
+                if no_daemon:
+                    from pretty_lattice.render_engine import render_file
+                else:
+                    from pretty_lattice.render_client import render_file
                 summary = render_file(
                     file,
                     output,
@@ -519,3 +535,46 @@ def render(
         typer.echo(f"Rendered {summary['totalJobs']} jobs ({summary['elapsedMs']} ms)", err=True)
     else:
         typer.echo(f"Rendered {output} ({summary['backend']}, {summary['elapsedMs']} ms)", err=True)
+
+
+worker = typer.Typer(help="Manage local render workers.", no_args_is_help=True)
+app.add_typer(worker, name="worker")
+WorkerJsonOption = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON.")]
+
+
+@worker.command("status")
+def worker_status(json_output: WorkerJsonOption = False) -> None:
+    """List running render workers."""
+    _manage_workers(False, json_output)
+
+
+@worker.command("stop")
+def worker_stop(json_output: WorkerJsonOption = False) -> None:
+    """Drain pending renders and stop all local workers."""
+    _manage_workers(True, json_output)
+
+
+def _manage_workers(stop: bool, json_output: bool) -> None:
+    from pretty_lattice.render_runtime import workers
+
+    try:
+        records = workers(stop=stop)
+    except (OSError, ValueError, RuntimeError) as exc:
+        typer.echo(f"Worker management failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    status = "stopped" if stop or not records else "running"
+    if json_output:
+        report = {"status": status, "workers": [] if stop else records}
+        if stop:
+            report["stopped"] = [row["pid"] for row in records]
+        typer.echo(json.dumps(report))
+    elif stop or not records:
+        typer.echo(f"Stopped {len(records)} worker(s)." if stop else "stopped")
+    else:
+        for row in records:
+            typer.echo(
+                f"{row['status']} PID {row['pid']} on port {row['port']} "
+                f"({row['backend']}, {row['browser']}) "
+                f"uptime {row['uptimeSeconds']:.1f}s, {row['jobsServed']} jobs, "
+                f"idle timeout {row['idleTimeoutSeconds']:g}s"
+            )

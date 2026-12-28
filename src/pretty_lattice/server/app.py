@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +20,7 @@ from pretty_lattice.server.launch_session import LaunchSession
 from pretty_lattice.server.prewarm import start_structure_preview_prewarm
 from pretty_lattice.server.render_job import RenderJob
 from pretty_lattice.server.routes import launch_session_router, render_router, router, worker_router
+from pretty_lattice.server.static import resolve_static_root
 
 if TYPE_CHECKING:
     from pretty_lattice.server.render_session import RenderSession
@@ -153,26 +153,6 @@ def _mount_static_web(
     app.include_router(spa_router)
 
 
-def resolve_static_root(
-    static_root: Path | None = None,
-    *,
-    trusted_dev_fallback: bool = True,
-) -> Path | None:
-    candidates: list[Path] = []
-    if static_root is not None:
-        candidates.append(static_root)
-
-    candidates.append(Path(str(resources.files("pretty_lattice") / "web_static")))
-    if trusted_dev_fallback:
-        candidates.extend(_dev_static_candidates())
-
-    for candidate in candidates:
-        if (candidate / "index.html").is_file() and (candidate / "assets").is_dir():
-            return candidate
-
-    return None
-
-
 def _resolve_static_root(
     static_root: Path | None = None,
     dev_static_fallback: bool = True,
@@ -188,18 +168,6 @@ def _resolve_static_file(static_root: Path, path: str) -> Path | None:
     if candidate.is_file():
         return candidate
     return None
-
-
-def _dev_static_candidates() -> list[Path]:
-    # Only trust web/dist inside the source checkout containing this package;
-    # never walk Path.cwd() or arbitrary ancestor directories.
-    current_file = Path(__file__).resolve()
-    if len(current_file.parents) <= 3:
-        return []
-    repo_root = current_file.parents[3]
-    if current_file.parents[2].name != "src" or not (repo_root / "pyproject.toml").is_file():
-        return []
-    return [repo_root / "web" / "dist"]
 
 
 def _mount_missing_web_page(app: FastAPI) -> None:

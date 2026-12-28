@@ -1,0 +1,423 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import Mock
+
+import httpx
+import pytest
+from starlette.requests import Request
+from typer.testing import CliRunner
+
+from pretty_lattice import cli
+from pretty_lattice import render_client as client
+from pretty_lattice import render_runtime as runtime
+from pretty_lattice import render_worker as worker
+from pretty_lattice.render_protocol import (
+    FRAME_HEADER,
+    MAX_ENVELOPE_BYTES,
+    OUTPUT_TYPES,
+    RenderedFigure,
+    RenderMeta,
+    RenderResult,
+    WorkerMeta,
+    pack,
+    unpack,
+)
+from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
+
+RUNNER = CliRunner()
+BROWSER = Path(sys.executable)
+BASE = "/api/worker"
+AUTH = {"Authorization": "Bearer test"}
+PNG = OUTPUT_TYPES["png"][1] + b"image"
+META = dict(
+    fileName="a.png",
+    mimeType="image/png",
+    width=250,
+    height=200,
+    warnings=(),
+    webglRenderer="test",
+    resolvedSpec={"version": 1},
+)
+OPTIONS = dict(
+    filename="a.cif",
+    spec={"export": {"format": "png"}},
+    strict=False,
+    fit=False,
+    zip_output=False,
+    include_resolved_spec=False,
+    timeout=15.0,
+)
+
+
+@pytest.fixture(autouse=True)
+def private_runtime(tmp_path, monkeypatch):
+    directory = tmp_path / "runtime"
+    monkeypatch.setenv("PRETTY_LATTICE_RUNTIME_DIR", str(directory))
+    monkeypatch.setenv(runtime.IDLE_ENV, "5")
+    yield directory
+    if directory.exists():
+        runtime.workers(stop=True)
+
+
+def eventually(predicate):
+    deadline = time.monotonic() + 8
+    while not predicate():
+        assert time.monotonic() < deadline
+        time.sleep(0.025)
+
+
+def command(name):
+    result = RUNNER.invoke(cli.app, ["worker", name, "--json"])
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def test_startup_race_and_cli_lifecycle(private_runtime, monkeypatch):
+    assert "worker" in RUNNER.invoke(cli.app, ["--help"]).stdout
+    assert command("status") == {"status": "stopped", "workers": []}
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "")
+    spawn = Mock(wraps=runtime._spawn)
+    monkeypatch.setattr(runtime, "_spawn", spawn)
+    barrier = threading.Barrier(3)
+
+    def start(_):
+        barrier.wait(timeout=5)
+        return runtime.ensure_worker(BROWSER, "gpu")
+
+    with ThreadPoolExecutor(3) as pool:
+        first, second, third = pool.map(start, range(3))
+    assert first == second == third
+    assert spawn.call_count == 1
+    [state] = private_runtime.glob("*.json")
+    if os.name != "nt":
+        assert private_runtime.stat().st_mode & 0o777 == 0o700
+        assert state.stat().st_mode & 0o777 == 0o600
+    assert runtime.health({**first, "cliToken": "wrong"}) is None
+    status = command("status")
+    assert status["status"] == "running" and first["cliToken"] not in str(status)
+    [info] = status["workers"]
+    assert info["pid"] == first["pid"] and info["port"] == first["port"]
+    assert info["uptimeSeconds"] >= 0 and info["jobsServed"] == 0
+    assert info["backend"] == "gpu" and info["browser"] == str(BROWSER)
+    assert info["idleTimeoutSeconds"] == 5
+    assert command("stop") == {"status": "stopped", "workers": [], "stopped": [first["pid"]]}
+    assert not state.exists() and not runtime._alive(first["pid"])
+    assert command("status")["status"] == "stopped"
+
+
+def test_idle_shutdown_ignores_status_probes(private_runtime, monkeypatch):
+    monkeypatch.setenv(runtime.IDLE_ENV, "0.5")
+    state = runtime.ensure_worker(BROWSER, "auto")
+    assert runtime.health(state)["idleTimeoutSeconds"] == 0.5
+    eventually(lambda: not runtime.health(state))
+    eventually(lambda: not runtime._alive(state["pid"]))
+    assert not list(private_runtime.glob("*.json"))
+
+
+def test_fingerprint_isolates_asset_browser_and_backend_changes(tmp_path, monkeypatch):
+    browser = tmp_path / "chrome"
+    browser.write_bytes(b"v1")
+    browser.chmod(0o700)
+    first = runtime.ensure_worker(browser, "auto")
+    browser.write_bytes(b"new version")
+    second = runtime.ensure_worker(browser, "auto")
+    assert first["pid"] != second["pid"] and len(runtime.workers()) == 2
+    assert runtime.fingerprint(browser, "gpu", 5.0) != second["fingerprint"]
+    assets = tmp_path / "web"
+    assets.mkdir()
+    monkeypatch.setattr(runtime, "resolve_static_root", lambda: assets)
+    asset = assets / "index.html"
+    asset.write_text("one")
+    before = runtime.fingerprint(browser, "auto", 5.0)
+    asset.write_text("two-plus")
+    assert before != runtime.fingerprint(browser, "auto", 5.0)
+
+
+def test_generation_cleanup_cannot_remove_successor():
+    path = runtime.runtime_dir() / "key.json"
+    path.write_text(
+        json.dumps(
+            dict(version=1, fingerprint="key", pid=1, port=2, generation="new", cliToken="token")
+        )
+    )
+    runtime.remove_state(path, "old")
+    assert path.exists()
+    runtime.remove_state(path, "new")
+    assert not path.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+def test_refuse_public_or_symlink_runtime(private_runtime, tmp_path):
+    private_runtime.mkdir()
+    private_runtime.chmod(0o755)
+    with pytest.raises(ValueError, match="private"):
+        runtime.runtime_dir()
+    private_runtime.rmdir()
+    private_runtime.symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="private"):
+        runtime.runtime_dir()
+    private_runtime.unlink()
+
+
+def message(data=b"cif", **changes):
+    return pack(json.dumps({**OPTIONS, **changes}).encode(), data)
+
+
+def control(render):
+    session = Mock(render_bytes=render, token="session")
+    return worker.Worker(session, {"cliToken": "test", "idleTimeoutSeconds": 0.5})
+
+
+def figure():
+    return RenderedFigure(RenderResult(PNG, RenderMeta(**META)), "gpu", "png", [])
+
+
+@pytest.mark.anyio
+async def test_control_auth_paths_and_size():
+    daemon = control(pytest.fail)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test"
+    ) as http:
+        for path in ("health", "render", "shutdown"):
+            for token in ("", "Bearer wrong", "Bearer session"):
+                method = "GET" if path == "health" else "POST"
+                result = await http.request(
+                    method, f"{BASE}/{path}", headers={"Authorization": token}
+                )
+                assert result.status_code == 403
+        assert (await http.get("/api/render-worker/next-job", headers=AUTH)).status_code == 404
+
+        async def post(body):
+            return await http.post(f"{BASE}/render", content=body, headers=AUTH)
+
+        for body in (
+            b'{"file":"/etc/passwd"}',
+            message(output="/some/file"),
+            message(path="secret"),
+            message(filename="../file"),
+            message(filename=r"C:\file"),
+            message(filename=".."),
+            message(spec={"unknown": 1}),
+            message(timeout=0),
+            message(strict=1),
+        ):
+            assert (await post(body)).status_code == 400
+        assert (await post(message(b"x" * (MAX_STRUCTURE_UPLOAD_BYTES + 1)))).status_code == 413
+        huge = FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_STRUCTURE_UPLOAD_BYTES + 1
+        result = await http.post(f"{BASE}/render", headers={**AUTH, "Content-Length": str(huge)})
+        assert result.status_code == 413
+        assert not daemon.draining and daemon.pending == 0
+
+
+async def wait_until(predicate):
+    async with asyncio.timeout(3):
+        while not predicate():
+            await asyncio.sleep(0.005)
+
+
+@pytest.mark.anyio
+async def test_fifo_busy_and_graceful_drain(monkeypatch):
+    monkeypatch.setattr(worker, "MAX_QUEUED", 2)
+    gate = threading.Event()
+    calls = []
+
+    def render(payload, **kwargs):
+        calls.append(payload)
+        assert gate.wait(5)
+        return figure()
+
+    daemon = control(render)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test", headers=AUTH
+    ) as http:
+        jobs = []
+        try:
+            for index in range(3):
+                jobs.append(
+                    asyncio.create_task(
+                        http.post(f"{BASE}/render", content=message(str(index).encode()))
+                    )
+                )
+                await wait_until(lambda index=index: daemon.pending == index + 1)
+            await wait_until(lambda: bool(calls))
+            daemon.last_used -= 10
+            assert not daemon.should_exit()
+            busy = await http.post(f"{BASE}/render", content=message())
+            assert busy.status_code == 503 and "worker-busy" in busy.text
+            assert calls == [b"0"]
+            assert (await http.post(f"{BASE}/shutdown")).status_code == 200
+            assert not daemon.should_exit()
+        finally:
+            gate.set()
+        for job in jobs:
+            result = await job
+            assert result.status_code == 200 and unpack(result.content)[1] == PNG
+        assert [b"0", b"1", b"2"] == calls
+        assert daemon.should_exit() and daemon.served == 3 and daemon.pending == 0
+        assert (await http.post(f"{BASE}/render", content=message())).status_code == 503
+
+
+@pytest.mark.anyio
+async def test_disconnect_cancels_queued_and_active_jobs():
+    calls = []
+
+    def render(payload, *, cancelled, **kwargs):
+        calls.append(payload)
+        if payload == b"active":
+            assert cancelled.wait(5)
+            raise RuntimeError("cancelled")
+        return figure()
+
+    daemon = control(render)
+
+    def send(data):
+        events = asyncio.Queue()
+        events.put_nowait({"type": "http.request", "body": message(data)})
+        request = Request({"type": "http", "headers": []}, receive=events.get)
+        return asyncio.create_task(daemon.render(request)), events
+
+    active, first = send(b"active")
+    await wait_until(lambda: bool(calls))
+    queued, second = send(b"queued")
+    await wait_until(lambda: daemon.pending == 2)
+    second.put_nowait({"type": "http.disconnect"})
+    assert (await queued).status_code == 499
+    first.put_nowait({"type": "http.disconnect"})
+    assert (await active).status_code == 499
+    following, _ = send(b"following")
+    assert (await following).status_code == 200
+    assert calls == [b"active", b"following"] and daemon.pending == 0
+
+
+def test_client_import_stays_lightweight():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from pretty_lattice import cli, render_client
+assert not set(sys.modules).intersection({
+    "fastapi", "uvicorn", "pymatgen", "numpy", "scipy", "pretty_lattice.render_engine"
+})
+""",
+        ],
+        check=True,
+    )
+
+
+def test_client_files_and_transport(tmp_path, monkeypatch):
+    source, base, output, recipe = [
+        tmp_path / name for name in ("a.cif", "in.json", "out.png", "out.json")
+    ]
+    source.write_bytes(b"structure")
+    base.write_text('{"camera":{"view":[1,1,1]}}')
+    output.write_bytes(b"previous")
+    recipe.write_bytes(b"previous")
+    monkeypatch.setattr(client, "ensure_worker", lambda *args: {"pid": 123})
+    meta = WorkerMeta(**META, backend="gpu", sceneWarnings=[])
+    response = pack(meta.model_dump_json().encode(), PNG)
+
+    def exchange(state, action, body, **kwargs):
+        assert action == "render"
+        raw, data = unpack(body)
+        assert data == b"structure" and str(tmp_path) not in raw.decode()
+        options = json.loads(raw)
+        assert options["filename"] == source.name
+        assert options["include_resolved_spec"] and options["strict"]
+        assert options["spec"]["camera"] == {"view": [1, 1, 1], "roll": 30}
+        return response
+
+    monkeypatch.setattr(client, "request", exchange)
+    args = [
+        "render",
+        str(source),
+        "--browser",
+        str(BROWSER),
+        "-o",
+        str(output),
+        "--spec",
+        str(base),
+        "--write-spec",
+        str(recipe),
+        "--strict",
+        "--roll",
+        "30",
+        "--json",
+    ]
+    for change in (
+        {"mimeType": "image/jpeg"},
+        {"height": None},
+        {"width": -1},
+        {"resolvedSpec": None},
+        {},
+    ):
+        raw = meta.model_copy(update=change).model_dump_json().encode()
+        response = pack(raw, PNG if change else b"bad")
+        result = RUNNER.invoke(cli.app, args)
+        assert result.exit_code == 1 and result.stdout == ""
+        assert recipe.read_bytes() == output.read_bytes() == b"previous"
+    response = pack(meta.model_dump_json().encode(), PNG)
+    result = RUNNER.invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["backend"] == "gpu"
+    assert output.read_bytes() == PNG and json.loads(recipe.read_text()) == {"version": 1}
+
+
+def test_no_daemon_bypasses_worker(tmp_path, monkeypatch):
+    from pretty_lattice import render_engine
+
+    monkeypatch.setattr(client, "ensure_worker", pytest.fail)
+    render = Mock(return_value={"warnings": [], "backend": "gpu", "elapsedMs": 1})
+    monkeypatch.setattr(render_engine, "render_file", render)
+    result = RUNNER.invoke(cli.app, ["render", "--no-daemon", "file.cif", "-o", "a.png"])
+    assert result.exit_code == 0 and render.call_count == 1
+
+
+@pytest.mark.parametrize("failure", [ConnectionRefusedError, runtime.WorkerStopping, RuntimeError])
+def test_only_retry_unaccepted_jobs(tmp_path, monkeypatch, failure):
+    startup = Mock(return_value={"pid": 123})
+    monkeypatch.setattr(client, "ensure_worker", startup)
+    response = pack(
+        WorkerMeta(**META, backend="gpu", sceneWarnings=[]).model_dump_json().encode(), PNG
+    )
+    submit = Mock(side_effect=[failure("worker error"), response])
+    monkeypatch.setattr(client, "request", submit)
+    output = tmp_path / "out.png"
+
+    def render():
+        client.render_file(Path(__file__), output, overrides={}, browser=BROWSER)
+
+    if failure is RuntimeError:
+        with pytest.raises(RuntimeError, match="worker error"):
+            render()
+        assert submit.call_count == 1 and not output.exists()
+    else:
+        render()
+        assert startup.call_count == submit.call_count == 2 and output.read_bytes() == PNG
+
+
+def test_startup_failure_and_oversize_never_submit(tmp_path, monkeypatch):
+    startup = Mock(side_effect=OSError("failed to start"))
+    monkeypatch.setattr(client, "ensure_worker", startup)
+    monkeypatch.setattr(client, "request", pytest.fail)
+    output = tmp_path / "a.png"
+    source = tmp_path / "in.cif"
+    source.write_bytes(b"x" * (MAX_STRUCTURE_UPLOAD_BYTES + 1))
+    with pytest.raises(ValueError, match="exceeds"):
+        client.render_file(source, output, overrides={}, browser=BROWSER)
+    startup.assert_not_called()
+    source.write_bytes(b"cif")
+    with pytest.raises(RuntimeError, match="--no-daemon"):
+        client.render_file(source, output, overrides={}, browser=BROWSER)
+    assert not output.exists()

@@ -11,6 +11,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from pretty_lattice.render_protocol import MAX_RENDER_BYTES, MAX_RENDER_META_BYTES
 from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
 from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
 from pretty_lattice.structures.preview_limits import (
@@ -36,8 +37,6 @@ router = APIRouter()
 launch_session_router = APIRouter()
 render_router = APIRouter(prefix="/render-job")
 worker_router = APIRouter(prefix="/render-worker")
-MAX_RENDER_BYTES = 64 * 1024 * 1024
-MAX_RENDER_META_BYTES = 4 * 1024 * 1024
 _MAX_PART_HEADERS = 8192
 
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
