@@ -13,6 +13,7 @@ dependencies = [
     "anyio>=4.0.0",
     "fastapi>=0.115.0",
     "numpy>=2.0.0",
+    "pydantic>=2.0.0",
     "pymatgen-core>=2026.5.18",
     "rich>=13.0.0",
     "scipy>=1.14.0",
