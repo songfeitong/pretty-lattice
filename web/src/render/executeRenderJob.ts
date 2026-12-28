@@ -1,0 +1,266 @@
+import type { SceneSpec } from "../api/scene";
+import { createFigureExportFiles } from "../export/figureExport";
+import { exportFileStem } from "../export/fileNames";
+import { prepareFigureExport } from "../export/prepareFigureExport";
+import type {
+  CreateFigureExportOptions,
+  FigureExportFile,
+} from "../export/types";
+import { createFigureExportZipBlob } from "../export/zipExport";
+import type { ExportFormat, FigureDocumentState } from "../model";
+import {
+  FigureSpecResolutionError,
+  resolveFigureSpec,
+  serializeFigureDocumentToSpec,
+  type FigureSpecInput,
+  type FigureSpecV1,
+  type FigureSpecWarning,
+} from "../model/figureSpecResolver";
+import { createCameraPoseSnapshot } from "../scene/cameraPose";
+import { computeCrystalCameraPose } from "../scene/crystalCamera";
+import {
+  getLastOffscreenWebGLRendererInfo,
+  resetLastOffscreenWebGLRendererInfo,
+} from "../scene/exportRenderer";
+
+export const RENDER_TOKEN_HEADER = "x-pretty-lattice-render-token";
+export const SESSION_TOKEN_HEADER = "x-pretty-lattice-session-token";
+
+export interface RenderJobPayload {
+  fileName: string;
+  sourceSha256: string;
+  scene: SceneSpec;
+  spec: FigureSpecInput | null;
+  strict?: boolean;
+  outputKind?: "single" | "zip";
+  fitToAspect?: boolean;
+  includeResolvedSpec?: boolean;
+}
+
+export interface RenderJobResultMeta {
+  fileName: string;
+  mimeType: string;
+  width: number | null;
+  height: number | null;
+  warnings: FigureSpecWarning[];
+  webglRenderer: string | null;
+  resolvedSpec?: FigureSpecV1;
+}
+
+export interface RenderJobErrorPayload {
+  stage: RenderJobStage;
+  message: string;
+  code?: string;
+}
+
+export type RenderJobStage =
+  | "init"
+  | "fetch"
+  | "resolve"
+  | "prepare"
+  | "render"
+  | "upload";
+
+export interface ExecuteRenderJobDependencies {
+  createExportFiles?: (
+    options: CreateFigureExportOptions,
+  ) => Promise<FigureExportFile[]>;
+  getWebGLRenderer?: () => string | null;
+  onStageChange?: (stage: RenderJobStage) => void;
+  resetWebGLRenderer?: () => void;
+}
+
+export interface ExecutedRenderJob {
+  blob: Blob;
+  meta: RenderJobResultMeta;
+}
+
+export class RenderJobStageError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "RenderJobStageError";
+    this.code = code;
+  }
+}
+
+export async function executeRenderJob(
+  job: RenderJobPayload,
+  deps: ExecuteRenderJobDependencies = {},
+): Promise<ExecutedRenderJob> {
+  const createExportFiles = deps.createExportFiles ?? createFigureExportFiles;
+  const getWebGLRenderer =
+    deps.getWebGLRenderer ?? getLastOffscreenWebGLRendererInfo;
+  const resetWebGLRenderer =
+    deps.resetWebGLRenderer ?? resetLastOffscreenWebGLRendererInfo;
+
+  // Clear per-job WebGL renderer metadata up front so 2D-only exports
+  // (e.g. legend-only) never inherit a previous job's GPU string.
+  resetWebGLRenderer();
+
+  deps.onStageChange?.("resolve");
+  const resolved = resolveFigureSpec(job.scene, job.spec, {
+    sourceSha256: job.sourceSha256,
+    strict: job.strict,
+  });
+
+  deps.onStageChange?.("prepare");
+  const pose = computeCrystalCameraPose(
+    job.scene.cell.vectors,
+    resolved.figure.camera,
+    1,
+  );
+  const cameraPose = createCameraPoseSnapshot(pose.quaternion);
+  const prepared = prepareFigureExport({
+    cameraPose,
+    fileName: job.fileName,
+    figure: resolved.figure,
+    fitToAspect: job.fitToAspect,
+    projection: {
+      pixelsPerProjectedUnit: null,
+      projectedSize: null,
+    },
+    scene: job.scene,
+    strictFonts: true,
+  });
+
+  deps.onStageChange?.("render");
+  const files = await createExportFiles(prepared.options);
+  if (files.length === 0) {
+    throw new RenderJobStageError(
+      "No export files were generated for this render job.",
+      "empty-export",
+    );
+  }
+
+  const webglRenderer = getWebGLRenderer();
+  const shouldPackZip = job.outputKind === "zip" || files.length > 1;
+  let outputBlob: Blob;
+  let outputFileName: string;
+  let mimeType: string;
+  let width: number | null;
+  let height: number | null;
+
+  if (shouldPackZip) {
+    const stem = exportFileStem(job.fileName);
+    outputBlob = await createFigureExportZipBlob(files, stem);
+    outputFileName = `${stem}.zip`;
+    mimeType = "application/zip";
+    width = null;
+    height = null;
+  } else {
+    const primaryFile = files[0]!;
+    outputBlob = primaryFile.blob;
+    outputFileName = primaryFile.fileName;
+    mimeType = mimeTypeForExportFormat(primaryFile.format);
+    width = primaryFile.width ?? prepared.settings.width;
+    height = primaryFile.height ?? prepared.settings.height;
+  }
+
+  const finalFigure: FigureDocumentState =
+    prepared.settings === resolved.figure.export
+      ? resolved.figure
+      : {
+          ...resolved.figure,
+          export: prepared.settings,
+        };
+
+  const meta: RenderJobResultMeta = {
+    fileName: outputFileName,
+    height,
+    mimeType,
+    ...(job.includeResolvedSpec
+      ? {
+          resolvedSpec: serializeFigureDocumentToSpec(finalFigure, {
+            sourceSha256: job.sourceSha256,
+          }),
+        }
+      : {}),
+    warnings: resolved.warnings,
+    webglRenderer,
+    width,
+  };
+
+  return {
+    blob: outputBlob,
+    meta,
+  };
+}
+
+export function buildRenderResultFormData(
+  blob: Blob,
+  meta: RenderJobResultMeta,
+): FormData {
+  const formData = new FormData();
+  formData.append("file", blob, meta.fileName);
+  formData.append("meta", JSON.stringify(meta));
+  return formData;
+}
+
+export function buildRenderJobErrorPayload(
+  stage: RenderJobStage,
+  error: unknown,
+): RenderJobErrorPayload {
+  const message =
+    error instanceof Error && error.message
+      ? error.message
+      : String(error || "Unknown render job error.");
+  // Three.js r171 requests WebGL2 only. Context loss after creation is not retryable.
+  if (
+    stage === "render" &&
+    (message === "Error creating WebGL context." ||
+      message === "Error creating WebGL context with your selected attributes.")
+  ) {
+    return { code: "webgl2-context-creation-failed", message, stage };
+  }
+  const code =
+    error instanceof FigureSpecResolutionError ||
+    error instanceof RenderJobStageError
+      ? error.code
+      : undefined;
+
+  return {
+    ...(code ? { code } : {}),
+    message,
+    stage,
+  };
+}
+
+export async function readErrorDetail(
+  response: Response,
+): Promise<string | null> {
+  try {
+    const body = (await response.json()) as {
+      detail?: string | { message?: string };
+      message?: string;
+    };
+    if (typeof body.detail === "string" && body.detail.trim()) {
+      return body.detail;
+    }
+    if (
+      typeof body.detail === "object" &&
+      body.detail !== null &&
+      typeof body.detail.message === "string" &&
+      body.detail.message.trim()
+    ) {
+      return body.detail.message;
+    }
+    if (typeof body.message === "string" && body.message.trim()) {
+      return body.message;
+    }
+  } catch {
+    // Fall back to HTTP status text.
+  }
+  return null;
+}
+
+function mimeTypeForExportFormat(format: ExportFormat): string {
+  if (format === "jpg") {
+    return "image/jpeg";
+  }
+  if (format === "pdf") {
+    return "application/pdf";
+  }
+  return "image/png";
+}

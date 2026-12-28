@@ -180,6 +180,10 @@ export function getLastOffscreenWebGLRendererInfo(): string | null {
   return lastOffscreenWebGLRendererInfo;
 }
 
+export function resetLastOffscreenWebGLRendererInfo(): void {
+  lastOffscreenWebGLRendererInfo = null;
+}
+
 function readWebGLRendererString(gl: THREE.WebGLRenderer | null | undefined): string | null {
   try {
     const context = gl?.getContext?.();
@@ -474,22 +478,20 @@ async function withPooledOffscreenRenderer<T>(
       gl: pooled.precreatedGl ?? configureOptions?.gl,
       onCreated: (createdState) => {
         pooled.rootState = createdState;
-        const rendererInfo = readWebGLRendererString(createdState.gl);
-        if (rendererInfo) {
-          lastOffscreenWebGLRendererInfo = rendererInfo;
-        }
+        lastOffscreenWebGLRendererInfo = readWebGLRendererString(createdState.gl);
         configureOptions?.onCreated?.(createdState);
       },
     });
     assertRendererContextAlive(pooled, pooled.rootState);
+    if (pooled.rootState?.scene) {
+      pooled.rootState.scene.fog = null;
+      pooled.rootState.scene.background = null;
+    }
 
     state = await renderIntoPooledRoot(pooled, element);
     assertRendererContextAlive(pooled, state);
 
-    const rendererInfo = readWebGLRendererString(state.gl);
-    if (rendererInfo) {
-      lastOffscreenWebGLRendererInfo = rendererInfo;
-    }
+    lastOffscreenWebGLRendererInfo = readWebGLRendererString(state.gl);
 
     const output = renderFrame(pooled, state);
     assertRendererContextAlive(pooled, state);
@@ -505,6 +507,11 @@ async function withPooledOffscreenRenderer<T>(
       } else {
         try {
           await renderIntoPooledRoot(pooled, null);
+          const cleanupState = state ?? pooled.rootState;
+          if (cleanupState?.scene) {
+            cleanupState.scene.fog = null;
+            cleanupState.scene.background = null;
+          }
           if (isRendererContextLost(pooled, state)) {
             disposePooledRendererEntry(pooled);
           }
@@ -522,6 +529,7 @@ export async function disposeOffscreenExportRenderer(): Promise<void> {
       disposePooledRendererEntry(pooledOffscreenRenderer);
     }
     disposePendingRenderers();
+    resetLastOffscreenWebGLRendererInfo();
   });
 }
 
@@ -621,6 +629,7 @@ export async function renderStructureRasterCanvas({
       (pooled, state) => {
         state.gl.setPixelRatio(1);
         state.gl.setSize(renderWidth, renderHeight, false);
+        state.gl.setScissorTest?.(false);
         state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
         applyCameraPoseSnapshot(
           state.camera,
@@ -869,6 +878,7 @@ export async function renderCrystalAxesRasterCanvas({
         state.scene.fog = null;
         state.gl.setPixelRatio(1);
         state.gl.setSize(renderCanvasSize, renderCanvasSize, false);
+        state.gl.setScissorTest?.(false);
         state.gl.setClearColor("#000000", 0);
         state.camera.position.set(...ORIENTATION_GIZMO_CAMERA_POSITION);
         state.camera.up.set(0, 1, 0);

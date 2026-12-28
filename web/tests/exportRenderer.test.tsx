@@ -3,12 +3,14 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { ReconcilerRoot, RootState } from "@react-three/fiber";
 import type { ReactNode } from "react";
 import { createRoot as createDomRoot, type Root as DomRoot } from "react-dom/client";
-import { OrthographicCamera, Quaternion, Scene } from "three";
+import { Color, Fog, OrthographicCamera, Quaternion, Scene } from "three";
 
 import { createCameraPoseSnapshot } from "../src/scene/cameraPose";
 import {
   disposeOffscreenExportRenderer,
+  getLastOffscreenWebGLRendererInfo,
   renderCrystalAxesRasterCanvas,
+  resetLastOffscreenWebGLRendererInfo,
   setOffscreenExportRendererRuntimeForTesting,
 } from "../src/scene/exportRenderer";
 
@@ -613,5 +615,79 @@ describe("offscreen export renderer pool (B1, B2, S1)", () => {
       "Simulated BatchedMesh.addGeometry failure",
     );
     expect(result.rootsAfterDispose).toBe(0);
+  });
+
+  test("resets WebGL renderer metadata and clears scene fog/background between pooled renders", async () => {
+    const getContextSpy = stubCanvas2D();
+    let activeScene: Scene | null = null;
+    const observedFogBeforeAdvance: Array<Fog | null> = [];
+    const observedBackgroundBeforeAdvance: Array<Color | null> = [];
+    const factory = createFakeR3fRootFactory({
+      onBeforeAdvance: () => {
+        observedFogBeforeAdvance.push((activeScene?.fog as Fog | null) ?? null);
+        observedBackgroundBeforeAdvance.push(
+          (activeScene?.background as Color | null) ?? null,
+        );
+      },
+    });
+    const wrappedCreateRoot: typeof factory.createRoot = (canvas) => {
+      const root = factory.createRoot(canvas);
+      const originalRender = root.render.bind(root);
+      return {
+        ...root,
+        render: (element) => {
+          const store = originalRender(element);
+          const state = store.getState();
+          activeScene = state.scene;
+          // Provide debug renderer info on the fake WebGL context.
+          state.gl.getContext = (() => ({
+            RENDERER: 0x1f01,
+            getExtension: (name: string) =>
+              name === "WEBGL_debug_renderer_info"
+                ? { UNMASKED_RENDERER_WEBGL: 0x9246 }
+                : null,
+            getParameter: (param: number) =>
+              param === 0x9246 ? "ANGLE (Pooled Test GPU)" : "WebGL",
+            isContextLost: () => factory.records[0]?.contextLost ?? false,
+          })) as unknown as typeof state.gl.getContext;
+          return store;
+        },
+      };
+    };
+
+    setOffscreenExportRendererRuntimeForTesting({
+      createRoot: wrappedCreateRoot,
+      extend: factory.extend as typeof import("@react-three/fiber").extend,
+    });
+
+    try {
+      const options = {
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: CUBIC_CELL,
+        showLabels: false,
+        size: 64,
+        supersampling: 1 as const,
+      };
+
+      await renderCrystalAxesRasterCanvas(options);
+      expect(getLastOffscreenWebGLRendererInfo()).toBe("ANGLE (Pooled Test GPU)");
+
+      // Simulate a 2D-only job resetting metadata before running without WebGL.
+      resetLastOffscreenWebGLRendererInfo();
+      expect(getLastOffscreenWebGLRendererInfo()).toBeNull();
+
+      // Simulate lingering scene fog/background left on the pooled Scene.
+      activeScene!.fog = new Fog("#ffffff", 1, 10);
+      activeScene!.background = new Color("#112233");
+
+      await renderCrystalAxesRasterCanvas({ ...options, size: 96 });
+      // Pooled root was reused, fog/background were cleared, and renderer info refreshed.
+      expect(factory.records).toHaveLength(1);
+      expect(observedFogBeforeAdvance).toEqual([null, null]);
+      expect(observedBackgroundBeforeAdvance).toEqual([null, null]);
+      expect(getLastOffscreenWebGLRendererInfo()).toBe("ANGLE (Pooled Test GPU)");
+    } finally {
+      getContextSpy.mockRestore();
+    }
   });
 });

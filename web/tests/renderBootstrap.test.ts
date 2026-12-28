@@ -6,8 +6,11 @@ import type {
   FigureExportFile,
 } from "../src/export/types";
 import {
+  executeRenderJob,
+  parseRenderHash,
   RENDER_TOKEN_HEADER,
   runRenderJob,
+  SESSION_TOKEN_HEADER,
   type RenderJobErrorPayload,
   type RenderJobPayload,
   type RenderJobResultMeta,
@@ -341,5 +344,95 @@ describe("render bootstrap (/render)", () => {
       hash: "#err-token-3",
     });
     expect(reportedErrors[2]!.code).toBe("webgl2-context-creation-failed");
+  });
+
+  test("parseRenderHash distinguishes one-shot tokens from #session=<token> worker mode", () => {
+    expect(parseRenderHash("")).toBeNull();
+    expect(parseRenderHash("#")).toBeNull();
+    expect(parseRenderHash("#session=")).toBeNull();
+    expect(parseRenderHash("#job-token-123")).toEqual({
+      mode: "one-shot",
+      token: "job-token-123",
+    });
+    expect(parseRenderHash("#session=sess-token-456")).toEqual({
+      mode: "worker",
+      sessionToken: "sess-token-456",
+    });
+    expect(parseRenderHash("#session=sess%2Ftoken%2B1")).toEqual({
+      mode: "worker",
+      sessionToken: "sess/token+1",
+    });
+  });
+
+  test("runRenderJob dispatches #session=<token> to persistent worker loop without calling one-shot endpoints", async () => {
+    const requestedUrls: string[] = [];
+    const sessionHeaders: Array<string | null> = [];
+    const disposeRenderer = mock(async () => {});
+
+    const fetchMock = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      sessionHeaders.push(new Headers(init?.headers).get(SESSION_TOKEN_HEADER));
+      if (url === "/api/render-worker/next-job") {
+        return new Response(JSON.stringify({ shutdown: true }), {
+          headers: { "content-type": "application/json" },
+          status: 200,
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const result = await runRenderJob({
+      disposeRenderer,
+      eventTarget: null,
+      fetchFn: fetchMock,
+      hash: "#session=worker-session-xyz",
+    });
+
+    expect(result).toBeNull();
+    expect(requestedUrls).toEqual(["/api/render-worker/next-job"]);
+    expect(sessionHeaders).toEqual(["worker-session-xyz"]);
+    expect(disposeRenderer).toHaveBeenCalledTimes(1);
+  });
+
+  test("executeRenderJob resets WebGL renderer metadata at the start of every job", async () => {
+    let activeWebGLRenderer: string | null = "ANGLE (Previous GPU)";
+    const resetWebGLRenderer = mock(() => {
+      activeWebGLRenderer = null;
+    });
+
+    const { meta } = await executeRenderJob(
+      {
+        fileName: "NaCl.cif",
+        scene: createMinimalScene(),
+        sourceSha256: "abc123",
+        spec: {
+          export: {
+            combineComponents: false,
+            components: {
+              crystalAxes: false,
+              legend: true,
+              structure: false,
+            },
+          },
+        },
+      },
+      {
+        createExportFiles: async () => [
+          {
+            blob: new Blob(["legend-2d"]),
+            fileName: "NaCl-legend.png",
+            format: "png",
+            height: 200,
+            width: 400,
+          },
+        ],
+        getWebGLRenderer: () => activeWebGLRenderer,
+        resetWebGLRenderer,
+      },
+    );
+
+    expect(resetWebGLRenderer).toHaveBeenCalledTimes(1);
+    expect(meta.webglRenderer).toBeNull();
   });
 });
