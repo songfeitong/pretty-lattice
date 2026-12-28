@@ -5,7 +5,7 @@ import {
   type ReconcilerRoot,
   type RootState,
 } from "@react-three/fiber";
-import { Component, type ReactNode, useLayoutEffect } from "react";
+import { Component, type ReactNode, useEffect } from "react";
 import * as THREE from "three";
 import { OrthographicCamera, Quaternion, Vector3 } from "three";
 
@@ -146,12 +146,17 @@ interface PooledOffscreenExportRenderer {
   contextLost: boolean;
   disposed: boolean;
   onContextLost: () => void;
+  precreatedGl: THREE.WebGLRenderer | null;
   root: ReconcilerRoot<HTMLCanvasElement>;
   rootState: RootState | null;
 }
 
 export interface OffscreenExportRendererRuntime {
   createRoot: (canvas: HTMLCanvasElement) => ReconcilerRoot<HTMLCanvasElement>;
+  createWebGLRenderer?: (
+    canvas: HTMLCanvasElement,
+    parameters: typeof EXPORT_RENDERER_PARAMETERS,
+  ) => THREE.WebGLRenderer;
   extend: typeof extend;
   renderTimeoutMs: number;
 }
@@ -175,6 +180,7 @@ export function setOffscreenExportRendererRuntimeForTesting(
   offscreenRendererRuntime = overrides
     ? {
         createRoot: overrides.createRoot ?? createRoot,
+        createWebGLRenderer: overrides.createWebGLRenderer,
         extend: overrides.extend ?? extend,
         renderTimeoutMs:
           overrides.renderTimeoutMs ?? DEFAULT_OFFSCREEN_RENDER_TIMEOUT_MS,
@@ -235,7 +241,7 @@ function disposePooledRendererEntry(entry: PooledOffscreenExportRenderer): void 
   pendingDisposalRenderers.delete(entry);
   entry.canvas.removeEventListener("webglcontextlost", entry.onContextLost);
 
-  const gl = entry.rootState?.gl;
+  const gl = entry.rootState?.gl ?? entry.precreatedGl;
   try {
     entry.root.unmount();
   } finally {
@@ -266,7 +272,31 @@ function getOrCreatePooledOffscreenRenderer(): PooledOffscreenExportRenderer {
   }
 
   const canvas = document.createElement("canvas");
-  const root = offscreenRendererRuntime.createRoot(canvas);
+  // Initialize WebGLRenderer before createRoot(canvas) when using real R3F so
+  // WebGL creation failures never leave an uninitialized entry stuck in R3F _roots.
+  let precreatedGl: THREE.WebGLRenderer | null = null;
+  if (offscreenRendererRuntime.createWebGLRenderer) {
+    precreatedGl = offscreenRendererRuntime.createWebGLRenderer(
+      canvas,
+      EXPORT_RENDERER_PARAMETERS,
+    );
+  } else if (offscreenRendererRuntime.createRoot === createRoot) {
+    precreatedGl = new THREE.WebGLRenderer({
+      canvas,
+      ...EXPORT_RENDERER_PARAMETERS,
+    });
+  }
+
+  let root: ReconcilerRoot<HTMLCanvasElement>;
+  try {
+    root = offscreenRendererRuntime.createRoot(canvas);
+  } catch (error) {
+    precreatedGl?.renderLists?.dispose?.();
+    precreatedGl?.dispose?.();
+    precreatedGl?.forceContextLoss?.();
+    throw error;
+  }
+
   const pooled: PooledOffscreenExportRenderer = {
     canvas,
     contextLost: false,
@@ -283,6 +313,7 @@ function getOrCreatePooledOffscreenRenderer(): PooledOffscreenExportRenderer {
         });
       }
     },
+    precreatedGl,
     root,
     rootState: null,
   };
@@ -329,6 +360,8 @@ async function renderIntoPooledRoot(
 ): Promise<RootState> {
   const nonce = ++offscreenRenderNonce;
   let settled = false;
+  let capturedError: unknown = null;
+  let hasCapturedError = false;
   let resolveReady: (() => void) | null = null;
   let rejectReady: ((error: unknown) => void) | null = null;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -341,6 +374,9 @@ async function renderIntoPooledRoot(
   };
 
   const settleResolve = () => {
+    if (hasCapturedError) {
+      return;
+    }
     if (settled) {
       return;
     }
@@ -350,6 +386,10 @@ async function renderIntoPooledRoot(
   };
 
   const settleReject = (error: unknown) => {
+    if (!hasCapturedError) {
+      hasCapturedError = true;
+      capturedError = error;
+    }
     if (settled) {
       return;
     }
@@ -382,6 +422,9 @@ async function renderIntoPooledRoot(
   }
 
   await ready;
+  if (hasCapturedError) {
+    throw capturedError;
+  }
   return pooled.rootState ?? store.getState();
 }
 
@@ -397,6 +440,7 @@ async function withPooledOffscreenRenderer<T>(
   try {
     await pooled.root.configure({
       ...configureOptions,
+      gl: pooled.precreatedGl ?? configureOptions?.gl,
       onCreated: (createdState) => {
         pooled.rootState = createdState;
         configureOptions?.onCreated?.(createdState);
@@ -869,7 +913,9 @@ export async function renderCrystalAxesRasterImage(
 }
 
 function RenderReady({ onReady }: { onReady: () => void }) {
-  useLayoutEffect(() => {
+  // Run in passive useEffect so all sibling useLayoutEffect commits (and any
+  // ErrorBoundary catches they trigger) settle before signaling readiness.
+  useEffect(() => {
     onReady();
   }, [onReady]);
 

@@ -475,4 +475,135 @@ describe("offscreen export renderer pool (B1, B2, S1)", () => {
       getContextSpy.mockRestore();
     }
   });
+
+  test("B1/B2 residual: WebGL init failures never leak R3F _roots and commit-phase errors reject instead of returning blank canvas", () => {
+    const script = `
+      import { GlobalRegistrator } from "@happy-dom/global-registrator";
+      GlobalRegistrator.register({ url: "http://127.0.0.1:5173" });
+      globalThis.reportError = () => {};
+      window.addEventListener("error", (event) => event.preventDefault());
+      import { _roots, createRoot } from "@react-three/fiber";
+      import { BatchedMesh, Quaternion } from "three";
+      import { createCameraPoseSnapshot } from "./src/scene/cameraPose.ts";
+      import {
+        disposeOffscreenExportRenderer,
+        renderCrystalAxesRasterCanvas,
+        renderStructureRasterCanvas,
+        setOffscreenExportRendererRuntimeForTesting,
+      } from "./src/scene/exportRenderer.tsx";
+      import { DEFAULT_COMPONENT_OPACITY, DEFAULT_STRUCTURE_LINE_WIDTH, createDefaultStyle } from "./src/model/index.ts";
+      import al2o3Scene from "./public/examples/Al2O3.scene.json";
+
+      HTMLCanvasElement.prototype.getContext = () => ({
+        drawImage() {},
+        fillRect() {},
+        fillText() {},
+        getImageData: (_x, _y, width, height) => {
+          const data = new Uint8ClampedArray(width * height * 4);
+          data[3] = 255;
+          return { data, height, width };
+        },
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: "high",
+        strokeText() {},
+      });
+
+      // Part 1: 3 consecutive WebGL init failures leave _roots at 0.
+      setOffscreenExportRendererRuntimeForTesting({
+        createWebGLRenderer: () => {
+          throw new Error("WebGL context creation failed");
+        },
+      });
+      let initFailures = 0;
+      for (let i = 0; i < 3; i += 1) {
+        try {
+          await renderCrystalAxesRasterCanvas({
+            cameraPose: createCameraPoseSnapshot(new Quaternion()),
+            cellVectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+            showLabels: false,
+            size: 64,
+            supersampling: 1,
+          });
+        } catch {
+          initFailures += 1;
+        }
+      }
+      await disposeOffscreenExportRenderer();
+      const rootsAfterInitFailures = _roots.size;
+
+      // Part 2: Commit-phase useLayoutEffect throw (BatchedMesh.addGeometry) rejects instead of resolving RenderReady.
+      const originalAddGeometry = BatchedMesh.prototype.addGeometry;
+      let throwOnce = true;
+      BatchedMesh.prototype.addGeometry = function (...args) {
+        if (throwOnce) {
+          throwOnce = false;
+          throw new Error("Simulated BatchedMesh.addGeometry failure");
+        }
+        return originalAddGeometry.apply(this, args);
+      };
+      setOffscreenExportRendererRuntimeForTesting({
+        createWebGLRenderer: (canvas) => ({
+          domElement: canvas,
+          render() {},
+          setPixelRatio() {},
+          setSize() {},
+          setClearColor() {},
+          getContext: () => ({ isContextLost: () => false }),
+          renderLists: { dispose() {} },
+          dispose() {},
+          forceContextLoss() {},
+        }),
+      });
+      let commitRejectedMessage = "";
+      try {
+        await renderStructureRasterCanvas({
+          cameraPose: createCameraPoseSnapshot(new Quaternion()),
+          componentOpacity: DEFAULT_COMPONENT_OPACITY,
+          height: 128,
+          lightStrength: 1,
+          meshQuality: "low",
+          scene: al2o3Scene,
+          showAtoms: true,
+          showUnitCell: true,
+          structureLineWidth: DEFAULT_STRUCTURE_LINE_WIDTH,
+          style: createDefaultStyle(),
+          supersampling: 1,
+          unitCellLineStyle: "solid",
+          width: 128,
+        });
+      } catch (error) {
+        commitRejectedMessage = error instanceof Error ? error.message : String(error);
+      } finally {
+        BatchedMesh.prototype.addGeometry = originalAddGeometry;
+      }
+
+      await disposeOffscreenExportRenderer();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      console.log(JSON.stringify({
+        initFailures,
+        rootsAfterInitFailures,
+        commitRejectedMessage,
+        rootsAfterDispose: _roots.size,
+      }));
+    `;
+
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: `${import.meta.dir}/..`,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    const result = JSON.parse(proc.stdout.toString().trim()) as {
+      commitRejectedMessage: string;
+      initFailures: number;
+      rootsAfterDispose: number;
+      rootsAfterInitFailures: number;
+    };
+    expect(result.initFailures).toBe(3);
+    expect(result.rootsAfterInitFailures).toBe(0);
+    expect(result.commitRejectedMessage).toContain(
+      "Simulated BatchedMesh.addGeometry failure",
+    );
+    expect(result.rootsAfterDispose).toBe(0);
+  });
 });
