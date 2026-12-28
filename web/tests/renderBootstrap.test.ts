@@ -330,5 +330,16 @@ describe("render bootstrap (/render)", () => {
     expect(reportedErrors).toHaveLength(2);
     expect(reportedErrors[1]!.stage).toBe("render");
     expect(reportedErrors[1]!.message).toContain("WebGL context lost");
+    expect(reportedErrors[1]!.code).toBeUndefined();
+
+    await runRenderJob({
+      createExportFiles: async () => {
+        throw new Error("Error creating WebGL context.");
+      },
+      disposeRenderer,
+      fetchFn: fetchRenderError,
+      hash: "#err-token-3",
+    });
+    expect(reportedErrors[2]!.code).toBe("webgl2-context-creation-failed");
   });
 });

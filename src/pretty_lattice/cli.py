@@ -51,7 +51,7 @@ StrictOption = Annotated[
     bool,
     typer.Option(
         "--strict",
-        help="Treat FigureSpec mismatches or unresolved references as errors in the GUI.",
+        help="Treat FigureSpec mismatches or unresolved references as errors.",
     ),
 ]
 
@@ -376,3 +376,120 @@ def schema() -> None:
     from pretty_lattice.figure_spec import figure_spec_json_schema
 
     typer.echo(json.dumps(figure_spec_json_schema(), indent=2))
+
+
+def _vector_option(value: str) -> list[float]:
+    try:
+        vector = [float(coefficient) for coefficient in value.split(",")]
+    except ValueError:
+        vector = []
+    if len(vector) != 3:
+        raise ValueError(f"Expected three comma-separated numbers, got {value!r}.")
+    return vector
+
+
+def _explicit(**values: object) -> dict:
+    return {key: value for key, value in values.items() if value is not None and value != {}}
+
+
+@app.command(context_settings={"help_option_names": HELP_OPTION_NAMES})
+def render(
+    file: Annotated[Path, typer.Argument(help="Crystal structure file to render.")],
+    output: Annotated[Path, typer.Option("--output", "-o", help="PNG, JPG, PDF or ZIP path.")],
+    spec: SpecOption = None,
+    strict: StrictOption = False,
+    view: Annotated[str | None, typer.Option(help="Direct lattice direction u,v,w.")] = None,
+    plane: Annotated[str | None, typer.Option(help="Reciprocal plane normal h,k,l.")] = None,
+    standard: Annotated[bool, typer.Option("--standard", help="Naumann standard view.")] = False,
+    roll: Annotated[float | None, typer.Option(help="Camera roll in degrees.")] = None,
+    preset: Annotated[str | None, typer.Option(help="Material preset.")] = None,
+    color_scheme: Annotated[str | None, typer.Option(help="Element color scheme.")] = None,
+    algorithm: Annotated[
+        str | None, typer.Option(help="crystal-nn, minimum-distance or cut-off-dict.")
+    ] = None,
+    background: Annotated[
+        str | None, typer.Option("--bg", "--background", help="white, black or transparent.")
+    ] = None,
+    width: Annotated[int | None, typer.Option(min=64, max=6000)] = None,
+    height: Annotated[int | None, typer.Option(min=64, max=6000)] = None,
+    fit: Annotated[bool, typer.Option("--fit", help="Fit the projected aspect ratio.")] = False,
+    output_format: Annotated[
+        str | None, typer.Option("--format", help="png, jpg or pdf. Defaults to output extension.")
+    ] = None,
+    supersampling: Annotated[int | None, typer.Option(help="1, 2 or 4.")] = None,
+    quality: Annotated[str | None, typer.Option(help="low, medium, high or xhigh.")] = None,
+    combined: Annotated[bool | None, typer.Option("--combined/--no-combined")] = None,
+    legend: Annotated[bool | None, typer.Option("--legend/--no-legend")] = None,
+    axes: Annotated[bool | None, typer.Option("--axes/--no-axes")] = None,
+    polyhedra: Annotated[bool | None, typer.Option("--polyhedra/--no-polyhedra")] = None,
+    bonds: Annotated[bool | None, typer.Option("--bonds/--no-bonds")] = None,
+    unit_cell: Annotated[bool | None, typer.Option("--unit-cell/--no-unit-cell")] = None,
+    fog: Annotated[bool | None, typer.Option("--fog/--no-fog")] = None,
+    write_spec: Annotated[
+        Path | None, typer.Option(help="Save the resolved FigureSpec for reuse.")
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="Print a JSON summary.")] = False,
+    browser: Annotated[Path | None, typer.Option(help="Chromium browser executable.")] = None,
+    backend: Annotated[str, typer.Option(help="auto, gpu or software.")] = "auto",
+    timeout: Annotated[float, typer.Option(help="Browser timeout in seconds.")] = 120,
+    verbose: Annotated[
+        bool, typer.Option("--verbose", help="Show browser and server logs.")
+    ] = False,
+) -> None:
+    """Export a figure using the GUI renderer in a headless Chromium browser."""
+    import sys
+    from contextlib import redirect_stdout
+
+    try:
+        with redirect_stdout(sys.stderr):
+            from pretty_lattice.render_engine import render_file
+
+            overrides = _explicit(
+                camera=_explicit(
+                    view=_vector_option(view) if view is not None else None,
+                    plane=_vector_option(plane) if plane is not None else None,
+                    standard=standard or None,
+                    roll=roll,
+                ),
+                bonding=_explicit(algorithm=algorithm),
+                display=_explicit(
+                    visibility=_explicit(polyhedra=polyhedra, bonds=bonds, unitCell=unit_cell),
+                ),
+                style=_explicit(materialPreset=preset, colorScheme=color_scheme, fogEnabled=fog),
+                export=_explicit(
+                    width=width,
+                    height=height,
+                    format=output_format,
+                    background=background,
+                    supersampling=supersampling,
+                    meshQuality=quality,
+                    combineComponents=combined,
+                    components=_explicit(legend=legend, crystalAxes=axes),
+                ),
+            )
+            summary = render_file(
+                file,
+                output,
+                overrides=overrides,
+                spec_path=spec,
+                strict=strict,
+                fit=fit,
+                write_spec=write_spec,
+                browser=browser,
+                backend=backend,
+                timeout=timeout,
+                verbose=verbose,
+            )
+    except KeyboardInterrupt:
+        typer.echo("Render interrupted.", err=True)
+        raise typer.Exit(code=130) from None
+    except (OSError, ValueError, RuntimeError) as exc:
+        typer.echo(f"Render failed: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    for warning in summary["warnings"]:
+        typer.echo(f"Warning: {warning['message']}", err=True)
+    if json_output:
+        typer.echo(json.dumps(summary))
+    else:
+        typer.echo(f"Rendered {output} ({summary['backend']}, {summary['elapsedMs']} ms)", err=True)

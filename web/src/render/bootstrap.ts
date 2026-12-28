@@ -257,6 +257,14 @@ function buildErrorPayload(
     error instanceof Error && error.message
       ? error.message
       : String(error || "Unknown render job error.");
+  // Three.js r171 requests WebGL2 only. Context loss after creation is not retryable.
+  if (
+    stage === "render" &&
+    (message === "Error creating WebGL context." ||
+      message === "Error creating WebGL context with your selected attributes.")
+  ) {
+    return { code: "webgl2-context-creation-failed", message, stage };
+  }
   const code =
     error instanceof FigureSpecResolutionError ||
     error instanceof RenderJobStageError

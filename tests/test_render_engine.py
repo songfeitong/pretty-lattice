@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import pytest
+
+import pretty_lattice.render_engine as engine
+from pretty_lattice.server import routes
+from pretty_lattice.server.app import create_app
+from pretty_lattice.server.launch_session import create_launch_session
+from pretty_lattice.server.render_job import OUTPUT_TYPES, RenderError, RenderJob, RenderResult
+
+URL = "/api/render-job"
+TOKEN = "x-pretty-lattice-render-token"
+PNG = b"\x89PNG\r\n\x1a\n\x00\xff\r\n"
+ERROR = {"stage": "render", "message": "No context", "code": "webgl2-context-creation-failed"}
+
+
+def make_job(fmt="png", **options):
+    return RenderJob.create(
+        file_name="sample.cif",
+        source_sha256="a" * 64,
+        scene={"atoms": []},
+        spec={"export": {"format": "png" if fmt == "zip" else fmt}},
+        zip_output=fmt == "zip",
+        **options,
+    )
+
+
+def make_meta(fmt="png", **overrides):
+    return json.dumps(
+        {
+            "fileName": f"sample.{fmt}",
+            "mimeType": OUTPUT_TYPES[fmt][0],
+            "width": None if fmt == "zip" else 800,
+            "height": None if fmt == "zip" else 600,
+            "warnings": [],
+            "webglRenderer": None,
+            **overrides,
+        }
+    ).encode()
+
+
+@asynccontextmanager
+async def client_for(job=None):
+    app = create_app(render_job=job, prewarm_structure_stack=job is not None)
+    headers = {TOKEN: job.token} if job else {}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver", headers=headers
+        ) as client,
+    ):
+        yield client
+
+
+@pytest.mark.anyio
+async def test_render_routes_are_ephemeral_and_authenticated(monkeypatch):
+    app = create_app(prewarm_structure_stack=False)
+    assert not hasattr(app.state, "render_job")
+    job = make_job(strict=True, fit_to_aspect=True, include_resolved_spec=True)
+    monkeypatch.setattr("pretty_lattice.server.app.start_structure_preview_prewarm", pytest.fail)
+    async with client_for() as gui, client_for(job) as client:
+        for method, url in (("GET", URL), ("POST", URL + "/result"), ("POST", URL + "/error")):
+            assert (await gui.request(method, url)).status_code == 404
+            for token in ("", "wrong"):
+                response = await client.request(method, url, headers={TOKEN: token})
+                assert response.status_code == 403
+                assert response.headers["cache-control"] == "no-store"
+        response = await client.get(URL)
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "fileName": "sample.cif",
+            "sourceSha256": "a" * 64,
+            "scene": {"atoms": []},
+            "spec": {"export": {"format": "png"}},
+            "outputKind": "single",
+            "strict": True,
+            "fitToAspect": True,
+            "includeResolvedSpec": True,
+        }
+
+
+@pytest.mark.parametrize("fmt", ["png", "jpg", "pdf", "zip"])
+@pytest.mark.anyio
+async def test_binary_result_validates_magic_and_both_mime_types_then_closes_job(fmt):
+    job = make_job(fmt)
+    mime, magic = OUTPUT_TYPES[fmt]
+    default_meta = make_meta(fmt)
+    data = magic + b"\r\n\x00\xff\r\n"
+    async with client_for(job) as client:
+
+        async def post(binary=data, mime_type=mime, meta=default_meta):
+            return await client.post(
+                URL + "/result",
+                files={"file": ("résultat", binary, mime_type), "meta": (None, meta)},
+            )
+
+        assert (await post(binary=b"wrong")).status_code == 400
+        assert (await post(mime_type="text/plain")).status_code == 400
+        assert (await post(meta=make_meta(fmt, mimeType="text/plain"))).status_code == 400
+        assert not job.done()
+        assert (await post()).status_code == 204
+        result = job.wait(0)
+        assert isinstance(result, RenderResult)
+        assert result.data == data
+        assert result.meta.mimeType == mime
+        assert (await post()).status_code == 409
+        assert (await client.post(URL + "/error", json=ERROR)).status_code == 409
+
+
+@pytest.mark.anyio
+async def test_malformed_uploads_and_limits_do_not_consume_job(monkeypatch):
+    job = make_job(include_resolved_spec=True)
+    file = ("file", ("sample.png", PNG, "image/png"))
+    meta = ("meta", (None, make_meta(resolvedSpec={"version": 1})))
+    url = URL + "/result"
+    async with client_for(job) as client:
+        assert (await client.post(url, content=b"garbage")).status_code == 400
+        for parts in (
+            [file],
+            [meta],
+            [file, file],
+            [meta, meta],
+            [file, meta, meta],
+            [file, ("extra", (None, b""))],
+        ):
+            assert (await client.post(url, files=parts)).status_code == 400
+        for invalid in (
+            b"\xff",
+            b"[]",
+            b"{}",
+            make_meta(),
+            make_meta(resolvedSpec={"version": 2}),
+            make_meta(resolvedSpec={"version": 1}, width=True),
+            make_meta(resolvedSpec={"version": 1}, warnings=["bad"]),
+        ):
+            response = await client.post(url, files=[file, ("meta", (None, invalid))])
+            assert response.status_code == 400
+        request = client.build_request("POST", url, files=[file, meta])
+        body = await request.aread()
+        headers = {"content-type": request.headers["content-type"]}
+        for malformed in (body[:-5], body + b"junk", body.replace(b"form-data;", b"attachment;")):
+            assert (await client.post(url, content=malformed, headers=headers)).status_code == 400
+        assert not job.done()
+        with monkeypatch.context() as patch:
+            patch.setattr(routes, "MAX_RENDER_BYTES", 4)
+            patch.setattr(routes, "MAX_RENDER_META_BYTES", 512)
+            assert (await client.post(url, files=[file, meta])).status_code == 413
+
+            async def chunks():
+                yield b"a" * 18000
+                yield b"b" * 18000
+
+            assert (await client.post(url, content=chunks(), headers=headers)).status_code == 413
+        assert (await client.post(url, files=[meta, file])).status_code == 204
+
+
+@pytest.mark.anyio
+async def test_error_reporting_and_late_submission():
+    job = make_job()
+    async with client_for(job) as client:
+        assert (
+            await client.post(URL + "/error", json={"message": "missing stage"})
+        ).status_code == 400
+        assert (await client.post(URL + "/error", json=ERROR)).status_code == 204
+        assert job.wait(0) == RenderError(**ERROR)
+        assert (await client.post(URL + "/error", json=ERROR)).status_code == 409
+    cancelled = make_job()
+    cancelled.cancel()
+    async with client_for(cancelled) as client:
+        assert (await client.post(URL + "/result")).status_code == 409
+        assert (await client.post(URL + "/error", json=ERROR)).status_code == 409
+
+
+def test_concurrent_completion_has_only_one_winner():
+    job = make_job()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(job.submit, [RenderError(**ERROR)] * 50)) == 1
+
+
+def test_discovery_precedence(monkeypatch, tmp_path):
+    explicit, env, system, fallback = [tmp_path / name for name in ("a", "b", "c", "d")]
+    for path in (explicit, env, system, fallback):
+        path.touch(mode=0o700)
+    monkeypatch.setenv("PRETTY_LATTICE_BROWSER", str(env))
+    monkeypatch.setattr(engine, "_system_browsers", lambda: [system])
+    monkeypatch.setattr(engine.shutil, "which", lambda _: str(fallback))
+    assert engine.discover_browser(explicit) == explicit
+    assert engine.discover_browser() == env
+    monkeypatch.delenv("PRETTY_LATTICE_BROWSER")
+    assert engine.discover_browser() == system
+    system.unlink()
+    assert engine.discover_browser() == fallback
+    monkeypatch.setattr(engine.shutil, "which", lambda _: None)
+    with pytest.raises(ValueError, match="--browser"):
+        engine.discover_browser()
+
+
+@pytest.mark.parametrize("backend", ["gpu", "software"])
+def test_browser_flags_and_process_group(backend, monkeypatch):
+    monkeypatch.setattr(engine.subprocess, "Popen", lambda args, **kwargs: (args, kwargs))
+    url = "http://127.0.0.1:123/render#secret"
+    args, kwargs = engine._launch_browser(Path("chrome"), "profile", backend, url, False)
+    assert args[-1] == url
+    assert {
+        "--headless",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--user-data-dir=profile",
+    } <= set(args)
+    assert ("--enable-gpu" in args) == (backend == "gpu")
+    for flag in ("--use-gl=angle", "--use-angle=swiftshader"):
+        assert (flag in args) == (backend == "software")
+    assert kwargs["stdout"] == subprocess.DEVNULL
+    if os.name == "nt":
+        assert kwargs["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        assert kwargs["start_new_session"]
+
+
+@pytest.mark.parametrize(
+    "backend,stage,code,retry",
+    [
+        ("auto", "render", ERROR["code"], True),
+        ("gpu", "render", ERROR["code"], False),
+        ("software", "render", ERROR["code"], False),
+        ("auto", "upload", ERROR["code"], False),
+        ("auto", "render", "context-lost", False),
+        ("auto", "render", None, False),
+    ],
+)
+def test_only_auto_retries_explicit_creation_failure(monkeypatch, backend, stage, code, retry):
+    attempts = []
+
+    def attempt(job, browser, selected, deadline, verbose):
+        attempts.append((job.token, selected, deadline))
+        if len(attempts) == 1:
+            job.cancel()
+            return RenderError(stage=stage, message="WebGL context lost", code=code)
+        assert not job.done()
+        return job.validate_result(PNG, "image/png", make_meta())
+
+    monkeypatch.setattr(engine, "_attempt", attempt)
+    args = (make_job(), Path("chrome"), backend, 1, False)
+    if retry:
+        result, chosen = engine.run_browser(*args)
+        assert chosen == "software" and result.data == PNG
+        assert [item[1] for item in attempts] == ["gpu", "software"]
+        assert attempts[0][0] != attempts[1][0]
+        assert attempts[0][2] == attempts[1][2]
+    else:
+        with pytest.raises(RuntimeError, match="WebGL context lost"):
+            engine.run_browser(*args)
+        assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("mode", ["exit", "timeout", "interrupt", "success"])
+def test_real_local_server_and_browser_cleanup(tmp_path, monkeypatch, mode):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("ready")
+    monkeypatch.setattr(engine, "resolve_static_root", lambda: tmp_path)
+    job = make_job()
+    launched = []
+
+    def launch(browser, profile, backend, url, verbose):
+        parsed = urlsplit(url)
+        assert parsed.hostname == "127.0.0.1" and parsed.fragment == job.token
+        assert Path(profile).is_dir()
+        with httpx.Client(base_url=url.split("/render")[0], trust_env=False) as client:
+            assert client.get("/render").text == "ready"
+            if mode == "success":
+                response = client.post(
+                    URL + "/result",
+                    headers={TOKEN: job.token},
+                    files={"file": ("a.png", PNG, "image/png"), "meta": (None, make_meta())},
+                )
+                assert response.status_code == 204
+        command = "raise SystemExit(7)" if mode == "exit" else "import time; time.sleep(30)"
+        process = subprocess.Popen(
+            [sys.executable, "-c", command],
+            start_new_session=os.name != "nt",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        )
+        launched.append((process, profile, parsed.port))
+        return process
+
+    monkeypatch.setattr(engine, "_launch_browser", launch)
+    if mode == "interrupt":
+
+        def interrupt(*args):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(RenderJob, "wait", interrupt)
+    args = (job, Path("chrome"), "gpu", 0.5 if mode == "timeout" else 5, False)
+    if mode == "success":
+        assert engine.run_browser(*args)[0].data == PNG
+    else:
+        exc = {"exit": RuntimeError, "timeout": TimeoutError, "interrupt": KeyboardInterrupt}
+        with pytest.raises(exc[mode]):
+            engine.run_browser(*args)
+    [(process, profile, port)] = launched
+    assert process.poll() is not None and not Path(profile).exists()
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", port), timeout=0.25)
+    assert job.done()
+
+
+def test_atomic_write_cleans_partial_file(monkeypatch, tmp_path):
+    path = tmp_path / "figure.png"
+    path.write_bytes(b"original")
+
+    def fail(source, destination):
+        assert Path(source).parent == destination.parent
+        assert Path(source).read_bytes() == PNG
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="replace failed"):
+        engine._publish({path: PNG, tmp_path / "figure.json": b"{}"})
+    assert path.read_bytes() == b"original" and list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    "spec,expected",
+    [
+        ({}, "auto"),
+        ({"display": {"visibility": {"bonds": False}}}, "auto"),
+        ({"display": {"visibility": {"bonds": True}}}, "always"),
+        ({"display": {"visibility": {"polyhedra": True}}}, "always"),
+        ({"display": {"visibility": {"oneHopBondedAtoms": True}}}, "always"),
+        ({"bonding": {"algorithm": "minimum-distance"}}, "always"),
+        ({"bonding": {"cutoffs": {"Ti|O": {"min": 0, "max": 2}}}}, "always"),
+        ({"style": {"bondFamilies": {"Ti|O": {"opacity": 50}}}}, "always"),
+    ],
+)
+def test_large_scene_connectivity_matches_gui(monkeypatch, spec, expected):
+    monkeypatch.setattr(
+        "pretty_lattice.structures.readers.read_structure_bytes",
+        lambda *args, **kwargs: range(1024),
+    )
+
+    def build(structure, *, options):
+        assert len(structure) == 1024
+        assert options.connectivity == expected
+        assert options.bond_cutoff_overrides == spec.get("bonding", {}).get("cutoffs", {})
+        assert options.bond_algorithm == spec.get("bonding", {}).get("algorithm")
+        return {}
+
+    monkeypatch.setattr("pretty_lattice.structures.scene_builder.build_scene_spec", build)
+    engine._build_scene(create_launch_session(Path(__file__)), spec)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_browser_escalation_targets_group_after_leader_exits(monkeypatch):
+    import signal
+    from unittest.mock import Mock
+
+    process = Mock(pid=2345, returncode=0)
+    signals = []
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)))
+    monkeypatch.setattr(engine.time, "monotonic", iter([0, 1, 3]).__next__)
+    engine._stop_browser(process)
+    assert signals == [(2345, signal.SIGTERM), (2345, 0), (2345, signal.SIGKILL)]
+
+
+def test_spec_roll_override_reaches_lattice_aware_resolver(tmp_path):
+    base = tmp_path / "spec.json"
+    state = {
+        "direct": [1, 1, 0],
+        "reciprocal": [-0.5, 0.5, 1],
+        "primary": "outward",
+        "secondary": "right",
+        "rollDegrees": 0,
+    }
+    base.write_text(json.dumps({"camera": {"state": state}}))
+    merged = engine._render_spec(tmp_path / "figure.png", base, {"camera": {"roll": 45}})
+    assert merged["camera"]["roll"] == 45
+    assert merged["camera"]["state"]["direct"] == state["direct"]

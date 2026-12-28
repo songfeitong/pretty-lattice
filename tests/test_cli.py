@@ -757,3 +757,261 @@ def test_cli_inspect_json_and_human_output() -> None:
     bad_result = runner.invoke(cli.app, ["inspect", cif, "--algorithm", "unknown-algo"])
     assert bad_result.exit_code == 1
     assert "Unsupported bond algorithm" in bad_result.output
+
+
+@pytest.fixture
+def render_calls(monkeypatch):
+    import pretty_lattice.render_engine as engine
+    from pretty_lattice.server.render_job import OUTPUT_TYPES
+
+    calls = []
+
+    def run(job, browser, backend, timeout, verbose):
+        payload = json.loads(job.payload)
+        calls.append((payload, browser, backend, timeout, verbose))
+        print("third-party output")
+        mime, magic = OUTPUT_TYPES[job.output_format]
+        size = None if job.output_format == "zip" else 256
+        meta = {
+            "fileName": "unused",
+            "mimeType": mime,
+            "width": size,
+            "height": size,
+            "webglRenderer": "test renderer",
+            "warnings": [{"path": "style", "message": "test warning", "code": "test"}],
+        }
+        if payload["includeResolvedSpec"]:
+            meta["resolvedSpec"] = {
+                "version": 1,
+                "source": {"sha256": payload["sourceSha256"]},
+                "display": {"structureLineWidth": {"polyhedra": 1, "unitCell": 1}},
+                "style": {"atomRadiusModel": "uniform", "bondColorMode": "unicolor"},
+                "export": {"legendLayout": "vertical"},
+            }
+        return job.validate_result(magic, mime, json.dumps(meta).encode()), "software"
+
+    monkeypatch.setattr(engine, "run_browser", run)
+    monkeypatch.setattr(engine, "discover_browser", lambda path: path or Path("chrome"))
+    return calls
+
+
+def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monkeypatch):
+    source = FIXTURE_DIR / "SrTiO3.cif"
+    base = tmp_path / "input.json"
+    base.write_text(
+        json.dumps(
+            {
+                "camera": {"standard": True},
+                "style": {"fogEnabled": True},
+                "export": {"format": "jpg", "components": {"legend": True}},
+            }
+        )
+    )
+    output = tmp_path / "out.png"
+    written = tmp_path / "resolved.json"
+    result = runner.invoke(
+        cli.app,
+        [
+            "render",
+            str(source),
+            "--output",
+            str(output),
+            "--spec",
+            str(base),
+            "--strict",
+            "--view",
+            "-1, 1,0",
+            "--roll",
+            "0",
+            "--preset",
+            "glossy",
+            "--color-scheme",
+            "jmol",
+            "--algorithm",
+            "minimum-distance",
+            "--bg",
+            "transparent",
+            "--width",
+            "420",
+            "--height",
+            "300",
+            "--fit",
+            "--supersampling",
+            "1",
+            "--quality",
+            "xhigh",
+            "--combined",
+            "--no-legend",
+            "--axes",
+            "--polyhedra",
+            "--no-bonds",
+            "--no-unit-cell",
+            "--no-fog",
+            "--write-spec",
+            str(written),
+            "--json",
+            "--browser",
+            "/custom/chrome",
+            "--backend",
+            "software",
+            "--timeout",
+            "4.5",
+            "--verbose",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "test warning" in result.stderr and "third-party output" in result.stderr
+    summary = json.loads(result.stdout)
+    assert summary.pop("elapsedMs") >= 0
+    assert summary == {
+        "file": str(output),
+        "format": "png",
+        "width": 256,
+        "height": 256,
+        "backend": "software",
+        "webglRenderer": "test renderer",
+        "writtenSpec": str(written),
+        "warnings": [{"path": "style", "message": "test warning", "code": "test"}],
+    }
+    [(payload, browser, backend, timeout, verbose)] = render_calls
+    assert (browser, backend, timeout, verbose) == (Path("/custom/chrome"), "software", 4.5, True)
+    assert payload["strict"] and payload["fitToAspect"] and payload["includeResolvedSpec"]
+    assert payload["scene"]["bondAlgorithm"] == "minimum-distance"
+    assert payload["spec"] == {
+        "camera": {"view": [-1, 1, 0], "roll": 0},
+        "bonding": {"algorithm": "minimum-distance"},
+        "display": {"visibility": {"polyhedra": True, "bonds": False, "unitCell": False}},
+        "style": {"fogEnabled": False, "colorScheme": "jmol", "materialPreset": "glossy"},
+        "export": {
+            "width": 420,
+            "height": 300,
+            "format": "png",
+            "background": "transparent",
+            "supersampling": 1,
+            "meshQuality": "xhigh",
+            "combineComponents": True,
+            "components": {"legend": False, "crystalAxes": True},
+        },
+    }
+    assert output.read_bytes() == b"\x89PNG\r\n\x1a\n"
+    resolved = json.loads(written.read_text())
+    assert written.read_text() == json.dumps(resolved, indent=2) + "\n"
+    sessions = []
+    monkeypatch.setattr(cli, "run_gui", lambda **kwargs: sessions.append(kwargs["launch_session"]))
+    gui = runner.invoke(cli.app, [str(source), "--spec", str(written)])
+    assert gui.exit_code == 0 and sessions[0].spec_dict == resolved
+
+
+@pytest.mark.parametrize(
+    "ext,options,fmt",
+    [
+        ("png", [], "png"),
+        ("jpg", [], "jpg"),
+        ("JPEG", [], "jpg"),
+        ("pdf", [], "pdf"),
+        ("zip", ["--legend", "--axes", "--no-combined"], "png"),
+        ("zip", ["--format", "pdf"], "pdf"),
+        ("zip", ["--spec", "base"], "jpg"),
+    ],
+)
+def test_render_output_inference(tmp_path, render_calls, ext, options, fmt):
+    spec = tmp_path / "figure.json"
+    spec.write_text('{"export":{"format":"jpg"}}')
+    output = tmp_path / f"figure.{ext}"
+    args = [str(spec) if arg == "base" else arg for arg in options]
+    result = runner.invoke(
+        cli.app,
+        [
+            "render",
+            str(FIXTURE_DIR / "SrTiO3.cif"),
+            "-o",
+            str(output),
+            "--json",
+            *args,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    payload, _, backend, timeout, verbose = render_calls[0]
+    assert (backend, timeout, verbose) == ("auto", 120, False)
+    assert payload["spec"]["export"]["format"] == fmt
+    assert payload["outputKind"] == ("zip" if ext == "zip" else "single")
+    assert not payload["includeResolvedSpec"]
+    summary = json.loads(result.stdout)
+    assert summary["format"] == ("zip" if ext == "zip" else fmt)
+    assert summary["writtenSpec"] is None
+
+
+@pytest.mark.parametrize(
+    "ext,options,expected",
+    [
+        ("png", ["--legend", "--no-combined"], "-o *.zip or --combined"),
+        ("jpg", ["--background", "transparent"], "transparent"),
+        ("jpeg", ["--spec", "base"], "transparent"),
+        ("png", ["--view", "1,0,0", "--plane", "1,1,1"], "mutually exclusive"),
+        ("pdf", ["--standard", "--view", "1,0,0"], "mutually exclusive"),
+        ("png", ["--view", "bad"], "three comma-separated"),
+        ("png", ["--plane", "0,0,0"], "non-zero"),
+        ("png", ["--backend", "bad"], "--backend"),
+        ("png", ["--timeout", "nan"], "--timeout"),
+        ("png", ["--timeout", "0"], "--timeout"),
+        ("png", ["--supersampling", "3"], "supersampling"),
+        ("png", ["--format", "jpg"], "conflicts"),
+        ("unknown", [], "output path"),
+    ],
+)
+def test_render_cli_rejects_invalid_input_before_discovery(
+    monkeypatch, tmp_path, ext, options, expected
+):
+    monkeypatch.setattr("pretty_lattice.render_engine.discover_browser", pytest.fail)
+    spec = tmp_path / "base.json"
+    spec.write_text('{"export":{"background":"transparent"}}')
+    args = [str(spec) if arg == "base" else arg for arg in options]
+    result = runner.invoke(
+        cli.app,
+        [
+            "render",
+            str(FIXTURE_DIR / "SrTiO3.cif"),
+            "-o",
+            str(tmp_path / f"out.{ext}"),
+            "--json",
+            *args,
+        ],
+    )
+    assert result.exit_code == 1 and result.stdout == ""
+    assert expected in result.stderr
+
+
+def test_render_refuses_input_aliases_and_colliding_outputs(tmp_path, monkeypatch):
+    monkeypatch.setattr("pretty_lattice.render_engine.discover_browser", pytest.fail)
+    source = tmp_path / "source.cif"
+    source.write_text("original")
+    alias = tmp_path / "alias.png"
+    alias.hardlink_to(source)
+    spec = tmp_path / "input.json"
+    spec.write_text("{}")
+    output = tmp_path / "out.png"
+    for target, written in (
+        (source, None),
+        (alias, None),
+        (spec, None),
+        (output, source),
+        (output, spec),
+        (output, output),
+    ):
+        args = ["render", str(source), "-o", str(target), "--spec", str(spec)]
+        if written:
+            args.extend(["--write-spec", str(written)])
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 1
+        assert "overwrite" in result.stderr or "different paths" in result.stderr
+    assert source.read_text() == "original" and spec.read_text() == "{}"
+
+
+def test_render_keyboard_interrupt_exits_130(monkeypatch, tmp_path):
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("pretty_lattice.render_engine.render_file", interrupt)
+    result = runner.invoke(cli.app, ["render", "file.cif", "-o", str(tmp_path / "out.png")])
+    assert result.exit_code == 130
+    assert result.stdout == "" and "interrupted" in result.stderr

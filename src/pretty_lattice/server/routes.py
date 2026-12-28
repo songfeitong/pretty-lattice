@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hmac
 import json
-from email.parser import BytesParser
+import re
+from email.parser import BytesParser, HeaderParser
 from email.policy import default as default_email_policy
 from urllib.parse import unquote
 
@@ -9,6 +11,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
+from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
 from pretty_lattice.structures.preview_limits import (
     MAX_STRUCTURE_UPLOAD_BYTES,
     STRUCTURE_FILE_TOO_LARGE_MESSAGE,
@@ -27,6 +30,10 @@ _UNIQUE_MULTIPART_FIELDS = frozenset({"file", "filename", "bondCutoffOverrides",
 
 router = APIRouter()
 launch_session_router = APIRouter()
+render_router = APIRouter(prefix="/render-job")
+MAX_RENDER_BYTES = 64 * 1024 * 1024
+MAX_RENDER_META_BYTES = 4 * 1024 * 1024
+_MAX_PART_HEADERS = 8192
 
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
@@ -316,7 +323,9 @@ def _decode_utf8_field(raw: bytes, *, field_name: str) -> str:
         ) from exc
 
 
-async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
+async def _read_bounded_body(
+    request: Request, *, max_bytes: int, message: str = STRUCTURE_FILE_TOO_LARGE_MESSAGE
+) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
@@ -328,7 +337,7 @@ async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
                 status_code=413,
                 detail={
                     "code": "upload-too-large",
-                    "message": STRUCTURE_FILE_TOO_LARGE_MESSAGE,
+                    "message": message,
                 },
             )
 
@@ -339,7 +348,7 @@ async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
                 status_code=413,
                 detail={
                     "code": "upload-too-large",
-                    "message": STRUCTURE_FILE_TOO_LARGE_MESSAGE,
+                    "message": message,
                 },
             )
         payload.extend(chunk)
@@ -359,3 +368,113 @@ def _structure_preview_dependencies():
     from pretty_lattice.structures.readers import StructureReadError
 
     return StructureReadError, PreviewLimitExceeded, create_structure_preview
+
+
+def _require_render_job(request: Request) -> RenderJob:
+    job: RenderJob = request.app.state.render_job
+    token = request.headers.get("x-pretty-lattice-render-token", "")
+    if not hmac.compare_digest(token.encode(), job.token.encode()):
+        raise HTTPException(403, "Invalid or missing render token.", headers=_NO_STORE_HEADERS)
+    if job.done():
+        raise HTTPException(409, "Render job already closed.", headers=_NO_STORE_HEADERS)
+    return job
+
+
+def _submit(job: RenderJob, outcome: RenderResult | RenderError) -> Response:
+    if not job.submit(outcome):
+        raise HTTPException(409, "Render job already closed.", headers=_NO_STORE_HEADERS)
+    return Response(status_code=204, headers=_NO_STORE_HEADERS)
+
+
+@render_router.get("")
+async def get_render_job(request: Request) -> Response:
+    job = _require_render_job(request)
+    return Response(job.payload, media_type="application/json", headers=_NO_STORE_HEADERS)
+
+
+@render_router.post("/error")
+async def post_render_error(request: Request) -> Response:
+    job = _require_render_job(request)
+    if (
+        request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        != "application/json"
+    ):
+        raise HTTPException(400, "Expected application/json.")
+    body = await _read_bounded_body(request, max_bytes=65536, message="Render error too large.")
+    try:
+        error = RenderError.model_validate_json(body)
+    except ValueError as exc:
+        raise HTTPException(400, "Invalid render error.") from exc
+    return _submit(job, error)
+
+
+@render_router.post("/result")
+async def post_render_result(request: Request) -> Response:
+    job = _require_render_job(request)
+    content_type = request.headers.get("content-type", "")
+    body = await _read_bounded_body(
+        request,
+        max_bytes=MAX_RENDER_BYTES + MAX_RENDER_META_BYTES + 3 * _MAX_PART_HEADERS,
+        message="Render upload too large.",
+    )
+    try:
+        data, mime_type, meta = _render_parts(content_type, body)
+        result = job.validate_result(data, mime_type, meta)
+    except ValueError as exc:
+        raise HTTPException(400, f"Invalid render result: {exc}") from exc
+    return _submit(job, result)
+
+
+def _render_parts(content_type: str, body: bytes) -> tuple[bytes, str, bytes]:
+    # Parse headers only. Email payload decoding can transform binary data and
+    # allocate an unbounded number of nested MIME messages or individual lines.
+    if "\r" in content_type or "\n" in content_type:
+        raise ValueError("Invalid Content-Type.")
+    parser = HeaderParser(policy=default_email_policy)
+    header = parser.parsestr(f"Content-Type: {content_type}\r\n\r\n")
+    boundary = header.get_boundary() or ""
+    if (
+        header.get_content_type() != "multipart/form-data"
+        or _has_email_defects(header)
+        or not re.fullmatch(r"[a-zA-Z0-9'()+_,./:=?-]{1,70}", boundary)
+    ):
+        raise ValueError("Expected multipart/form-data with a valid boundary.")
+    marker = b"--" + boundary.encode("ascii")
+    if not body.startswith(marker + b"\r\n"):
+        raise ValueError("Missing opening boundary.")
+    parts: dict[str, bytes] = {}
+    mime_type = ""
+    offset = len(marker)
+    for _ in range(2):
+        if not body.startswith(b"\r\n", offset):
+            raise ValueError("Missing multipart field.")
+        offset += 2
+        start = body.find(b"\r\n\r\n", offset, offset + _MAX_PART_HEADERS)
+        if start < 0:
+            raise ValueError("Missing part headers.")
+        part = parser.parsestr(body[offset : start + 4].decode("utf-8"))
+        name = part.get_param("name", header="content-disposition")
+        if (
+            _has_email_defects(part)
+            or part.get_content_disposition() != "form-data"
+            or len(part.get_all("content-disposition", [])) != 1
+            or len(part.get_all("content-type", [])) > 1
+            or "content-transfer-encoding" in part
+            or name not in ("file", "meta")
+            or name in parts
+        ):
+            raise ValueError("Expected exactly one file and one meta field.")
+        start += 4
+        end = body.find(b"\r\n" + marker, start)
+        if end < 0:
+            raise ValueError("Missing closing boundary.")
+        if name == "file":
+            mime_type = part.get_content_type()
+        limit = MAX_RENDER_BYTES if name == "file" else MAX_RENDER_META_BYTES
+        if end - start > limit:
+            raise HTTPException(413, f"Render {name} too large.")
+        parts[name] = body[start:end]
+        offset = end + 2 + len(marker)
+    if body[offset:] not in (b"--", b"--\r\n"):
+        raise ValueError("Invalid closing boundary or extra fields.")
+    return parts["file"], mime_type, parts["meta"]
