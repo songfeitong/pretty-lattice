@@ -31,11 +31,29 @@ export function assertExportCanvasSize(width: number, height: number, label: str
   }
 }
 
-export async function awaitDocumentFontsReady(): Promise<void> {
-  if (typeof document === "undefined" || !document.fonts?.ready) {
+const EXPORT_FONT_DESCRIPTORS = [
+  '400 16px "Geist"',
+  'italic 500 16px "Geist"',
+] as const;
+
+export async function ensureExportFontsLoaded(): Promise<void> {
+  if (typeof document === "undefined" || !document.fonts) {
     return;
   }
-  await document.fonts.ready;
+
+  if (typeof document.fonts.load === "function") {
+    await Promise.allSettled(
+      EXPORT_FONT_DESCRIPTORS.map((descriptor) => document.fonts.load(descriptor)),
+    );
+  }
+
+  if (document.fonts.ready) {
+    await document.fonts.ready;
+  }
+}
+
+export async function awaitDocumentFontsReady(): Promise<void> {
+  await ensureExportFontsLoaded();
 }
 
 export function exportAccessoryReferenceSize(dimensions: {

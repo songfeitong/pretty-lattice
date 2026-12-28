@@ -29,6 +29,8 @@ export interface FigureExportFile {
   blob: Blob;
   fileName: string;
   format: ExportFormat;
+  height?: number;
+  width?: number;
 }
 
 export type RasterExportFileFormat = Exclude<ExportFormat, "pdf">;

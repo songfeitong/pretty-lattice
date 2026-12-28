@@ -12,10 +12,10 @@ import {
 import type { RasterExportTextItem } from "../scene/exportRenderer";
 import {
   assertExportCanvasSize,
-  awaitDocumentFontsReady,
   canvasToPngBlob,
   canvasToRasterBlob,
   downsampleCanvas,
+  ensureExportFontsLoaded,
   exportBackgroundColor,
   exportTextColor,
   fillCanvasBackground,
@@ -100,6 +100,8 @@ export async function createLegendExportFile({
       ),
       fileName,
       format,
+      height: renderedLegend.canvas.height,
+      width: renderedLegend.canvas.width,
     };
   }
 
@@ -111,6 +113,8 @@ export async function createLegendExportFile({
     ),
     fileName,
     format,
+    height: renderedLegend.canvas.height,
+    width: renderedLegend.canvas.width,
   };
 }
 
@@ -131,7 +135,7 @@ export async function renderLegendCanvas({
   supersampling: number;
   textBackground?: ExportBackground;
 }): Promise<{ canvas: HTMLCanvasElement; textItems: RasterExportTextItem[] }> {
-  await awaitDocumentFontsReady();
+  await ensureExportFontsLoaded();
 
   const metrics = measureLegend(entries, layout, style);
   const outputWidth = Math.max(1, metrics.width);

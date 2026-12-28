@@ -61,6 +61,8 @@ export async function createCrystalAxesExportFile({
       }),
       fileName,
       format,
+      height: rasterImage.height,
+      width: rasterImage.width,
     };
   }
 
@@ -68,6 +70,8 @@ export async function createCrystalAxesExportFile({
     blob: rasterImage.blob,
     fileName,
     format,
+    height: rasterImage.height,
+    width: rasterImage.width,
   };
 }
 

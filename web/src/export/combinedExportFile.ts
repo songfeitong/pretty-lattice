@@ -49,6 +49,8 @@ export async function createCombinedExportFile({
       }),
       fileName: `${exportFileStem(fileName)}.pdf`,
       format: "pdf",
+      height: rasterImage.height,
+      width: rasterImage.width,
     };
   }
 
@@ -56,5 +58,7 @@ export async function createCombinedExportFile({
     blob: rasterImage.blob,
     fileName: `${exportFileStem(fileName)}.${settings.format}`,
     format: settings.format,
+    height: rasterImage.height,
+    width: rasterImage.width,
   };
 }

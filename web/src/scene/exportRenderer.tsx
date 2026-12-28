@@ -174,6 +174,36 @@ let pooledOffscreenRenderer: PooledOffscreenExportRenderer | null = null;
 const pendingDisposalRenderers = new Set<PooledOffscreenExportRenderer>();
 let offscreenRenderQueue: Promise<void> = Promise.resolve();
 let offscreenRenderNonce = 0;
+let lastOffscreenWebGLRendererInfo: string | null = null;
+
+export function getLastOffscreenWebGLRendererInfo(): string | null {
+  return lastOffscreenWebGLRendererInfo;
+}
+
+function readWebGLRendererString(gl: THREE.WebGLRenderer | null | undefined): string | null {
+  try {
+    const context = gl?.getContext?.();
+    if (!context || typeof context.getParameter !== "function") {
+      return null;
+    }
+    const debugInfo =
+      typeof context.getExtension === "function"
+        ? context.getExtension("WEBGL_debug_renderer_info")
+        : null;
+    if (debugInfo) {
+      const unmasked = context.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmasked === "string" && unmasked.trim().length > 0) {
+        return unmasked.trim();
+      }
+    }
+    const renderer = context.getParameter(context.RENDERER);
+    return typeof renderer === "string" && renderer.trim().length > 0
+      ? renderer.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export function setOffscreenExportRendererRuntimeForTesting(
   overrides: Partial<OffscreenExportRendererRuntime> | null,
@@ -444,6 +474,10 @@ async function withPooledOffscreenRenderer<T>(
       gl: pooled.precreatedGl ?? configureOptions?.gl,
       onCreated: (createdState) => {
         pooled.rootState = createdState;
+        const rendererInfo = readWebGLRendererString(createdState.gl);
+        if (rendererInfo) {
+          lastOffscreenWebGLRendererInfo = rendererInfo;
+        }
         configureOptions?.onCreated?.(createdState);
       },
     });
@@ -451,6 +485,11 @@ async function withPooledOffscreenRenderer<T>(
 
     state = await renderIntoPooledRoot(pooled, element);
     assertRendererContextAlive(pooled, state);
+
+    const rendererInfo = readWebGLRendererString(state.gl);
+    if (rendererInfo) {
+      lastOffscreenWebGLRendererInfo = rendererInfo;
+    }
 
     const output = renderFrame(pooled, state);
     assertRendererContextAlive(pooled, state);
