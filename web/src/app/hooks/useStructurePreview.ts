@@ -11,6 +11,7 @@ import {
   BACKEND_UNAVAILABLE_MESSAGE,
   BACKEND_UNAVAILABLE_TITLE,
   DEFAULT_BOND_ALGORITHM,
+  PREVIEW_LIMIT_ERROR_CODES,
   STATIC_SCENE_PREVIEW_NAME,
   StructurePreviewError,
   defaultBondAlgorithmForScene,
@@ -26,7 +27,8 @@ import {
   CUSTOM_BONDING_MODE,
   type BondingMode,
   type CustomBondingProfile,
-} from "../../model/bondObjects";
+  type FigureBondingState,
+} from "../../model";
 import type { PreviewStatus } from "../previewState";
 import { MAX_STRUCTURE_UPLOAD_BYTES } from "../../model/structureLimits";
 import { LatestRequestRunner } from "./latestRequest";
@@ -42,23 +44,18 @@ export type StructurePreviewErrorKind =
 export type ConnectivityIntent = "bonds" | "polyhedra" | "oneHopBondedAtoms" | "objects" | "preserve";
 export type ConnectivityStatus = "deferred" | "loading" | "ready" | "error";
 
-const DETERMINISTIC_CONNECTIVITY_ERROR_CODES = new Set([
-  "scene-too-many-atoms", "scene-too-many-bonds", "scene-too-many-polyhedra",
-  "bond-cutoff-search-too-expensive", "scene-response-too-large", "structure-too-many-atoms",
-]);
-
-interface ResetLoadedPreviewOptions {
-  preserveActiveCommonPanelTab?: boolean;
-  preserveInspectorOpen?: boolean;
-}
+const DETERMINISTIC_CONNECTIVITY_ERROR_CODES = new Set<string>(
+  Object.values(PREVIEW_LIMIT_ERROR_CODES),
+);
 
 interface UseStructurePreviewOptions {
-  onBondAlgorithmSceneLoaded: (nextScene: SceneSpec) => void;
-  onPreviewCleared: () => void;
-  resetLoadedPreviewState: (
-    nextScene: SceneSpec | null,
-    options?: ResetLoadedPreviewOptions,
+  onBondAlgorithmSceneLoaded: (
+    nextScene: SceneSpec,
+    bonding: FigureBondingState,
   ) => void;
+  onPreviewCleared: () => void;
+  onResetAll: (nextScene: SceneSpec) => void;
+  onResetForNewScene: (nextScene: SceneSpec) => void;
 }
 
 interface LoadedPreviewSession {
@@ -77,7 +74,8 @@ interface SceneUpdateFailurePolicy {
 export function useStructurePreview({
   onBondAlgorithmSceneLoaded,
   onPreviewCleared,
-  resetLoadedPreviewState,
+  onResetAll,
+  onResetForNewScene,
 }: UseStructurePreviewOptions) {
   const isStaticScenePreview = hasStaticScenePreview();
   const [session, setSession] = useState<LoadedPreviewSession | null>(null);
@@ -129,8 +127,8 @@ export function useStructurePreview({
           fileName: STATIC_SCENE_PREVIEW_NAME,
           scene: nextScene,
         });
-        setConnectivityStatus(nextScene.connectivity ?? "ready");
-        resetLoadedPreviewState(nextScene);
+        setConnectivityStatus(nextScene.connectivity);
+        onResetForNewScene(nextScene);
         setPreviewStatus("ready");
       } else if (outcome.status === "error") {
         setSession(null);
@@ -145,7 +143,7 @@ export function useStructurePreview({
     return () => {
       requestRunner.cancel();
     };
-  }, [isStaticScenePreview, onPreviewCleared, requestRunner, resetLoadedPreviewState, setPreviewError]);
+  }, [isStaticScenePreview, onPreviewCleared, onResetForNewScene, requestRunner, setPreviewError]);
 
   const handleFileChange = useCallback(
     async (event: ChangeEvent<HTMLInputElement>) => {
@@ -184,9 +182,9 @@ export function useStructurePreview({
           fileName: file.name,
           scene: nextScene,
         });
-        setConnectivityStatus(nextScene.connectivity ?? "ready");
+        setConnectivityStatus(nextScene.connectivity);
         setConnectivityIntent(null);
-        resetLoadedPreviewState(nextScene);
+        onResetForNewScene(nextScene);
         setPreviewStatus("ready");
       } else if (outcome.status === "error") {
         const error = outcome.error;
@@ -202,7 +200,7 @@ export function useStructurePreview({
         );
       }
     },
-    [isStaticScenePreview, requestRunner, resetLoadedPreviewState, session, setErrorMessage, setPreviewError],
+    [isStaticScenePreview, onResetForNewScene, requestRunner, session, setErrorMessage, setPreviewError],
   );
 
   const handleConnectivityFailure = useCallback((
@@ -264,7 +262,10 @@ export function useStructurePreview({
       { allowRetry: true },
     );
     if (nextScene) {
-      onBondAlgorithmSceneLoaded(nextScene);
+      onBondAlgorithmSceneLoaded(nextScene, {
+        customProfile: profile,
+        mode: session.bondingMode,
+      });
       return true;
     }
     return false;
@@ -302,10 +303,14 @@ export function useStructurePreview({
             nextBondingMode === CUSTOM_BONDING_MODE ? nextProfile : null,
           scene: nextScene,
         }),
-        { connectivityStatus: session.scene.connectivity ?? "ready" },
+        { connectivityStatus: session.scene.connectivity },
       );
       if (nextScene) {
-        onBondAlgorithmSceneLoaded(nextScene);
+        onBondAlgorithmSceneLoaded(nextScene, {
+          customProfile:
+            nextBondingMode === CUSTOM_BONDING_MODE ? nextProfile : null,
+          mode: nextBondingMode,
+        });
       }
     },
     [
@@ -334,6 +339,7 @@ export function useStructurePreview({
       const nextProfile = hasOverrides
         ? { baseAlgorithm, cutoffOverrides }
         : null;
+      const nextMode: BondingMode = hasOverrides ? CUSTOM_BONDING_MODE : baseAlgorithm;
       const file = session.file;
 
       setConnectivityIntent("preserve");
@@ -346,14 +352,17 @@ export function useStructurePreview({
         }),
         (current, nextScene) => ({
           ...current,
-          bondingMode: hasOverrides ? CUSTOM_BONDING_MODE : baseAlgorithm,
+          bondingMode: nextMode,
           customBondingProfile: nextProfile,
           scene: nextScene,
         }),
-        { connectivityStatus: session.scene.connectivity ?? "ready" },
+        { connectivityStatus: session.scene.connectivity },
       );
       if (nextScene) {
-        onBondAlgorithmSceneLoaded(nextScene);
+        onBondAlgorithmSceneLoaded(nextScene, {
+          customProfile: nextProfile,
+          mode: nextMode,
+        });
         return true;
       }
       return false;
@@ -381,10 +390,7 @@ export function useStructurePreview({
         customBondingProfile: null,
       } : current);
       setPreviewStatus("ready");
-      resetLoadedPreviewState(scene, {
-        preserveActiveCommonPanelTab: true,
-        preserveInspectorOpen: true,
-      });
+      onResetAll(scene);
       return;
     }
 
@@ -399,19 +405,16 @@ export function useStructurePreview({
         customBondingProfile: null,
         scene,
       }),
-      { connectivityStatus: session.scene.connectivity ?? "ready" },
+      { connectivityStatus: session.scene.connectivity },
     );
     if (nextScene) {
-      resetLoadedPreviewState(nextScene, {
-        preserveActiveCommonPanelTab: true,
-        preserveInspectorOpen: true,
-      });
+      onResetAll(nextScene);
     }
   }, [
     bondingMode,
     connectivityStatus,
+    onResetAll,
     previewStatus,
-    resetLoadedPreviewState,
     runSceneUpdate,
     scene,
     session,

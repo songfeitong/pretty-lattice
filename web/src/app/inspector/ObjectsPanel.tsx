@@ -28,7 +28,6 @@ import {
   CUSTOM_BONDING_MODE,
   STYLE_SCALE_MAX,
   STYLE_SCALE_MIN,
-  type BondVisibilityOverrides,
   type BondingMode,
   type StyleState,
 } from "../../model";
@@ -59,7 +58,6 @@ export function ObjectsPanel({
   bondLocateRequest,
   bondOpacity,
   bondsVisible,
-  bondVisibilityOverrides,
   cutoffOverrides,
   hasCustomBondingProfile,
   isSceneLoading,
@@ -87,7 +85,6 @@ export function ObjectsPanel({
   bondLocateRequest: BondLocateRequest | null;
   bondOpacity: number;
   bondsVisible: boolean;
-  bondVisibilityOverrides: BondVisibilityOverrides;
   cutoffOverrides: Record<string, BondCutoffRange>;
   hasCustomBondingProfile: boolean;
   isSceneLoading: boolean;
@@ -375,7 +372,6 @@ export function ObjectsPanel({
             scene={scene}
             selectedBondId={selectedBondId}
             style={style}
-            visibilityOverrides={bondVisibilityOverrides}
           />
         </div>
       </TabsContent>

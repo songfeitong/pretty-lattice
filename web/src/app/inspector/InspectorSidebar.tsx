@@ -14,7 +14,6 @@ import { cn } from "@/lib/utils";
 import type { BondCutoffRange, BondSpec, SceneSpec } from "../../api/scene";
 import type {
   BondingMode,
-  BondVisibilityOverrides,
   StyleState,
 } from "../../model";
 import {
@@ -79,7 +78,6 @@ export function InspectorSidebar({
   bondOpacity,
   bondObjectsResetToken,
   bondsVisible,
-  bondVisibilityOverrides,
   cutoffOverrides,
   hasCustomBondingProfile,
   isOpen,
@@ -112,7 +110,6 @@ export function InspectorSidebar({
   bondOpacity: number;
   bondObjectsResetToken: number;
   bondsVisible: boolean;
-  bondVisibilityOverrides: BondVisibilityOverrides;
   cutoffOverrides: Record<string, BondCutoffRange>;
   hasCustomBondingProfile: boolean;
   isOpen: boolean;
@@ -202,7 +199,6 @@ export function InspectorSidebar({
               bondAlgorithm={bondAlgorithm}
               bondObjectsResetToken={bondObjectsResetToken}
               bondsVisible={bondsVisible}
-              bondVisibilityOverrides={bondVisibilityOverrides}
               cutoffOverrides={cutoffOverrides}
               hasCustomBondingProfile={hasCustomBondingProfile}
               isSceneLoading={isSceneLoading}

@@ -20,7 +20,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-import type { BondFamilySpec, BondSpec, SceneSpec } from "../../api/scene";
+import type { AtomSpec, BondFamilySpec, BondSpec, SceneSpec } from "../../api/scene";
 import {
   atomSiteLabel,
   baseColorSchemeForStyle,
@@ -29,17 +29,19 @@ import {
   clearBondOverridePropertyForFamily,
   elementColorOverridesForStyle,
   formatCellOffset,
-  resolveAtomAppearance,
   resolveBondOpacityForStyle,
   resolveBondRadiusForStyle,
   setBondFamilyOverrideProperty,
   setBondOverrideProperty,
-  type BondVisibilityOverrides,
   type StyleState,
 } from "../../model";
 import { lambertLegendSwatchBackground } from "../../scene/renderAppearance";
 import { BOND_RADIUS } from "../../scene/sceneGeometry";
 import { TOOL_ICON_BUTTON_CLASS } from "../surface";
+import {
+  buildCanonicalAtomByElement,
+  createBondAppearanceModel,
+} from "./bondAppearanceModel";
 import {
   CompactNumberCell,
   CompactNumberInput,
@@ -82,7 +84,6 @@ export function BondsPanel({
   scene,
   selectedBondId,
   style,
-  visibilityOverrides,
 }: {
   bondLocateRequest: BondLocateRequest | null;
   bondOpacity: number;
@@ -103,35 +104,47 @@ export function BondsPanel({
   scene: SceneSpec;
   selectedBondId: string | null;
   style: StyleState;
-  visibilityOverrides: BondVisibilityOverrides;
 }) {
   const { t } = useTranslation();
   const [pendingLocateBondId, setPendingLocateBondId] = useState<string | null>(null);
   const familyByKeyRef = useRef(new Map<string, HTMLElement>());
+  const canonicalAtomByElement = useMemo(
+    () => buildCanonicalAtomByElement(scene.atoms),
+    [scene.atoms],
+  );
   const colorScheme = baseColorSchemeForStyle(style);
   const colorOverrides = useMemo(
-    () => elementColorOverridesForStyle(scene.atoms, style),
-    [scene.atoms, style],
+    () =>
+      elementColorOverridesForStyle(scene.atoms, {
+        ...style,
+        colorScheme: style.colorScheme,
+        colorSchemeMode: style.colorSchemeMode,
+        customColormap: style.customColormap,
+        distinguishSimilarColors: style.distinguishSimilarColors,
+      }),
+    [
+      scene.atoms,
+      style.colorScheme,
+      style.colorSchemeMode,
+      style.customColormap,
+      style.distinguishSimilarColors,
+    ],
+  );
+  const bondModel = useMemo(
+    () =>
+      createBondAppearanceModel({
+        bondsVisible,
+        canonicalAtomByElement,
+        colorOverrides,
+        colorScheme,
+        scene,
+        style,
+      }),
+    [bondsVisible, canonicalAtomByElement, colorOverrides, colorScheme, scene, style],
   );
   const selectedBond = selectedBondId
     ? scene.bonds.find((bond) => bond.id === selectedBondId) ?? null
     : null;
-  const hiddenBonds = useMemo(
-    () => {
-      const relations = new Set<string>();
-      return scene.bonds.filter((bond) => {
-        if (
-          !visibilityOverrides.hiddenBondRelations.has(bond.relationId) ||
-          relations.has(bond.relationId)
-        ) {
-          return false;
-        }
-        relations.add(bond.relationId);
-        return true;
-      });
-    },
-    [scene.bonds, visibilityOverrides.hiddenBondRelations],
-  );
   const baseRadius = BOND_RADIUS * (style.bondThickness / 100);
 
   useEffect(() => {
@@ -192,7 +205,7 @@ export function BondsPanel({
       ...currentStyle,
       objectStyles: setBondOverrideProperty(
         currentStyle.objectStyles,
-        bond.id,
+        bond.relationId,
         property,
         value,
       ),
@@ -226,8 +239,7 @@ export function BondsPanel({
             const familyOpacity = clampAtomOpacity(
               style.objectStyles.bondFamilyOverrides[family.key]?.opacity ?? bondOpacity,
             );
-            const familyVisible =
-              bondsVisible && !visibilityOverrides.hiddenFamilies.has(family.key);
+            const familyVisible = bondModel.resolveFamilyVisible(family.key);
             const cutoffDraft = cutoffDrafts[family.key];
             return (
               <section
@@ -246,7 +258,10 @@ export function BondsPanel({
               >
                 <div className={cn(BOND_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-2")}>
                   <div className="flex min-w-0 items-center">
-                    <FamilyLabel family={family} scene={scene} style={style} />
+                    <FamilyLabel
+                      family={family}
+                      resolveElementColor={bondModel.resolveElementColor}
+                    />
                   </div>
                   <div
                     key={cutoffEditing ? "cutoff" : "appearance"}
@@ -311,14 +326,12 @@ export function BondsPanel({
                   <SelectedBondWorkspace
                     bond={!cutoffEditing && selectedBond?.familyKey === family.key ? selectedBond : null}
                     bondOpacity={bondOpacity}
-                    bondsVisible={bondsVisible}
-                    colorOverrides={colorOverrides}
-                    colorScheme={colorScheme}
                     onAppearanceChange={setBondAppearance}
                     onVisibilityChange={onBondVisibilityChange}
+                    resolveAtomColor={bondModel.resolveAtomColor}
+                    resolveBondVisible={bondModel.resolveBondVisible}
                     scene={scene}
                     style={style}
-                    visibilityOverrides={visibilityOverrides}
                   />
                 </div>
               </section>
@@ -326,10 +339,10 @@ export function BondsPanel({
           })}
         </div>
         <HiddenBonds
-          bonds={hiddenBonds}
+          bonds={bondModel.hiddenBonds}
           onRestore={(bond) => onBondVisibilityChange(bond, true)}
+          resolveAtomColor={bondModel.resolveAtomColor}
           scene={scene}
-          style={style}
         />
       </div>
     </TooltipProvider>
@@ -425,25 +438,21 @@ function CutoffRestoreButton({
 function SelectedBondWorkspace({
   bond,
   bondOpacity,
-  bondsVisible,
-  colorOverrides,
-  colorScheme,
   onAppearanceChange,
   onVisibilityChange,
+  resolveAtomColor,
+  resolveBondVisible,
   scene,
   style,
-  visibilityOverrides,
 }: {
   bond: BondSpec | null;
   bondOpacity: number;
-  bondsVisible: boolean;
-  colorOverrides: ReturnType<typeof elementColorOverridesForStyle>;
-  colorScheme: StyleState["colorScheme"];
   onAppearanceChange: (bond: BondSpec, property: "radius" | "opacity", value: number) => void;
   onVisibilityChange: (bond: BondSpec, visible: boolean) => void;
+  resolveAtomColor: (atom: AtomSpec | undefined) => string;
+  resolveBondVisible: (bond: BondSpec) => boolean;
   scene: SceneSpec;
   style: StyleState;
-  visibilityOverrides: BondVisibilityOverrides;
 }) {
   const { t } = useTranslation();
   const [displayedBond, setDisplayedBond] = useState(bond);
@@ -456,26 +465,30 @@ function SelectedBondWorkspace({
   const endAtom = scene.atoms[activeBond.endAtomIndex];
   if (!startAtom || !endAtom) return null;
   const baseRadius = BOND_RADIUS * (style.bondThickness / 100);
-  const visible =
-    bondsVisible &&
-    !visibilityOverrides.hiddenFamilies.has(activeBond.familyKey) &&
-    !visibilityOverrides.hiddenBondRelations.has(activeBond.relationId);
+  const visible = resolveBondVisible(activeBond);
   return (
     <div
+      data-slot="selected-bond-workspace"
       aria-hidden={!bond}
       inert={!bond}
       className={cn(
         "grid overflow-hidden transition-[grid-template-rows,opacity] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduced:transition-none",
         bond ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
       )}
-      onTransitionEnd={() => {
-        if (!bond) setDisplayedBond(null);
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget && !bond) {
+          setDisplayedBond(null);
+        }
       }}
     >
       <div className="min-h-0 overflow-hidden bg-muted/45">
         <Separator className="opacity-70" />
         <div className={cn(BOND_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-1.5")}>
-          <BondLabel bond={activeBond} scene={scene} style={style} />
+          <BondLabel
+            bond={activeBond}
+            resolveAtomColor={resolveAtomColor}
+            scene={scene}
+          />
           <RadiusCell
             ariaLabel={t("objectsPanel.radiusControl", { target: `${atomSiteLabel(startAtom)}–${atomSiteLabel(endAtom)}` })}
             value={resolveBondRadiusForStyle(activeBond, style.objectStyles, baseRadius)}
@@ -497,11 +510,16 @@ function SelectedBondWorkspace({
   );
 }
 
-function HiddenBonds({ bonds, onRestore, scene, style }: {
+function HiddenBonds({
+  bonds,
+  onRestore,
+  resolveAtomColor,
+  scene,
+}: {
   bonds: readonly BondSpec[];
   onRestore: (bond: BondSpec) => void;
+  resolveAtomColor: (atom: AtomSpec | undefined) => string;
   scene: SceneSpec;
-  style: StyleState;
 }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
@@ -548,8 +566,13 @@ function HiddenBonds({ bonds, onRestore, scene, style }: {
         <div className="min-h-0 overflow-hidden">
           <div className="mt-0.5 flex flex-col gap-0.5">
             {bonds.map((bond) => (
-              <div key={bond.id} className="flex h-7 items-center justify-between rounded-md px-2.5 text-muted-foreground hover:bg-muted/35">
-                <BondLabel bond={bond} scene={scene} showCellShift style={style} />
+              <div key={bond.relationId} className="flex h-7 items-center justify-between rounded-md px-2.5 text-muted-foreground hover:bg-muted/35">
+                <BondLabel
+                  bond={bond}
+                  resolveAtomColor={resolveAtomColor}
+                  scene={scene}
+                  showCellShift
+                />
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -578,35 +601,43 @@ function HiddenBonds({ bonds, onRestore, scene, style }: {
   );
 }
 
-function FamilyLabel({ family, scene, style }: { family: BondFamilySpec; scene: SceneSpec; style: StyleState }) {
-  const representativeAtoms = family.elements.map((element) =>
-    scene.atoms.find((atom) => !atom.isPeriodicImage && atom.element === element),
-  );
+function FamilyLabel({
+  family,
+  resolveElementColor,
+}: {
+  family: BondFamilySpec;
+  resolveElementColor: (element: string) => string;
+}) {
   return (
     <PairLabel
-      endColor={tokenColor(representativeAtoms[1], scene, style)}
+      endColor={resolveElementColor(family.elements[1])}
       endLabel={family.elements[1]}
-      startColor={tokenColor(representativeAtoms[0], scene, style)}
+      startColor={resolveElementColor(family.elements[0])}
       startLabel={family.elements[0]}
       strong
     />
   );
 }
 
-function BondLabel({ bond, scene, showCellShift = false, style }: {
+function BondLabel({
+  bond,
+  resolveAtomColor,
+  scene,
+  showCellShift = false,
+}: {
   bond: BondSpec;
+  resolveAtomColor: (atom: AtomSpec | undefined) => string;
   scene: SceneSpec;
   showCellShift?: boolean;
-  style: StyleState;
 }) {
   const startAtom = scene.atoms[bond.startAtomIndex];
   const endAtom = scene.atoms[bond.endAtomIndex];
   if (!startAtom || !endAtom) return null;
   return (
     <PairLabel
-      endColor={tokenColor(endAtom, scene, style)}
+      endColor={resolveAtomColor(endAtom)}
       endLabel={`${atomSiteLabel(endAtom)}${showCellShift ? ` (${formatCellOffset(bond.relativeImageOffset)})` : ""}`}
-      startColor={tokenColor(startAtom, scene, style)}
+      startColor={resolveAtomColor(startAtom)}
       startLabel={atomSiteLabel(startAtom)}
     />
   );
@@ -644,20 +675,6 @@ function AtomToken({ color }: { color: string }) {
       />
     </span>
   );
-}
-
-function tokenColor(
-  atom: SceneSpec["atoms"][number] | undefined,
-  scene: SceneSpec,
-  style: StyleState,
-): string {
-  if (!atom) return "#808080";
-  return resolveAtomAppearance({
-    atom,
-    colorOverrides: elementColorOverridesForStyle(scene.atoms, style),
-    colorScheme: baseColorSchemeForStyle(style),
-    style,
-  }).color;
 }
 
 function RadiusCell({ ariaLabel, onCommit, value }: { ariaLabel: string; onCommit: (value: number) => void; value: number }) {

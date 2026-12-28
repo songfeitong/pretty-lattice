@@ -21,14 +21,14 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS,
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../surface";
-import type { CameraInteractionStore } from "../cameraInteractionStore";
+import type { CameraInteractionStore } from "../../model/cameraInteractionStore";
 import {
   formatZoomPercent,
   parseZoomPercentInput,
   sliderPositionToViewScale,
   snapZoomSliderPosition,
   viewScaleToSliderPosition,
-} from "../viewState";
+} from "../../model/viewState";
 import { useCommittedInput } from "./useCommittedInput";
 import type { PreviewFpsStore } from "../../model/previewFpsStore";
 

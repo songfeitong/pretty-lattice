@@ -128,7 +128,6 @@ export function ExportTabContent({
       aspectRatioLocked: defaultSettings.aspectRatioLocked,
       height: defaultSettings.height,
       meshQuality: defaultSettings.meshQuality,
-      pixelsPerProjectedUnit: defaultSettings.pixelsPerProjectedUnit,
       supersampling: defaultSettings.supersampling,
       width: defaultSettings.width,
     });

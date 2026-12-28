@@ -10,6 +10,17 @@ import type { SceneSpec } from "../../api/scene";
 import type { CameraInteractionStore } from "../../model/cameraInteractionStore";
 import type { PreviewFpsStore } from "../../model/previewFpsStore";
 import {
+  DEFAULT_VIEW_SCALE,
+  setFigureLightStrength,
+  setPreviewDragSensitivity,
+  setPreviewInteractionLocked,
+  setPreviewInteractionMode,
+  setPreviewMouseInertia,
+  setPreviewShowFpsOverlay,
+  type CameraCommandKind,
+  type InteractionMode,
+} from "../../model";
+import {
   applyCrystalCameraRoll,
   computeCrystalCameraPose,
   createDefaultCrystalCameraState,
@@ -24,79 +35,101 @@ import {
   type CrystalCameraState,
 } from "../../scene/crystalCamera";
 import {
-  DEFAULT_VIEW_SCALE,
-  createPreviewViewState,
-  resetPreviewViewState,
-  setPreviewCameraState,
-  setPreviewDragSensitivity,
-  setPreviewInteractionLocked,
-  setPreviewInteractionMode,
-  setPreviewLightStrength,
-  setPreviewMouseInertia,
-  setPreviewShowFpsOverlay,
-  type InteractionMode,
-} from "../viewState";
+  useFigureWorkspaceSelector,
+  useFigureWorkspaceStore,
+} from "../state/figureWorkspaceStore";
 
 interface UsePreviewCameraCommandsOptions {
   cameraInteractionStore: CameraInteractionStore;
   previewFpsStore: PreviewFpsStore;
   scene: SceneSpec | null;
-  visibleScene: SceneSpec | null;
 }
 
 export function usePreviewCameraCommands({
   cameraInteractionStore,
   previewFpsStore,
   scene,
-  visibleScene,
 }: UsePreviewCameraCommandsOptions) {
-  const [viewState, setViewState] = useState(createPreviewViewState);
-  const [cameraCommandVersion, setCameraCommandVersion] = useState(0);
-  const [cameraAnimatedCommandVersion, setCameraAnimatedCommandVersion] = useState(0);
+  const store = useFigureWorkspaceStore();
+  const camera = useFigureWorkspaceSelector(store, (state) => state.figure.camera);
+  const lightStrength = useFigureWorkspaceSelector(
+    store,
+    (state) => state.figure.lighting.strength,
+  );
+  const previewSettings = useFigureWorkspaceSelector(
+    store,
+    (state) => state.previewSettings,
+  );
+  const cameraCommand = useFigureWorkspaceSelector(
+    store,
+    (state) => state.cameraCommand,
+  );
+
   const [cameraOrientationVersion, setCameraOrientationVersion] = useState(0);
-  const [isCameraCommandAnimationActive, setIsCameraCommandAnimationActive] = useState(false);
+  const [isCameraCommandAnimationActive, setIsCameraCommandAnimationActive] =
+    useState(false);
   const [isCameraControlsInteractionActive, setIsCameraControlsInteractionActive] =
     useState(false);
-  const [isCameraRollInteractionActive, setIsCameraRollInteractionActive] = useState(false);
+  const [isCameraRollInteractionActive, setIsCameraRollInteractionActive] =
+    useState(false);
   const [cameraControlsFrozenState, setCameraControlsFrozenState] =
     useState<CrystalCameraState | null>(null);
   const cameraOrientationRef = useRef(new Quaternion());
   const orientationGizmoFrameRequestRef = useRef<(() => void) | null>(null);
   const cameraControlFreezeCandidateRef = useRef<CrystalCameraState | null>(null);
-  const cameraControlFreezeRequestRef = useRef(0);
   const cameraRollInteractionBaseStateRef = useRef<CrystalCameraState | null>(null);
   const isCameraCommandAnimationActiveRef = useRef(false);
   const isCameraControlsInteractionActiveRef = useRef(false);
   const isCameraRollInteractionActiveRef = useRef(false);
 
+  const cellVectors = scene?.cell.vectors;
+
   const cameraControlsPanelState = useMemo<CrystalCameraState>(() => {
-    return cameraControlsFrozenState ?? viewState.camera;
-  }, [cameraControlsFrozenState, viewState.camera]);
+    return cameraControlsFrozenState ?? camera;
+  }, [camera, cameraControlsFrozenState]);
+
+  const dispatchCameraCommand = useCallback(
+    (kind: CameraCommandKind, nextCamera: CrystalCameraState) => {
+      store.update((current) => ({
+        ...current,
+        cameraCommand: {
+          camera: nextCamera,
+          id: current.cameraCommand.id + 1,
+          kind,
+        },
+        figure: {
+          ...current.figure,
+          camera: nextCamera,
+        },
+      }));
+    },
+    [store],
+  );
 
   const syncCameraOrientationToViewState = useCallback(() => {
     setCameraOrientationVersion((version) => version + 1);
-    setViewState((currentViewState) => {
-      if (!visibleScene) {
-        return currentViewState;
-      }
+    if (!cellVectors) {
+      return;
+    }
 
-      const poseVectors = vectorsFromCameraQuaternion(cameraOrientationRef.current);
-      return setPreviewCameraState(
-        currentViewState,
-        stateFromViewVectors(
-          visibleScene.cell.vectors,
-          currentViewState.camera.primary,
-          currentViewState.camera.secondary,
+    const poseVectors = vectorsFromCameraQuaternion(cameraOrientationRef.current);
+    store.update((current) => ({
+      ...current,
+      figure: {
+        ...current.figure,
+        camera: stateFromViewVectors(
+          cellVectors,
+          current.figure.camera.primary,
+          current.figure.camera.secondary,
           poseVectors.up,
           poseVectors.outward,
-          currentViewState.camera.primaryBasis,
+          current.figure.camera.primaryBasis,
         ),
-      );
-    });
-  }, [visibleScene]);
+      },
+    }));
+  }, [cellVectors, store]);
 
   const clearCameraDerivedUiFreezeState = useCallback(() => {
-    cameraControlFreezeRequestRef.current += 1;
     cameraControlFreezeCandidateRef.current = null;
     cameraRollInteractionBaseStateRef.current = null;
     isCameraCommandAnimationActiveRef.current = false;
@@ -108,77 +141,100 @@ export function usePreviewCameraCommands({
     setCameraControlsFrozenState(null);
   }, []);
 
-  const resetCameraForScene = useCallback(
+  const syncCameraAfterWorkspaceReset = useCallback(
     (nextScene: SceneSpec | null) => {
       const nextCellVectors = nextScene?.cell.vectors;
-      const nextCameraState = createDefaultCrystalCameraState(nextCellVectors);
+      const nextCameraState = store.getState().figure.camera;
       cameraOrientationRef.current.copy(
         computeCrystalCameraPose(nextCellVectors ?? [], nextCameraState, 1).quaternion,
       );
       clearCameraDerivedUiFreezeState();
       cameraInteractionStore.requestViewScale(DEFAULT_VIEW_SCALE);
-      setCameraCommandVersion((version) => version + 1);
+      previewFpsStore.setFpsSnapshot(0);
       setCameraOrientationVersion((version) => version + 1);
-      setViewState(createPreviewViewState(nextCellVectors));
     },
-    [cameraInteractionStore, clearCameraDerivedUiFreezeState],
+    [cameraInteractionStore, clearCameraDerivedUiFreezeState, previewFpsStore, store],
   );
 
-  const startAnimatedCameraCommand = useCallback((cameraState: CrystalCameraState) => {
-    const frozenCameraState = cameraControlsPanelState;
-    const freezeRequest = cameraControlFreezeRequestRef.current + 1;
-    cameraControlFreezeRequestRef.current = freezeRequest;
-    cameraControlFreezeCandidateRef.current = frozenCameraState;
-    setCameraControlsFrozenState(frozenCameraState);
-    queueMicrotask(() => {
-      if (
-        cameraControlFreezeRequestRef.current !== freezeRequest ||
-        isCameraCommandAnimationActiveRef.current ||
-        isCameraControlsInteractionActiveRef.current
-      ) {
-        return;
-      }
+  const startAnimatedCameraCommand = useCallback(
+    (cameraState: CrystalCameraState) => {
+      // Hold the pre-command panel snapshot; PreviewCameraController's layout effect
+      // synchronously activates the freeze before paint only when an animation starts.
+      cameraControlFreezeCandidateRef.current = cameraControlsPanelState;
+      dispatchCameraCommand("animate", cameraState);
+    },
+    [cameraControlsPanelState, dispatchCameraCommand],
+  );
 
-      cameraControlFreezeCandidateRef.current = null;
-      setCameraControlsFrozenState(null);
-    });
-    setViewState((currentViewState) => setPreviewCameraState(currentViewState, cameraState));
-    setCameraCommandVersion((version) => version + 1);
-    setCameraAnimatedCommandVersion((version) => version + 1);
-  }, [cameraControlsPanelState]);
+  const handleInteractionModeChange = useCallback(
+    (interactionMode: InteractionMode) => {
+      store.update((current) => ({
+        ...current,
+        previewSettings: setPreviewInteractionMode(
+          current.previewSettings,
+          interactionMode,
+        ),
+      }));
+    },
+    [store],
+  );
 
-  const handleInteractionModeChange = useCallback((interactionMode: InteractionMode) => {
-    setViewState((currentViewState) =>
-      setPreviewInteractionMode(currentViewState, interactionMode),
-    );
-  }, []);
+  const handleDragSensitivityChange = useCallback(
+    (dragSensitivity: number) => {
+      store.update((current) => ({
+        ...current,
+        previewSettings: setPreviewDragSensitivity(
+          current.previewSettings,
+          dragSensitivity,
+        ),
+      }));
+    },
+    [store],
+  );
 
-  const handleDragSensitivityChange = useCallback((dragSensitivity: number) => {
-    setViewState((currentViewState) =>
-      setPreviewDragSensitivity(currentViewState, dragSensitivity),
-    );
-  }, []);
+  const handleMouseInertiaChange = useCallback(
+    (mouseInertia: boolean) => {
+      store.update((current) => ({
+        ...current,
+        previewSettings: setPreviewMouseInertia(
+          current.previewSettings,
+          mouseInertia,
+        ),
+      }));
+    },
+    [store],
+  );
 
-  const handleMouseInertiaChange = useCallback((mouseInertia: boolean) => {
-    setViewState((currentViewState) =>
-      setPreviewMouseInertia(currentViewState, mouseInertia),
-    );
-  }, []);
+  const handleLightStrengthChange = useCallback(
+    (nextLightStrength: number) => {
+      store.update((current) => ({
+        ...current,
+        figure: {
+          ...current.figure,
+          lighting: setFigureLightStrength(
+            current.figure.lighting,
+            nextLightStrength,
+          ),
+        },
+      }));
+    },
+    [store],
+  );
 
-  const handleLightStrengthChange = useCallback((lightStrength: number) => {
-    setViewState((currentViewState) =>
-      setPreviewLightStrength(currentViewState, lightStrength),
-    );
-  }, []);
-
-  const handleInteractionLockedChange = useCallback((interactionLocked: boolean) => {
-    setViewState((currentViewState) =>
-      setPreviewInteractionLocked(currentViewState, interactionLocked),
-    );
-  }, []);
+  const handleInteractionLockedChange = useCallback(
+    (interactionLocked: boolean) => {
+      store.update((current) => ({
+        ...current,
+        previewSettings: setPreviewInteractionLocked(
+          current.previewSettings,
+          interactionLocked,
+        ),
+      }));
+    },
+    [store],
+  );
 
   const handleResetView = useCallback(() => {
-    const cellVectors = scene?.cell.vectors;
     const resetCameraState = createDefaultCrystalCameraState(cellVectors);
 
     clearCameraDerivedUiFreezeState();
@@ -187,12 +243,14 @@ export function usePreviewCameraCommands({
     cameraOrientationRef.current.copy(
       computeCrystalCameraPose(cellVectors ?? [], resetCameraState, 1).quaternion,
     );
-    setViewState((currentViewState) =>
-      resetPreviewViewState(currentViewState, cellVectors),
-    );
-    setCameraCommandVersion((version) => version + 1);
+    dispatchCameraCommand("reset", resetCameraState);
     setCameraOrientationVersion((version) => version + 1);
-  }, [cameraInteractionStore, clearCameraDerivedUiFreezeState, scene?.cell.vectors]);
+  }, [
+    cameraInteractionStore,
+    cellVectors,
+    clearCameraDerivedUiFreezeState,
+    dispatchCameraCommand,
+  ]);
 
   const handleCameraOrientationChange = useCallback(() => {
     if (
@@ -210,137 +268,148 @@ export function usePreviewCameraCommands({
     orientationGizmoFrameRequestRef.current?.();
   }, []);
 
-  const handleCameraStateChange = useCallback((cameraState: CrystalCameraState) => {
-    startAnimatedCameraCommand(cameraState);
-  }, [startAnimatedCameraCommand]);
+  const handleCameraStateChange = useCallback(
+    (cameraState: CrystalCameraState) => {
+      startAnimatedCameraCommand(cameraState);
+    },
+    [startAnimatedCameraCommand],
+  );
 
-  const handleShowFpsOverlayChange = useCallback((nextShowFpsOverlay: boolean) => {
-    setViewState((currentViewState) =>
-      setPreviewShowFpsOverlay(currentViewState, nextShowFpsOverlay),
-    );
-    if (!nextShowFpsOverlay) {
-      previewFpsStore.setFpsSnapshot(0);
-    }
-  }, [previewFpsStore]);
+  const handleShowFpsOverlayChange = useCallback(
+    (nextShowFpsOverlay: boolean) => {
+      store.update((current) => ({
+        ...current,
+        previewSettings: setPreviewShowFpsOverlay(
+          current.previewSettings,
+          nextShowFpsOverlay,
+        ),
+      }));
+      if (!nextShowFpsOverlay) {
+        previewFpsStore.setFpsSnapshot(0);
+      }
+    },
+    [previewFpsStore, store],
+  );
 
   const handleCameraPrimaryChange = useCallback(
     (primary: CrystalCameraPrimaryDirection) => {
-      if (!visibleScene) {
+      if (!cellVectors) {
         return;
       }
 
       clearCameraDerivedUiFreezeState();
-      setViewState((currentViewState) => {
+      store.update((current) => {
         const secondary = secondaryDirectionForPrimaryChange(
-          currentViewState.camera.primary,
-          currentViewState.camera.secondary,
+          current.figure.camera.primary,
+          current.figure.camera.secondary,
           primary,
         );
 
-        return setPreviewCameraState(
-          currentViewState,
-          stateWithPrimaryDirection(
-            visibleScene.cell.vectors,
-            cameraOrientationRef.current,
-            primary,
-            secondary,
-            currentViewState.camera.primaryBasis,
-          ),
-        );
+        return {
+          ...current,
+          figure: {
+            ...current.figure,
+            camera: stateWithPrimaryDirection(
+              cellVectors,
+              cameraOrientationRef.current,
+              primary,
+              secondary,
+              current.figure.camera.primaryBasis,
+            ),
+          },
+        };
       });
     },
-    [clearCameraDerivedUiFreezeState, visibleScene],
+    [cellVectors, clearCameraDerivedUiFreezeState, store],
   );
 
   const handleCameraSecondaryChange = useCallback(
     (secondary: CrystalCameraScreenDirection) => {
-      if (!visibleScene) {
+      if (!cellVectors) {
         return;
       }
 
       clearCameraDerivedUiFreezeState();
-      setViewState((currentViewState) => {
-        if (secondary === currentViewState.camera.primary) {
-          return currentViewState;
+      store.update((current) => {
+        if (secondary === current.figure.camera.primary) {
+          return current;
         }
 
-        return setPreviewCameraState(
-          currentViewState,
-          stateWithPrimaryDirection(
-            visibleScene.cell.vectors,
-            cameraOrientationRef.current,
-            currentViewState.camera.primary,
-            secondary,
-            currentViewState.camera.primaryBasis,
-          ),
-        );
+        return {
+          ...current,
+          figure: {
+            ...current.figure,
+            camera: stateWithPrimaryDirection(
+              cellVectors,
+              cameraOrientationRef.current,
+              current.figure.camera.primary,
+              secondary,
+              current.figure.camera.primaryBasis,
+            ),
+          },
+        };
       });
     },
-    [clearCameraDerivedUiFreezeState, visibleScene],
+    [cellVectors, clearCameraDerivedUiFreezeState, store],
   );
 
   const handleCameraRollPreviewStart = useCallback(() => {
-    if (!visibleScene) {
+    if (!cellVectors) {
       return;
     }
 
     cameraRollInteractionBaseStateRef.current = cameraControlsPanelState;
     isCameraRollInteractionActiveRef.current = true;
     setIsCameraRollInteractionActive(true);
-  }, [cameraControlsPanelState, visibleScene]);
+  }, [cameraControlsPanelState, cellVectors]);
 
   const handleCameraRollPreviewChange = useCallback(
     (rollDegrees: number) => {
-      if (!visibleScene) {
+      if (!cellVectors) {
         return;
       }
 
       const baseCameraState =
         cameraRollInteractionBaseStateRef.current ?? cameraControlsPanelState;
       cameraInteractionStore.requestCameraState(
-        applyCrystalCameraRoll(visibleScene.cell.vectors, baseCameraState, rollDegrees),
+        applyCrystalCameraRoll(cellVectors, baseCameraState, rollDegrees),
       );
     },
-    [cameraControlsPanelState, cameraInteractionStore, visibleScene],
+    [cameraControlsPanelState, cameraInteractionStore, cellVectors],
   );
 
   const handleCameraRollChange = useCallback(
     (rollDegrees: number) => {
-      if (!visibleScene) {
+      if (!cellVectors) {
         return;
       }
 
-      const baseCameraState = cameraRollInteractionBaseStateRef.current ?? viewState.camera;
+      const baseCameraState =
+        cameraRollInteractionBaseStateRef.current ?? store.getState().figure.camera;
       const nextCameraState = applyCrystalCameraRoll(
-        visibleScene.cell.vectors,
+        cellVectors,
         baseCameraState,
         rollDegrees,
       );
       cameraRollInteractionBaseStateRef.current = null;
       isCameraRollInteractionActiveRef.current = false;
       setIsCameraRollInteractionActive(false);
-      setViewState((currentViewState) =>
-        setPreviewCameraState(
-          currentViewState,
-          nextCameraState,
-        ),
-      );
-      setCameraCommandVersion((version) => version + 1);
+      dispatchCameraCommand("snap", nextCameraState);
     },
-    [viewState.camera, visibleScene],
+    [cellVectors, dispatchCameraCommand, store],
   );
 
   const handleGizmoAxisClick = useCallback(
     (axis: CrystalAxisLabel) => {
-      if (!visibleScene) {
+      if (!cellVectors) {
         return;
       }
 
       startAnimatedCameraCommand(
-        stateWithDirectAxis(visibleScene.cell.vectors, viewState.camera, axis),
+        stateWithDirectAxis(cellVectors, store.getState().figure.camera, axis),
       );
     },
-    [startAnimatedCameraCommand, viewState.camera, visibleScene],
+    [cellVectors, startAnimatedCameraCommand, store],
   );
 
   const handleCameraCommandAnimationActiveChange = useCallback((isActive: boolean) => {
@@ -352,7 +421,6 @@ export function usePreviewCameraCommands({
       return;
     }
 
-    cameraControlFreezeRequestRef.current += 1;
     cameraControlFreezeCandidateRef.current = null;
     if (
       !isCameraControlsInteractionActiveRef.current &&
@@ -369,13 +437,11 @@ export function usePreviewCameraCommands({
       setIsCameraControlsInteractionActive(isActive);
 
       if (isActive) {
-        cameraControlFreezeRequestRef.current += 1;
         cameraControlFreezeCandidateRef.current = cameraControlsPanelState;
         setCameraControlsFrozenState(cameraControlsPanelState);
         return;
       }
 
-      cameraControlFreezeRequestRef.current += 1;
       cameraControlFreezeCandidateRef.current = null;
       if (quaternionSnapshot) {
         cameraOrientationRef.current.copy(quaternionSnapshot);
@@ -389,8 +455,8 @@ export function usePreviewCameraCommands({
   );
 
   return {
-    cameraAnimatedCommandVersion,
-    cameraCommandVersion,
+    camera,
+    cameraCommand,
     cameraControlsPanelState,
     cameraOrientationRef,
     cameraOrientationVersion,
@@ -414,9 +480,10 @@ export function usePreviewCameraCommands({
     isCameraCommandAnimationActive,
     isCameraControlsInteractionActive,
     isCameraRollInteractionActive,
+    lightStrength,
     orientationGizmoFrameRequestRef,
+    previewSettings,
     requestOrientationGizmoFrame,
-    resetCameraForScene,
-    viewState,
+    syncCameraAfterWorkspaceReset,
   };
 }

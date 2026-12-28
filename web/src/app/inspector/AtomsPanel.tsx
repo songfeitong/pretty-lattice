@@ -55,14 +55,17 @@ export function AtomsPanel({
       }),
     [atomOpacity, atomsVisible, scene, selectedAtomId, style],
   );
-  const editor = createAtomAppearanceEditor({
-    atomOpacity,
-    atoms: model.objectAtoms,
-    atomsVisible,
-    onElementColorChange,
-    onStyleChange,
-    style,
-  });
+  const editor = useMemo(
+    () =>
+      createAtomAppearanceEditor({
+        atomOpacity,
+        atoms: model.objectAtoms,
+        atomsVisible,
+        onElementColorChange,
+        onStyleChange,
+      }),
+    [atomOpacity, atomsVisible, model.objectAtoms, onElementColorChange, onStyleChange],
+  );
 
   useLayoutEffect(() => {
     if (!atomLocateRequest) return;

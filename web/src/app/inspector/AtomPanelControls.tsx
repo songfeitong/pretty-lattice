@@ -290,12 +290,22 @@ function SelectedAtomWorkspace({
 
   useEffect(() => {
     if (workspace) {
-      setDisplayedWorkspace(workspace);
+      setDisplayedWorkspace((current) =>
+        current &&
+        current.atom === workspace.atom &&
+        current.editor === workspace.editor &&
+        current.appearance.color === workspace.appearance.color &&
+        current.appearance.opacity === workspace.appearance.opacity &&
+        current.appearance.radius === workspace.appearance.radius &&
+        current.appearance.visible === workspace.appearance.visible
+          ? current
+          : workspace,
+      );
       setExpanded(true);
     } else {
       setExpanded(false);
     }
-  }, [workspace?.atom.id, workspace !== null]);
+  }, [workspace]);
 
   if (!activeWorkspace) return null;
   return (

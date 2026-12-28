@@ -85,7 +85,7 @@ import {
   snapDragSensitivitySliderPosition,
   snapLightStrengthSliderPosition,
   type InteractionMode,
-} from "../viewState";
+} from "../../model/viewState";
 
 const INSPECTOR_BODY_TEXT_CLASS = "text-[13px]";
 const INSPECTOR_SECTION_TITLE_CLASS =

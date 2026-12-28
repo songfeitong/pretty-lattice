@@ -7,7 +7,7 @@ import type { PreviewSafeArea } from "../../model/layout";
 import { lambertLegendSwatchBackground } from "../../scene/renderAppearance";
 import { HexColorPicker, normalizeHexColor } from "../controls/HexColorPicker";
 import { legendElementColorPickerId } from "../colorPickerRegistry";
-import type { ElementLegendEntry } from "../elementLegend";
+import type { ElementLegendEntry } from "../../model/elementLegend";
 import { GLASS_SURFACE_CLASS } from "../surface";
 
 export function ElementLegend({

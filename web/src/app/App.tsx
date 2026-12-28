@@ -2,7 +2,6 @@ import { AlertTriangleIcon, FolderOpen, ImageDown, RefreshCw, RotateCcw } from "
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,9 +33,9 @@ import { OrientationGizmo } from "../scene/OrientationGizmo";
 import {
   CommonControlsPanel,
   type CommonPanelTab,
-} from "./controls/CommonControlsPanel";
+} from "./controls/commonPanel/CommonControlsPanel";
 import { ViewControlRail } from "./controls/ViewControlRail";
-import { createCameraInteractionStore } from "./cameraInteractionStore";
+import { createCameraInteractionStore } from "../model/cameraInteractionStore";
 import {
   ColorPickerRegistryProvider,
   useColorPickerRegistry,
@@ -61,28 +60,27 @@ import {
   InspectorToggle,
 } from "./inspector/InspectorSidebar";
 import {
+  FigureWorkspaceProvider,
+  useFigureWorkspaceSelector,
+  useFigureWorkspaceStore,
+} from "./state/figureWorkspaceStore";
+import {
   hasPolyhedra,
   previewSafeAreaForInspector,
   sceneOffsetXForInspector,
+  type FigureBondingState,
 } from "../model";
+
 const EMPTY_BOND_CUTOFF_OVERRIDES: Record<string, BondCutoffRange> = {};
-
-interface ResetLoadedPreviewOptions {
-  preserveActiveCommonPanelTab?: boolean;
-  preserveInspectorOpen?: boolean;
-}
-
-type ResetLoadedPreviewState = (
-  nextScene: SceneSpec | null,
-  options?: ResetLoadedPreviewOptions,
-) => void;
 
 export function App() {
   return (
     <MotionProvider>
       <ThemeProvider>
         <ColorPickerRegistryProvider>
-          <AppContent />
+          <FigureWorkspaceProvider>
+            <AppContent />
+          </FigureWorkspaceProvider>
         </ColorPickerRegistryProvider>
       </ThemeProvider>
     </MotionProvider>
@@ -94,35 +92,51 @@ function AppContent() {
   const { resolvedTheme } = useTheme();
   const { reducedMotion } = useMotion();
   const { closeActiveColorPicker } = useColorPickerRegistry();
-  const [activeCommonPanelTab, setActiveCommonPanelTab] =
-    useState<CommonPanelTab>("display");
+  const workspaceStore = useFigureWorkspaceStore();
+  const activeCommonPanelTab = useFigureWorkspaceSelector(
+    workspaceStore,
+    (state) => state.activeCommonPanelTab,
+  );
+  const isStructureSummaryCollapsed = useFigureWorkspaceSelector(
+    workspaceStore,
+    (state) => state.isStructureSummaryCollapsed,
+  );
   const [cameraInteractionStore] = useState(createCameraInteractionStore);
   const [previewFpsStore] = useState(createPreviewFpsStore);
-  const [isStructureSummaryCollapsed, setIsStructureSummaryCollapsed] = useState(true);
-  const [workspaceResetRequest, setWorkspaceResetRequest] = useState<{
-    options: ResetLoadedPreviewOptions;
-    scene: SceneSpec | null;
-    token: number;
-  }>({ options: {}, scene: null, token: 0 });
   const viewportSize = useViewportSize();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const resetLoadedPreviewState = useCallback<ResetLoadedPreviewState>(
-    (nextScene, options = {}) => {
+  const afterWorkspaceResetRef = useRef<(nextScene: SceneSpec | null) => void>(
+    () => {},
+  );
+
+  const handleResetForNewScene = useCallback(
+    (nextScene: SceneSpec | null) => {
       closeActiveColorPicker();
-      setWorkspaceResetRequest((currentRequest) => ({
-        options,
-        scene: nextScene,
-        token: currentRequest.token + 1,
-      }));
+      workspaceStore.resetForNewScene(nextScene);
+      afterWorkspaceResetRef.current(nextScene);
     },
-    [closeActiveColorPicker],
+    [closeActiveColorPicker, workspaceStore],
+  );
+  const handleResetAll = useCallback(
+    (nextScene: SceneSpec) => {
+      closeActiveColorPicker();
+      workspaceStore.resetAll(nextScene);
+      afterWorkspaceResetRef.current(nextScene);
+    },
+    [closeActiveColorPicker, workspaceStore],
   );
   const handlePreviewCleared = useCallback(() => {
-    resetLoadedPreviewState(null);
-  }, [resetLoadedPreviewState]);
-  const handleBondAlgorithmSceneLoaded = useCallback(() => {
-    closeActiveColorPicker();
-  }, [closeActiveColorPicker]);
+    handleResetForNewScene(null);
+  }, [handleResetForNewScene]);
+  const handleBondAlgorithmSceneLoaded = useCallback(
+    (nextScene: SceneSpec, bonding: FigureBondingState) => {
+      closeActiveColorPicker();
+      workspaceStore.setBondingState(bonding);
+      workspaceStore.pruneObjectStylesForScene(nextScene);
+    },
+    [closeActiveColorPicker, workspaceStore],
+  );
+
   const {
     bondAlgorithm,
     customBondingProfile,
@@ -144,7 +158,8 @@ function AppContent() {
   } = useStructurePreview({
     onBondAlgorithmSceneLoaded: handleBondAlgorithmSceneLoaded,
     onPreviewCleared: handlePreviewCleared,
-    resetLoadedPreviewState,
+    onResetAll: handleResetAll,
+    onResetForNewScene: handleResetForNewScene,
   });
   const appearance = useFigureAppearanceController({
     closeActiveColorPicker,
@@ -162,7 +177,6 @@ function AppContent() {
     visibleScene: appearance.visibleScene,
   });
   const {
-    bondVisibilityOverrides,
     componentOpacity,
     componentVisibility,
     elementColorOverrides,
@@ -175,9 +189,7 @@ function AppContent() {
     handleLegendElementColorChange,
     legendColorScheme,
     legendEntries,
-    objectStyleAtoms,
     previewMeshQuality,
-    resetAppearance,
     setPreviewMeshQuality,
     setShowCrystalAxisLabels,
     setStructureLineWidth,
@@ -217,13 +229,11 @@ function AppContent() {
     inspectedBondInfo,
     isInspectorOpen,
     pulsedSceneObject,
-    resetInteraction,
     selectionActivation,
   } = interaction;
   const hasVisibleScene = visibleScene !== null;
   const {
-    cameraAnimatedCommandVersion,
-    cameraCommandVersion,
+    cameraCommand,
     cameraControlsPanelState,
     cameraOrientationRef,
     cameraOrientationVersion,
@@ -247,15 +257,15 @@ function AppContent() {
     isCameraCommandAnimationActive,
     isCameraControlsInteractionActive,
     isCameraRollInteractionActive,
+    lightStrength,
     orientationGizmoFrameRequestRef,
+    previewSettings,
     requestOrientationGizmoFrame,
-    resetCameraForScene,
-    viewState,
+    syncCameraAfterWorkspaceReset,
   } = usePreviewCameraCommands({
     cameraInteractionStore,
     previewFpsStore,
     scene,
-    visibleScene,
   });
   const {
     exportError,
@@ -264,15 +274,12 @@ function AppContent() {
     handleExportFigure,
     handleExportSettingsChange,
     isExporting,
-    resetExportState,
-    setExportError,
     syncProjectedSizeForExportTab,
   } = useFigureExportController({
-    bondVisibilityOverrides,
     cameraOrientationRef,
     componentOpacity,
     componentVisibility,
-    lightStrength: viewState.lightStrength,
+    lightStrength,
     scene,
     selectedFileName,
     showCrystalAxisLabels,
@@ -292,35 +299,33 @@ function AppContent() {
     triggerLockedInteractionFeedback,
   } = useLockedInteractionFeedback({
     hasVisibleScene,
-    interactionLocked: viewState.interactionLocked,
+    interactionLocked: previewSettings.interactionLocked,
   });
 
-  useLayoutEffect(() => {
-    if (workspaceResetRequest.token === 0) {
-      return;
-    }
-    resetAppearance(workspaceResetRequest.scene);
-    resetInteraction(workspaceResetRequest.options.preserveInspectorOpen);
-    if (!workspaceResetRequest.options.preserveActiveCommonPanelTab) {
-      setActiveCommonPanelTab("display");
-    }
-    setIsStructureSummaryCollapsed(true);
-    resetExportState();
+  afterWorkspaceResetRef.current = (nextScene) => {
+    syncCameraAfterWorkspaceReset(nextScene);
     resetLockedInteractionFeedback();
-    resetCameraForScene(workspaceResetRequest.scene);
-  }, [
-    resetCameraForScene,
-    resetAppearance,
-    resetExportState,
-    resetInteraction,
-    resetLockedInteractionFeedback,
-    workspaceResetRequest,
-  ]);
+  };
 
-  const handleActiveCommonPanelTabChange = useCallback((tab: CommonPanelTab) => {
-    closeActiveColorPicker();
-    setActiveCommonPanelTab(tab);
-  }, [closeActiveColorPicker]);
+  const handleActiveCommonPanelTabChange = useCallback(
+    (tab: CommonPanelTab) => {
+      closeActiveColorPicker();
+      workspaceStore.update((current) => ({
+        ...current,
+        activeCommonPanelTab: tab,
+      }));
+    },
+    [closeActiveColorPicker, workspaceStore],
+  );
+  const handleStructureSummaryCollapsedChange = useCallback(
+    (isCollapsed: boolean) => {
+      workspaceStore.update((current) => ({
+        ...current,
+        isStructureSummaryCollapsed: isCollapsed,
+      }));
+    },
+    [workspaceStore],
+  );
   const previewSafeArea = previewSafeAreaForInspector();
   const sceneOffsetX = sceneOffsetXForInspector(isInspectorOpen, viewportSize.width);
   const effectivePreviewSafeArea = useMemo(
@@ -407,9 +412,7 @@ function AppContent() {
           >
             {visibleScene ? (
               <LatticeScene
-                cameraAnimatedCommandVersion={cameraAnimatedCommandVersion}
-                cameraCommandVersion={cameraCommandVersion}
-                cameraState={viewState.camera}
+                cameraCommand={cameraCommand}
                 cameraOrientationRef={cameraOrientationRef}
                 onCameraOrientationFrame={requestOrientationGizmoFrame}
                 onCameraOrientationChange={handleCameraOrientationChange}
@@ -428,12 +431,11 @@ function AppContent() {
                   isCameraControlsInteractionActive ||
                   isCameraRollInteractionActive
                 }
-                interactionLocked={viewState.interactionLocked}
-                interactionMode={viewState.interactionMode}
+                interactionLocked={previewSettings.interactionLocked}
+                interactionMode={previewSettings.interactionMode}
                 selectionActivation={selectionActivation}
-                mouseInertia={viewState.mouseInertia}
+                mouseInertia={previewSettings.mouseInertia}
                 layoutScene={scene ?? visibleScene}
-                resetCounter={viewState.resetCounter}
                 safeArea={previewSafeArea}
                 scene={visibleScene}
                 inspectedAtomId={inspectedAtomId}
@@ -461,14 +463,14 @@ function AppContent() {
                 previewMeshQuality={previewMeshQuality}
                 reducedMotion={reducedMotion}
                 componentOpacity={componentOpacity}
-                dragSensitivity={viewState.dragSensitivity}
-                lightStrength={viewState.lightStrength}
+                dragSensitivity={previewSettings.dragSensitivity}
+                lightStrength={lightStrength}
                 previewFpsStore={previewFpsStore}
                 style={style}
                 structureLineWidth={structureLineWidth}
                 theme={resolvedTheme}
                 showAtoms={componentVisibility.atoms}
-                showFpsOverlay={viewState.showFpsOverlay}
+                showFpsOverlay={previewSettings.showFpsOverlay}
                 showUnitCell={componentVisibility.unitCell}
                 unitCellLineStyle={unitCellLineStyle}
               />
@@ -553,7 +555,7 @@ function AppContent() {
       >
         <StructureSummaryCard
           isCollapsed={isStructureSummaryCollapsed}
-          onCollapsedChange={setIsStructureSummaryCollapsed}
+          onCollapsedChange={handleStructureSummaryCollapsedChange}
           onOpenStructure={() => fileInputRef.current?.click()}
           previewStatus={previewStatus}
           scene={scene}
@@ -620,13 +622,13 @@ function AppContent() {
         <>
           <ViewControlRail
             className={cn(isInspectorOpen ? "max-[760px]:hidden" : null)}
-            interactionLocked={viewState.interactionLocked}
+            interactionLocked={previewSettings.interactionLocked}
             lockedInteractionFeedbackCount={lockedInteractionFeedbackCount}
             onInteractionLockedChange={handleInteractionLockedChange}
             onResetView={handleResetView}
             cameraInteractionStore={cameraInteractionStore}
             previewFpsStore={previewFpsStore}
-            showFps={viewState.showFpsOverlay}
+            showFps={previewSettings.showFpsOverlay}
           />
 
           <InspectorToggle
@@ -647,7 +649,6 @@ function AppContent() {
                   bondLocateRequest={bondLocateRequest}
                   bondObjectsResetToken={bondObjectsResetToken}
                   bondsVisible={componentVisibility.bonds}
-                  bondVisibilityOverrides={bondVisibilityOverrides}
                   cutoffOverrides={
                     customBondingProfile?.cutoffOverrides ??
                     EMPTY_BOND_CUTOFF_OVERRIDES
@@ -660,16 +661,16 @@ function AppContent() {
                   selectedBondId={inspectedBondId}
                   settingsModel={{
                     distinguishSimilarColors: style.distinguishSimilarColors,
-                    dragSensitivity: viewState.dragSensitivity,
+                    dragSensitivity: previewSettings.dragSensitivity,
                     fogAffectsUnitCell: style.fogAffectsUnitCell,
                     isCustomColorScheme: style.colorSchemeMode === "custom",
-                    interactionMode: viewState.interactionMode,
-                    lightStrength: viewState.lightStrength,
-                    mouseInertia: viewState.mouseInertia,
+                    interactionMode: previewSettings.interactionMode,
+                    lightStrength,
+                    mouseInertia: previewSettings.mouseInertia,
                     previewMeshQuality,
                     selectionActivation,
                     showCrystalAxisLabels,
-                    showFpsOverlay: viewState.showFpsOverlay,
+                    showFpsOverlay: previewSettings.showFpsOverlay,
                     structureLineWidth,
                     unitCellLineStyle,
                   }}

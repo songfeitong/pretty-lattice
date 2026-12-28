@@ -21,7 +21,7 @@ import {
   type InspectedBondInfo,
   type StyleState,
 } from "../model";
-import type { ElementColorOverrides } from "./colorSchemes";
+import type { ElementColorOverrides } from "../model/colorSchemes";
 import { GLASS_SURFACE_CLASS, TOOL_ICON_BUTTON_CLASS } from "./surface";
 
 export function BondInspectorCard({

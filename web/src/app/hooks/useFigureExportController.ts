@@ -13,20 +13,21 @@ import {
   downloadFigureExportFiles,
 } from "../exportFigure";
 import {
-  createDefaultExportSettings,
+  deriveExportProjectedScale,
   syncExportSettingsProjectedSize,
   type ComponentOpacityState,
-  type BondVisibilityOverrides,
   type ComponentVisibilityState,
-  type ExportProjectedSize,
   type ExportSettingsState,
   type StyleState,
   type StructureLineWidthState,
   type UnitCellLineStyle,
 } from "../../model";
+import {
+  useFigureWorkspaceSelector,
+  useFigureWorkspaceStore,
+} from "../state/figureWorkspaceStore";
 
 interface UseFigureExportControllerOptions {
-  bondVisibilityOverrides: BondVisibilityOverrides;
   cameraOrientationRef: RefObject<Quaternion>;
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;
@@ -41,7 +42,6 @@ interface UseFigureExportControllerOptions {
 }
 
 export function useFigureExportController({
-  bondVisibilityOverrides,
   cameraOrientationRef,
   componentOpacity,
   componentVisibility,
@@ -54,17 +54,17 @@ export function useFigureExportController({
   unitCellLineStyle,
   visibleScene,
 }: UseFigureExportControllerOptions) {
+  const store = useFigureWorkspaceStore();
   const [isExporting, setIsExporting] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
-  const [exportProjectedSize, setExportProjectedSize] =
-    useState<ExportProjectedSize | null>(null);
-  const [exportSettings, setExportSettings] = useState(createDefaultExportSettings);
-
-  const resetExportState = useCallback(() => {
-    setExportError(null);
-    setExportProjectedSize(null);
-    setExportSettings(createDefaultExportSettings());
-  }, []);
+  const exportError = useFigureWorkspaceSelector(store, (state) => state.exportError);
+  const exportProjection = useFigureWorkspaceSelector(
+    store,
+    (state) => state.exportProjection,
+  );
+  const exportSettings = useFigureWorkspaceSelector(
+    store,
+    (state) => state.figure.export,
+  );
 
   const computeCurrentExportProjectedSize = useCallback(() => {
     if (!visibleScene) {
@@ -88,47 +88,92 @@ export function useFigureExportController({
     visibleScene,
   ]);
 
-  const refreshExportProjectedSize = useCallback(() => {
-    const projectedSize = computeCurrentExportProjectedSize();
-    setExportProjectedSize(projectedSize);
-    return projectedSize;
-  }, [computeCurrentExportProjectedSize]);
-
   const prepareExportSettings = useCallback(() => {
-    const projectedSize = refreshExportProjectedSize();
+    const projectedSize = computeCurrentExportProjectedSize();
     if (projectedSize === null) {
-      return exportSettings;
+      return store.getState().figure.export;
     }
 
-    const nextExportSettings = syncExportSettingsProjectedSize(
-      exportSettings,
-      projectedSize,
-    );
-    if (nextExportSettings !== exportSettings) {
-      setExportSettings(nextExportSettings);
-    }
-    return nextExportSettings;
-  }, [exportSettings, refreshExportProjectedSize]);
+    let resolvedSettings = store.getState().figure.export;
+    store.update((current) => {
+      const nextExportSettings = syncExportSettingsProjectedSize(
+        current.figure.export,
+        projectedSize,
+        current.exportProjection.pixelsPerProjectedUnit,
+      );
+      resolvedSettings = nextExportSettings;
+      return {
+        ...current,
+        exportProjection: {
+          ...current.exportProjection,
+          projectedSize,
+        },
+        figure:
+          nextExportSettings === current.figure.export
+            ? current.figure
+            : {
+                ...current.figure,
+                export: nextExportSettings,
+              },
+      };
+    });
+    return resolvedSettings;
+  }, [computeCurrentExportProjectedSize, store]);
 
-  const visibleExportProjectedSize = visibleScene ? exportProjectedSize : null;
+  const visibleExportProjectedSize = visibleScene
+    ? exportProjection.projectedSize
+    : null;
 
   const syncProjectedSizeForExportTab = useCallback(() => {
-    const projectedSize = refreshExportProjectedSize();
+    const projectedSize = computeCurrentExportProjectedSize();
     if (projectedSize === null) {
       return;
     }
 
-    setExportSettings((currentSettings) =>
-      syncExportSettingsProjectedSize(currentSettings, projectedSize),
-    );
-  }, [refreshExportProjectedSize]);
+    store.update((current) => {
+      const nextExportSettings = syncExportSettingsProjectedSize(
+        current.figure.export,
+        projectedSize,
+        current.exportProjection.pixelsPerProjectedUnit,
+      );
+      return {
+        ...current,
+        exportProjection: {
+          ...current.exportProjection,
+          projectedSize,
+        },
+        figure:
+          nextExportSettings === current.figure.export
+            ? current.figure
+            : {
+                ...current.figure,
+                export: nextExportSettings,
+              },
+      };
+    });
+  }, [computeCurrentExportProjectedSize, store]);
 
   const handleExportSettingsChange = useCallback(
     (nextExportSettings: ExportSettingsState) => {
-      setExportSettings(nextExportSettings);
-      setExportError(null);
+      store.update((current) => ({
+        ...current,
+        exportError: null,
+        exportProjection: {
+          ...current.exportProjection,
+          pixelsPerProjectedUnit: deriveExportProjectedScale(
+            current.figure.export,
+            nextExportSettings,
+            current.exportProjection.projectedSize,
+            current.exportProjection.pixelsPerProjectedUnit,
+          ),
+        },
+        figure: {
+          ...current.figure,
+          export: nextExportSettings,
+        },
+      }));
     },
-    [],
+    [store],
   );
 
   const handleExportFigure = useCallback(async () => {
@@ -137,12 +182,13 @@ export function useFigureExportController({
     }
 
     setIsExporting(true);
-    setExportError(null);
+    store.update((current) =>
+      current.exportError === null ? current : { ...current, exportError: null },
+    );
 
     try {
       const settingsForExport = prepareExportSettings();
       const exportFiles = await createFigureExportFiles({
-        bondVisibilityOverrides,
         cameraPose: createCameraPoseSnapshot(cameraOrientationRef.current),
         componentOpacity,
         componentVisibility,
@@ -157,17 +203,16 @@ export function useFigureExportController({
       });
       await downloadFigureExportFiles(exportFiles, selectedFileName);
     } catch (error) {
-      setExportError(
+      const message =
         error instanceof Error
           ? error.message
-          : "Could not export this structure figure.",
-      );
+          : "Could not export this structure figure.";
+      store.update((current) => ({ ...current, exportError: message }));
     } finally {
       setIsExporting(false);
     }
   }, [
     cameraOrientationRef,
-    bondVisibilityOverrides,
     componentOpacity,
     componentVisibility,
     isExporting,
@@ -176,6 +221,7 @@ export function useFigureExportController({
     scene,
     selectedFileName,
     showCrystalAxisLabels,
+    store,
     style,
     structureLineWidth,
     unitCellLineStyle,
@@ -188,9 +234,6 @@ export function useFigureExportController({
     handleExportFigure,
     handleExportSettingsChange,
     isExporting,
-    resetExportState,
-    setExportError,
-    setExportSettings,
     syncProjectedSizeForExportTab,
   };
 }

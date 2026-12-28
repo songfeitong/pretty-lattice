@@ -9,7 +9,6 @@ import {
   clearAtomOverridePropertyForAtom,
   clearAtomOverridePropertyForElement,
   clearObjectStyleProperty,
-  createCustomAtomRadii,
   createCustomColormapFromStyle,
   elementColorOverridesForStyle,
   setAtomOverrideProperty,
@@ -17,6 +16,7 @@ import {
   type AtomRadiusStyleModel,
   type StyleState,
 } from "../../model";
+import { elementColorForScheme } from "../../model/colorSchemes";
 import { clampPercentValue } from "../controls/commonPanel/sharedControls";
 import { elementRowAppearance } from "./atomAppearanceModel";
 
@@ -41,35 +41,37 @@ export function createAtomAppearanceEditor({
   atomsVisible,
   onElementColorChange,
   onStyleChange,
-  style,
 }: {
   atomOpacity: number;
   atoms: readonly AtomSpec[];
   atomsVisible: boolean;
   onElementColorChange: (element: string, color: string) => void;
   onStyleChange: Dispatch<SetStateAction<StyleState>>;
-  style: StyleState;
 }): AtomAppearanceEditor {
   const updateElementProperty = (
     element: string,
     property: "opacity" | "radius" | "visible",
     value: number | boolean,
   ) => {
-    const nextStyle =
-      property === "radius" ? ensureCustomRadiusStyle(style, atoms) : style;
-    let objectStyles = setElementOverrideProperty(
-      nextStyle.objectStyles,
-      element,
-      property,
-      value,
-    );
-    objectStyles = clearAtomOverridePropertyForElement(
-      objectStyles,
-      atoms,
-      element,
-      property,
-    );
-    onStyleChange({ ...nextStyle, objectStyles });
+    onStyleChange((currentStyle) => {
+      const nextStyle =
+        property === "radius"
+          ? ensureCustomRadiusStyle(currentStyle)
+          : currentStyle;
+      let objectStyles = setElementOverrideProperty(
+        nextStyle.objectStyles,
+        element,
+        property,
+        value,
+      );
+      objectStyles = clearAtomOverridePropertyForElement(
+        objectStyles,
+        atoms,
+        element,
+        property,
+      );
+      return { ...nextStyle, objectStyles };
+    });
   };
 
   const updateAtomProperty = (
@@ -77,20 +79,22 @@ export function createAtomAppearanceEditor({
     property: "color" | "opacity" | "radius" | "visible",
     value: string | number | boolean,
   ) => {
-    const nextStyle =
-      property === "radius"
-        ? ensureCustomRadiusStyle(style, atoms)
-        : property === "color"
-          ? ensureCustomColorStyle(style, atoms)
-          : style;
-    onStyleChange({
-      ...nextStyle,
-      objectStyles: setAtomOverrideProperty(
-        nextStyle.objectStyles,
-        atom.siteId,
-        property,
-        value,
-      ),
+    onStyleChange((currentStyle) => {
+      const nextStyle =
+        property === "radius"
+          ? ensureCustomRadiusStyle(currentStyle)
+          : property === "color"
+            ? ensureCustomColorStyle(currentStyle, atoms)
+            : currentStyle;
+      return {
+        ...nextStyle,
+        objectStyles: setAtomOverrideProperty(
+          nextStyle.objectStyles,
+          atom.siteId,
+          property,
+          value,
+        ),
+      };
     });
   };
 
@@ -109,19 +113,19 @@ export function createAtomAppearanceEditor({
       updateAtomProperty(atom, "visible", visible),
     setAtomColor: (atom, color) => updateAtomProperty(atom, "color", color),
     restoreAtomVisibility: (atom) => {
-      onStyleChange({
-        ...style,
+      onStyleChange((currentStyle) => ({
+        ...currentStyle,
         objectStyles: clearAtomOverridePropertyForAtom(
-          style.objectStyles,
+          currentStyle.objectStyles,
           atom,
           "visible",
         ),
-      });
+      }));
     },
     setAtomRadiusModel: (atomRadiusModel) => {
       onStyleChange((currentStyle) => {
         if (atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL) {
-          return ensureCustomRadiusStyle(currentStyle, atoms);
+          return ensureCustomRadiusStyle(currentStyle);
         }
         return {
           ...currentStyle,
@@ -164,7 +168,7 @@ export function createAtomAppearanceEditor({
           atoms,
           currentStyle,
         );
-        const nextStyle = ensureCustomRadiusStyle(currentStyle, atoms);
+        const nextStyle = ensureCustomRadiusStyle(currentStyle);
         let objectStyles = setElementOverrideProperty(
           nextStyle.objectStyles,
           element,
@@ -196,16 +200,22 @@ export function createAtomAppearanceEditor({
             property,
           );
         }
+        const nextElements = { ...customColormap.elements };
+        if (
+          appearance.color !==
+          elementColorForScheme(element, customColormap.baseColorScheme)
+        ) {
+          nextElements[element] = appearance.color;
+        } else {
+          delete nextElements[element];
+        }
         return {
           ...nextStyle,
           colorScheme: customColormap.baseColorScheme,
           colorSchemeMode: "custom",
           customColormap: {
             ...customColormap,
-            elements: {
-              ...customColormap.elements,
-              [element]: appearance.color,
-            },
+            elements: nextElements,
           },
           objectStyles,
         };
@@ -214,14 +224,10 @@ export function createAtomAppearanceEditor({
   };
 }
 
-function ensureCustomRadiusStyle(
-  style: StyleState,
-  atoms: readonly AtomSpec[],
-): StyleState {
+function ensureCustomRadiusStyle(style: StyleState): StyleState {
   if (style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL) {
     return style;
   }
-  const customAtomRadii = createCustomAtomRadii(atoms, style);
   const objectStylesWithoutRadius = clearObjectStyleProperty(
     style.objectStyles,
     "radius",
@@ -231,7 +237,7 @@ function ensureCustomRadiusStyle(
     atomRadiusModel: CUSTOM_ATOM_RADIUS_MODEL,
     objectStyles: {
       ...objectStylesWithoutRadius,
-      customAtomRadii,
+      customAtomRadii: {},
       customRadiusBaseModel: style.atomRadiusModel,
       customRadiusPreviousScale: style.atomRadius,
     },
