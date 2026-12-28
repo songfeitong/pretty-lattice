@@ -234,6 +234,67 @@ describe("crystal camera math", () => {
     expect(Number.isFinite(vectors.outward.y)).toBe(true);
     expect(Math.abs(vectors.up.dot(vectors.outward))).toBeLessThan(0.000001);
   });
+
+  test("supports reciprocal (h k l) primary basis distinct from direct [u v w] on non-orthogonal cells", () => {
+    const monoclinicCell: VectorTuple[] = [
+      [4, 0, 0],
+      [0, 3, 0],
+      [2, 0, 4],
+    ];
+    const directC = computeCrystalCameraVectors(monoclinicCell, {
+      direct: [0, 0, 1],
+      primary: "outward",
+      reciprocal: [1, 0, 0],
+      secondary: "right",
+      rollDegrees: 0,
+    });
+    const reciprocal001 = computeCrystalCameraVectors(monoclinicCell, {
+      direct: [1, 0, 0],
+      primary: "outward",
+      primaryBasis: "reciprocal",
+      reciprocal: [0, 0, 1],
+      secondary: "right",
+      rollDegrees: 0,
+    });
+
+    // Direct [0 0 1] leans along c = (2, 0, 4), while reciprocal (0 0 1) is perpendicular to the ab plane (0, 0, 1).
+    expectVectorClose(directC.outward, [1 / Math.sqrt(5), 0, 2 / Math.sqrt(5)]);
+    expectVectorClose(reciprocal001.outward, [0, 0, 1]);
+    expectVectorClose(reciprocal001.right, [1, 0, 0]);
+    expectVectorClose(reciprocal001.up, [0, 1, 0]);
+
+    const rolled = applyCrystalCameraRoll(
+      monoclinicCell,
+      {
+        direct: [1, 0, 0],
+        primary: "outward",
+        primaryBasis: "reciprocal",
+        reciprocal: [0, 0, 1],
+        secondary: "right",
+        rollDegrees: 0,
+      },
+      90,
+    );
+    const rolledVectors = computeCrystalCameraVectors(monoclinicCell, rolled);
+    expect(rolled.primaryBasis).toBe("reciprocal");
+    expect(rolled.reciprocal).toEqual([0, 0, 1]);
+    expectVectorClose(rolledVectors.outward, [0, 0, 1]);
+    expectVectorClose(rolledVectors.right, [0, 1, 0]);
+    expectVectorClose(rolledVectors.up, [-1, 0, 0]);
+
+    const roundTripped = stateFromViewVectors(
+      monoclinicCell,
+      "outward",
+      "right",
+      reciprocal001.up,
+      reciprocal001.outward,
+      "reciprocal",
+    );
+    expect(roundTripped.primaryBasis).toBe("reciprocal");
+    expect(roundTripped.reciprocal).toEqual([0, 0, 1]);
+    expect(roundTripped.direct).toEqual([1, 0, 0]);
+    expect(roundTripped.rollDegrees).toBeCloseTo(0);
+  });
 });
 
 function expectVectorClose(actual: Vector3, expected: VectorTuple) {

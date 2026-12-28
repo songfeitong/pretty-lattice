@@ -2,6 +2,7 @@ import { Matrix4, Quaternion, Vector3 } from "three";
 
 import type {
   CrystalAxisLabel,
+  CrystalCameraBasis,
   CrystalCameraPrimaryDirection,
   CrystalCameraScreenDirection,
   CrystalCameraState,
@@ -9,11 +10,13 @@ import type {
 import {
   computeStandardViewVectors,
   withDefaultCellVectors,
+  type StandardCameraPose,
   type VectorTuple,
 } from "./viewMath";
 
 export type {
   CrystalAxisLabel,
+  CrystalCameraBasis,
   CrystalCameraPrimaryDirection,
   CrystalCameraScreenDirection,
   CrystalCameraState,
@@ -24,14 +27,8 @@ export interface CrystalBasisVectors {
   reciprocal: [Vector3, Vector3, Vector3];
 }
 
-export interface CrystalCameraPose {
-  cameraPosition: VectorTuple;
-  cameraUp: VectorTuple;
-  distance: number;
-  outward: VectorTuple;
+export interface CrystalCameraPose extends StandardCameraPose {
   quaternion: Quaternion;
-  target: VectorTuple;
-  up: VectorTuple;
 }
 
 export interface CrystalCameraVectors {
@@ -158,7 +155,6 @@ export function computeCrystalCameraPose(
     outward: vectorTuple(cameraVectors.outward),
     quaternion,
     target: vectorTuple(CAMERA_TARGET),
-    up: vectorTuple(cameraVectors.up),
   };
 }
 
@@ -167,24 +163,28 @@ export function computeCrystalCameraVectors(
   state: CrystalCameraState,
 ): CrystalCameraVectors {
   const basis = computeCrystalBasisVectors(vectors);
-  const direct = coefficientsToVector(
-    state.direct,
-    basis.direct,
-    new Vector3(0, 0, 1),
-  ).normalize();
-  const reciprocal = vectorFromBasisCoefficients(state.reciprocal, basis.reciprocal);
-  const fallbackSecondary = cyclicSecondaryForPrimary(basis, direct);
-  const secondary = projectPerpendicular(reciprocal, direct, fallbackSecondary);
+  const primaryBasis = resolvePrimaryBasis(state.primaryBasis);
+  const primary = primaryVectorForState(basis, state);
+  const rawSecondary =
+    primaryBasis === "reciprocal"
+      ? vectorFromBasisCoefficients(state.direct, basis.direct)
+      : vectorFromBasisCoefficients(state.reciprocal, basis.reciprocal);
+  const fallbackSecondary = cyclicSecondaryForPrimary(
+    basis,
+    primary,
+    primaryBasis,
+  );
+  const secondary = projectPerpendicular(rawSecondary, primary, fallbackSecondary);
   const screenFrame = completeScreenFrame(
     state.primary,
-    direct,
+    primary,
     state.secondary,
     secondary,
   );
 
   return {
     outward: screenFrame.outward,
-    primary: direct,
+    primary,
     right: screenFrame.right,
     secondary,
     up: screenFrame.upward,
@@ -197,12 +197,9 @@ export function applyCrystalCameraRoll(
   rollDegrees: number,
 ): CrystalCameraState {
   const basis = computeCrystalBasisVectors(vectors);
-  const primary = coefficientsToVector(
-    state.direct,
-    basis.direct,
-    new Vector3(0, 0, 1),
-  ).normalize();
-  const anchor = cyclicSecondaryForPrimary(basis, primary);
+  const primaryBasis = resolvePrimaryBasis(state.primaryBasis);
+  const primary = primaryVectorForState(basis, state);
+  const anchor = cyclicSecondaryForPrimary(basis, primary, primaryBasis);
   const rollAnchorDirection = defaultSecondaryDirectionForPrimary(
     state.primary,
   );
@@ -225,6 +222,16 @@ export function applyCrystalCameraRoll(
     safeSecondaryDirection,
   );
 
+  if (primaryBasis === "reciprocal") {
+    return {
+      ...state,
+      direct: normalizeCoefficients(vectorToDirectCoefficients(secondary, basis)),
+      primaryBasis: "reciprocal",
+      secondary: safeSecondaryDirection,
+      rollDegrees: normalizeRollDegrees(rollDegrees),
+    };
+  }
+
   return {
     ...state,
     reciprocal: normalizeCoefficients(
@@ -240,6 +247,7 @@ export function stateWithPrimaryDirection(
   quaternion: Quaternion,
   primary: CrystalCameraPrimaryDirection,
   secondary = defaultSecondaryDirectionForPrimary(primary),
+  primaryBasis: CrystalCameraBasis = "direct",
 ): CrystalCameraState {
   const poseVectors = vectorsFromCameraQuaternion(quaternion);
 
@@ -249,6 +257,7 @@ export function stateWithPrimaryDirection(
     secondary,
     poseVectors.up,
     poseVectors.outward,
+    primaryBasis,
   );
 }
 
@@ -258,6 +267,7 @@ export function stateFromViewVectors(
   secondary: CrystalCameraScreenDirection,
   up: Vector3,
   outward: Vector3,
+  primaryBasis: CrystalCameraBasis = "direct",
 ): CrystalCameraState {
   const basis = computeCrystalBasisVectors(vectors);
   const safeSecondaryDirection = normalizeSecondaryDirection(
@@ -271,7 +281,7 @@ export function stateFromViewVectors(
     safeSecondaryDirection,
   );
   const safePrimary = normalizeOrFallback(primaryVector, new Vector3(0, 0, 1));
-  const anchor = cyclicSecondaryForPrimary(basis, safePrimary);
+  const anchor = cyclicSecondaryForPrimary(basis, safePrimary, primaryBasis);
   const rollAnchorDirection = defaultSecondaryDirectionForPrimary(primary);
   const rollVector = screenVectorForDirection(poseVectors, rollAnchorDirection);
   const safeRollVector = projectPerpendicular(rollVector, safePrimary, anchor);
@@ -285,6 +295,21 @@ export function stateFromViewVectors(
     safeRollVector,
     safePrimary,
   );
+
+  if (primaryBasis === "reciprocal") {
+    return {
+      direct: normalizeCoefficients(
+        vectorToDirectCoefficients(safeSecondary, basis),
+      ),
+      primary,
+      primaryBasis: "reciprocal",
+      reciprocal: normalizeCoefficients(
+        vectorToReciprocalCoefficients(safePrimary, basis),
+      ),
+      secondary: safeSecondaryDirection,
+      rollDegrees: normalizeRollDegrees(rollDegrees),
+    };
+  }
 
   return {
     direct: normalizeCoefficients(
@@ -304,11 +329,13 @@ export function stateWithDirectAxis(
   state: CrystalCameraState,
   axis: CrystalAxisLabel,
 ): CrystalCameraState {
-  const nextState = {
+  const nextState: CrystalCameraState = {
     ...state,
     direct: crystalAxisDirectCoefficients(axis),
+    primaryBasis: undefined,
     secondary: defaultSecondaryDirectionForPrimary(state.primary),
   };
+  delete nextState.primaryBasis;
 
   return applyCrystalCameraRoll(vectors, nextState, 0);
 }
@@ -364,14 +391,43 @@ export function vectorsFromCameraQuaternion(quaternion: Quaternion): {
   };
 }
 
+function resolvePrimaryBasis(
+  primaryBasis: CrystalCameraBasis | undefined,
+): CrystalCameraBasis {
+  return primaryBasis === "reciprocal" ? "reciprocal" : "direct";
+}
+
+function primaryVectorForState(
+  basis: CrystalBasisVectors,
+  state: CrystalCameraState,
+): Vector3 {
+  if (resolvePrimaryBasis(state.primaryBasis) === "reciprocal") {
+    return coefficientsToVector(
+      state.reciprocal,
+      basis.reciprocal,
+      new Vector3(0, 0, 1),
+    ).normalize();
+  }
+
+  return coefficientsToVector(
+    state.direct,
+    basis.direct,
+    new Vector3(0, 0, 1),
+  ).normalize();
+}
+
 function cyclicSecondaryForPrimary(
   basis: CrystalBasisVectors,
   primary: Vector3,
+  primaryBasis: CrystalCameraBasis = "direct",
 ): Vector3 {
   const safePrimary = normalizeOrFallback(primary, new Vector3(0, 0, 1));
-  const directCoefficients = vectorToDirectCoefficients(safePrimary, basis);
-  const [u, v, w] = directCoefficients;
-  const cyclicDirect = directVectorFromCoefficients([w, u, v], basis);
+  const coefficients =
+    primaryBasis === "reciprocal"
+      ? vectorToReciprocalCoefficients(safePrimary, basis)
+      : vectorToDirectCoefficients(safePrimary, basis);
+  const [c0, c1, c2] = coefficients;
+  const cyclicDirect = directVectorFromCoefficients([c2, c0, c1], basis);
 
   for (const candidate of [cyclicDirect, basis.direct[2], basis.direct[0]]) {
     const projected = candidate

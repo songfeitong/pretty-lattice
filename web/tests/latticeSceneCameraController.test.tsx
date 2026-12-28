@@ -20,6 +20,7 @@ class MockControls {
   staticMoving = false;
   target = new Vector3();
   touches: Record<string, unknown> = {};
+  disposeCalls = 0;
   updateCalls = 0;
   zoomSpeed = 1.2;
   private listeners = new Map<string, Set<() => void>>();
@@ -34,7 +35,9 @@ class MockControls {
     this.listeners.set(type, listeners);
   }
 
-  dispose() {}
+  dispose() {
+    this.disposeCalls += 1;
+  }
 
   handleResize() {}
 
@@ -933,6 +936,47 @@ describe("LatticeScene camera commands", () => {
     act(() => latestControls?.dispatchTestEvent("end"));
 
     expect(interactionChanges).toEqual([]);
+  });
+
+  test("updates drag sensitivity and mouse inertia in place without recreating controls", () => {
+    const scene = orthogonalScene();
+    const baseProps = {
+      cameraCommandVersion: 0,
+      cameraInteractionStore: createCameraInteractionStore(),
+      cameraState: createDefaultCrystalCameraState(scene.cell.vectors),
+      componentOpacity: createDefaultComponentOpacity(),
+      dragSensitivity: 1,
+      interactionLocked: false,
+      interactionMode: "trackball" as const,
+      mouseInertia: true,
+      resetCounter: 0,
+      scene,
+      style: createDefaultStyle(),
+    };
+
+    const { rerender } = render(<LatticeScene {...baseProps} />);
+    const initialControls = latestControls;
+    expect(initialControls).toBeInstanceOf(MockTrackballControls);
+    expect(initialControls?.disposeCalls).toBe(0);
+    expect(initialControls?.rotateSpeed).toBeCloseTo(2);
+    expect(initialControls?.staticMoving).toBe(false);
+
+    rerender(<LatticeScene {...baseProps} dragSensitivity={2.5} />);
+    expect(latestControls).toBe(initialControls);
+    expect(initialControls?.disposeCalls).toBe(0);
+    expect(initialControls?.rotateSpeed).toBeCloseTo(5);
+
+    rerender(
+      <LatticeScene
+        {...baseProps}
+        dragSensitivity={2.5}
+        mouseInertia={false}
+      />,
+    );
+    expect(latestControls).toBe(initialControls);
+    expect(initialControls?.disposeCalls).toBe(0);
+    expect(initialControls?.staticMoving).toBe(true);
+    expect(initialControls?.rotateSpeed).toBeCloseTo(8);
   });
 });
 
