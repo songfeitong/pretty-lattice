@@ -5,17 +5,30 @@ import math
 from pymatgen.core import Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
+from pretty_lattice.structures.periodic_images import (
+    clean_float,
+    normalize_element_symbol,
+    site_element_symbol,
+)
 from pretty_lattice.structures.schema import (
     LARGE_STRUCTURE_ATOM_COUNT,
     StructureSummarySpec,
     SymmetrySummarySpec,
 )
 from pretty_lattice.structures.symmetry import point_group_schoenflies_symbol
+from pretty_lattice.structures.warning_policy import suppress_third_party_structure_warnings
+
+DEFAULT_SYMPREC = 1e-5
 
 
-def build_structure_summary(structure: Structure) -> StructureSummarySpec:
+def build_structure_summary(
+    structure: Structure,
+    *,
+    symprec: float = DEFAULT_SYMPREC,
+) -> StructureSummarySpec:
     a, b, c = (float(value) for value in structure.lattice.abc)
     alpha, beta, gamma = (float(value) for value in structure.lattice.angles)
+    volume = float(structure.lattice.volume)
 
     return {
         "formula": structure.composition.reduced_formula or "-",
@@ -28,23 +41,38 @@ def build_structure_summary(structure: Structure) -> StructureSummarySpec:
             "beta": _format_angle(beta),
             "gamma": _format_angle(gamma),
         },
-        "symmetry": build_symmetry_summary(structure),
+        "parameters": {
+            "a": _finite_number(a),
+            "b": _finite_number(b),
+            "c": _finite_number(c),
+            "alpha": _finite_number(alpha),
+            "beta": _finite_number(beta),
+            "gamma": _finite_number(gamma),
+            "volume": _finite_number(volume),
+        },
+        "elementCounts": _element_counts(structure),
+        "symmetry": build_symmetry_summary(structure, symprec=symprec),
     }
 
 
-def build_symmetry_summary(structure: Structure) -> SymmetrySummarySpec:
+def build_symmetry_summary(
+    structure: Structure,
+    *,
+    symprec: float = DEFAULT_SYMPREC,
+) -> SymmetrySummarySpec:
     if not has_valid_3d_periodic_cell(structure):
         return _unavailable_symmetry_summary()
     if len(structure) >= LARGE_STRUCTURE_ATOM_COUNT:
         return _unavailable_symmetry_summary()
 
     try:
-        analyzer = SpacegroupAnalyzer(structure, symprec=1e-5)
-        number = int(analyzer.get_space_group_number())
-        space_group = analyzer.get_space_group_symbol()
-        point_group = analyzer.get_point_group_symbol()
-        crystal_system = analyzer.get_crystal_system()
-        lattice_system = analyzer.get_lattice_type()
+        with suppress_third_party_structure_warnings():
+            analyzer = SpacegroupAnalyzer(structure, symprec=symprec)
+            number = int(analyzer.get_space_group_number())
+            space_group = analyzer.get_space_group_symbol()
+            point_group = analyzer.get_point_group_symbol()
+            crystal_system = analyzer.get_crystal_system()
+            lattice_system = analyzer.get_lattice_type()
     except Exception:
         return _unavailable_symmetry_summary()
 
@@ -84,6 +112,18 @@ def _unavailable_symmetry_summary() -> SymmetrySummarySpec:
         "crystalSystem": None,
         "latticeSystem": None,
     }
+
+
+def _element_counts(structure: Structure) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for site in structure:
+        symbol = normalize_element_symbol(site_element_symbol(site))
+        counts[symbol] = counts.get(symbol, 0) + 1
+    return counts
+
+
+def _finite_number(value: float) -> float:
+    return clean_float(value) if math.isfinite(value) else 0.0
 
 
 def _format_length(value: float) -> str:

@@ -4,17 +4,46 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
+from anyio import CapacityLimiter
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.gzip import GZipMiddleware
 
+from pretty_lattice import __version__
+from pretty_lattice.server.cache import PREVIEW_TASK_CONCURRENCY, RecentStructureCache
 from pretty_lattice.server.prewarm import start_structure_preview_prewarm
 from pretty_lattice.server.routes import router
 
 RESPONSE_GZIP_MINIMUM_SIZE = 4 * 1024
 RESPONSE_GZIP_COMPRESSLEVEL = 6
+PRECOMPRESSED_EXTENSIONS = (".woff2", ".png", ".jpg", ".jpeg", ".webp", ".gz", ".br")
+
+
+class _SelectiveGZipMiddleware:
+    """Apply FastAPI GZipMiddleware while skipping already-compressed binary assets."""
+
+    def __init__(
+        self,
+        app: Any,
+        *,
+        minimum_size: int = RESPONSE_GZIP_MINIMUM_SIZE,
+        compresslevel: int = RESPONSE_GZIP_COMPRESSLEVEL,
+    ) -> None:
+        self.app = app
+        self.gzip_app = GZipMiddleware(
+            app,
+            minimum_size=minimum_size,
+            compresslevel=compresslevel,
+        )
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") == "http" and _should_skip_gzip(str(scope.get("path", ""))):
+            await self.app(scope, receive, send)
+            return
+        await self.gzip_app(scope, receive, send)
 
 
 def create_app(
@@ -23,9 +52,11 @@ def create_app(
     prewarm_structure_stack: bool = True,
 ) -> FastAPI:
     lifespan = _lifespan if prewarm_structure_stack else None
-    app = FastAPI(title="Pretty Lattice", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Pretty Lattice", version=__version__, lifespan=lifespan)
+    app.state.structure_cache = RecentStructureCache()
+    app.state.preview_limiter = CapacityLimiter(PREVIEW_TASK_CONCURRENCY)
     app.add_middleware(
-        GZipMiddleware,
+        _SelectiveGZipMiddleware,
         minimum_size=RESPONSE_GZIP_MINIMUM_SIZE,
         compresslevel=RESPONSE_GZIP_COMPRESSLEVEL,
     )
@@ -38,6 +69,15 @@ def create_app(
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     start_structure_preview_prewarm()
     yield
+
+
+def _should_skip_gzip(path: str) -> bool:
+    return path.lower().endswith(PRECOMPRESSED_EXTENSIONS)
+
+
+def _is_api_path(path: str) -> bool:
+    normalized = path.lstrip("/")
+    return normalized == "api" or normalized.startswith("api/")
 
 
 def _mount_static_web(
@@ -66,6 +106,8 @@ def _mount_static_web(
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str) -> FileResponse:
+        if _is_api_path(path):
+            raise HTTPException(status_code=404, detail="Not Found")
         static_file = _resolve_static_file(resolved_static_root, path)
         if static_file is not None:
             return FileResponse(static_file)
@@ -218,4 +260,6 @@ cd web && bun run dev</code>
 
     @app.get("/{path:path}", include_in_schema=False)
     def missing_web_fallback(path: str) -> HTMLResponse:
+        if _is_api_path(path):
+            raise HTTPException(status_code=404, detail="Not Found")
         return missing_web()

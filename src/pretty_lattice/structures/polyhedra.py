@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from pymatgen.core import Structure
-from scipy.spatial import Delaunay, QhullError
+from scipy.spatial import ConvexHull, QhullError
 
-from pretty_lattice.structures.connectivity import ConnectedAtom, ConnectivityResult
+from pretty_lattice.structures.connectivity import ConnectivityResult
 from pretty_lattice.structures.periodic_images import (
     AtomKey,
     AtomRecord,
@@ -15,7 +15,8 @@ from pretty_lattice.structures.periodic_images import (
     site_specie,
 )
 from pretty_lattice.structures.preview_limits import (
-    MAX_SCENE_POLYHEDRA,
+    DEFAULT_PREVIEW_LIMITS,
+    PreviewLimits,
     enforce_scene_polyhedron_limit,
 )
 from pretty_lattice.structures.schema import PolyhedronSpec
@@ -25,6 +26,16 @@ from pretty_lattice.structures.visibility import (
     ordered_visibility_dependency_groups,
 )
 
+PLANE_NORMAL_DOT_TOLERANCE = 1.0 - 1e-6
+PLANE_OFFSET_TOLERANCE = 1e-6
+
+
+@dataclass
+class _PlaneCluster:
+    normal: list[float]
+    offset: float
+    vertex_indices: set[int] = field(default_factory=set)
+
 
 def build_polyhedra(
     *,
@@ -33,16 +44,17 @@ def build_polyhedra(
     cell_vectors: list[list[float]],
     connectivity: ConnectivityResult,
     structure: Structure,
+    limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
 ) -> list[PolyhedronSpec]:
     polyhedra: list[PolyhedronSpec] = []
 
-    for source_key, connected_atoms in connectivity.connections_by_source.items():
+    for source_key, connected_keys in connectivity.connections_by_source.items():
         center_atom = atom_records.get(source_key)
         if center_atom is None:
             continue
 
         drawn_connected_atoms, has_missing_connected_atom = _drawn_connected_atoms(
-            atom_records, connected_atoms
+            atom_records, connected_keys
         )
         if has_missing_connected_atom or len(drawn_connected_atoms) <= 3:
             continue
@@ -57,7 +69,7 @@ def build_polyhedra(
         hull_atoms = [center_atom, *(atom for _, atom in drawn_connected_atoms)]
         hull_keys = [
             source_key,
-            *(connected_atom.target_key for connected_atom, _ in drawn_connected_atoms),
+            *(target_key for target_key, _ in drawn_connected_atoms),
         ]
         try:
             hull_atom_indices = [atom_index_by_key[key] for key in hull_keys]
@@ -70,8 +82,8 @@ def build_polyhedra(
         if not faces:
             continue
 
-        if len(polyhedra) >= MAX_SCENE_POLYHEDRA:
-            enforce_scene_polyhedron_limit(MAX_SCENE_POLYHEDRA + 1)
+        if limits is not None and len(polyhedra) >= limits.max_scene_polyhedra:
+            enforce_scene_polyhedron_limit(limits.max_scene_polyhedra + 1, limits=limits)
 
         visibility_dependency_groups = [
             dependency_group
@@ -104,23 +116,23 @@ def build_polyhedra(
 
 def _drawn_connected_atoms(
     atom_records: dict[AtomKey, AtomRecord],
-    connected_atoms: list[ConnectedAtom],
-) -> tuple[list[tuple[ConnectedAtom, AtomRecord]], bool]:
-    drawn_connected_atoms: list[tuple[ConnectedAtom, AtomRecord]] = []
-    seen_atom_ids: set[str] = set()
+    connected_keys: list[AtomKey],
+) -> tuple[list[tuple[AtomKey, AtomRecord]], bool]:
+    drawn_connected_atoms: list[tuple[AtomKey, AtomRecord]] = []
+    seen_keys: set[AtomKey] = set()
     has_missing_connected_atom = False
 
-    for connected_atom in connected_atoms:
-        target_atom = atom_records.get(connected_atom.target_key)
+    for target_key in connected_keys:
+        target_atom = atom_records.get(target_key)
         if target_atom is None:
             has_missing_connected_atom = True
             continue
 
-        if connected_atom.target_atom_id in seen_atom_ids:
+        if target_key in seen_keys:
             continue
 
-        seen_atom_ids.add(connected_atom.target_atom_id)
-        drawn_connected_atoms.append((connected_atom, target_atom))
+        seen_keys.add(target_key)
+        drawn_connected_atoms.append((target_key, target_atom))
 
     return drawn_connected_atoms, has_missing_connected_atom
 
@@ -129,11 +141,11 @@ def _is_crystal_toolkit_polyhedron_center(
     structure: Structure,
     *,
     center_site_index: int,
-    connected_atoms: list[tuple[ConnectedAtom, AtomRecord]],
+    connected_atoms: list[tuple[AtomKey, AtomRecord]],
 ) -> bool:
     center_specie = site_specie(structure[center_site_index])
-    for connected_atom, _atom_record in connected_atoms:
-        connected_specie = site_specie(structure[connected_atom.target_key[0]])
+    for target_key, _atom_record in connected_atoms:
+        connected_specie = site_specie(structure[target_key[0]])
         try:
             if connected_specie < center_specie or connected_specie == center_specie:
                 return False
@@ -148,7 +160,7 @@ def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[
         return []
 
     try:
-        hull_faces = Delaunay(positions).convex_hull
+        hull_faces = ConvexHull(positions).simplices
     except (QhullError, ValueError):
         return []
 
@@ -159,7 +171,7 @@ def _merge_coplanar_hull_faces(
     positions: list[list[float]], hull_faces: Iterable[Iterable[int]]
 ) -> list[list[int]]:
     hull_centroid = _centroid(positions)
-    face_groups: dict[tuple[float, float, float, float], set[int]] = defaultdict(set)
+    plane_clusters: list[_PlaneCluster] = []
 
     for face in hull_faces:
         face_indices = tuple(int(index) for index in face)
@@ -167,23 +179,33 @@ def _merge_coplanar_hull_faces(
             continue
 
         face_positions = [positions[index] for index in face_indices]
-        plane_key = _canonical_plane_key(face_positions)
-        if plane_key is None:
+        plane = _outward_facet_plane(face_positions, hull_centroid=hull_centroid)
+        if plane is None:
             continue
+        normal, offset = plane
 
-        face_groups[plane_key].update(face_indices)
+        cluster = _find_matching_plane_cluster(plane_clusters, normal=normal, offset=offset)
+        if cluster is None:
+            plane_clusters.append(
+                _PlaneCluster(
+                    normal=normal,
+                    offset=offset,
+                    vertex_indices=set(face_indices),
+                )
+            )
+        else:
+            cluster.vertex_indices.update(face_indices)
 
     faces: list[list[int]] = []
     seen_faces: set[tuple[int, int, int]] = set()
-    for plane_key, face_vertex_indices in face_groups.items():
-        vertex_indices = sorted(face_vertex_indices)
+    for cluster in plane_clusters:
+        vertex_indices = sorted(cluster.vertex_indices)
         if len(vertex_indices) < 3:
             continue
 
-        normal = list(plane_key[:3])
         ordered_indices = _ordered_coplanar_vertex_indices(
             positions,
-            normal=normal,
+            normal=cluster.normal,
             vertex_indices=vertex_indices,
         )
         if len(ordered_indices) < 3:
@@ -206,32 +228,40 @@ def _merge_coplanar_hull_faces(
     return faces
 
 
-def _canonical_plane_key(
-    positions: list[list[float]],
-) -> tuple[float, float, float, float] | None:
+def _outward_facet_plane(
+    face_positions: list[list[float]],
+    *,
+    hull_centroid: list[float],
+) -> tuple[list[float], float] | None:
     normal = _cross(
-        _subtract(positions[1], positions[0]),
-        _subtract(positions[2], positions[0]),
+        _subtract(face_positions[1], face_positions[0]),
+        _subtract(face_positions[2], face_positions[0]),
     )
     normal_length = _norm(normal)
     if math.isclose(normal_length, 0.0, abs_tol=1e-10):
         return None
 
     normal = [coordinate / normal_length for coordinate in normal]
-    plane_offset = -_dot(normal, positions[0])
-    for coordinate in (*normal, plane_offset):
-        if not math.isclose(coordinate, 0.0, abs_tol=1e-8):
-            if coordinate < 0:
-                normal = [-value for value in normal]
-                plane_offset = -plane_offset
-            break
+    face_centroid = _centroid(face_positions)
+    if _dot(normal, _subtract(face_centroid, hull_centroid)) < 0.0:
+        normal = [-value for value in normal]
+    offset = -_dot(normal, face_positions[0])
+    return normal, offset
 
-    return (
-        round(normal[0], 8),
-        round(normal[1], 8),
-        round(normal[2], 8),
-        round(plane_offset, 8),
-    )
+
+def _find_matching_plane_cluster(
+    clusters: list[_PlaneCluster],
+    *,
+    normal: list[float],
+    offset: float,
+) -> _PlaneCluster | None:
+    for cluster in clusters:
+        if (
+            _dot(normal, cluster.normal) > PLANE_NORMAL_DOT_TOLERANCE
+            and abs(offset - cluster.offset) < PLANE_OFFSET_TOLERANCE
+        ):
+            return cluster
+    return None
 
 
 def _ordered_coplanar_vertex_indices(

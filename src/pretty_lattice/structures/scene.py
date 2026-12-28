@@ -1,6 +1,16 @@
 from __future__ import annotations
 
-from pretty_lattice.structures.scene_builder import build_scene_response, build_scene_spec
+from pretty_lattice.structures.preview_limits import (
+    DEFAULT_PREVIEW_LIMITS,
+    PreviewLimitExceeded,
+    PreviewLimits,
+)
+from pretty_lattice.structures.scene_builder import (
+    ConnectivityMode,
+    SceneBuildOptions,
+    build_scene_response,
+    build_scene_spec,
+)
 from pretty_lattice.structures.schema import (
     BOND_ALGORITHM_LABELS,
     DEFAULT_BOND_ALGORITHM,
@@ -10,7 +20,10 @@ from pretty_lattice.structures.schema import (
     AnalysisWarningSpec,
     AtomSpec,
     BondAlgorithm,
+    BondCutoffRange,
+    BondFamilySpec,
     BondSpec,
+    CellParametersSpec,
     CellSpec,
     CellSummarySpec,
     ImageReason,
@@ -30,17 +43,25 @@ __all__ = [
     "AtomSpec",
     "BOND_ALGORITHM_LABELS",
     "BondAlgorithm",
+    "BondCutoffRange",
+    "BondFamilySpec",
     "BondSpec",
+    "CellParametersSpec",
     "CellSpec",
     "CellSummarySpec",
+    "ConnectivityMode",
     "DEFAULT_BOND_ALGORITHM",
-    "LARGE_STRUCTURE_BOND_ALGORITHM",
+    "DEFAULT_PREVIEW_LIMITS",
     "ImageReason",
+    "LARGE_STRUCTURE_ATOM_COUNT",
+    "LARGE_STRUCTURE_BOND_ALGORITHM",
+    "MEDIUM_STRUCTURE_ATOM_COUNT",
     "PolyhedronSpec",
+    "PreviewLimitExceeded",
+    "PreviewLimits",
+    "SceneBuildOptions",
     "SceneSpec",
     "StructureSummarySpec",
-    "LARGE_STRUCTURE_ATOM_COUNT",
-    "MEDIUM_STRUCTURE_ATOM_COUNT",
     "SymmetrySummarySpec",
     "UnsupportedBondAlgorithmError",
     "VisibilityDependency",

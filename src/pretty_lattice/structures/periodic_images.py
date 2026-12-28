@@ -9,11 +9,13 @@ from pymatgen.core import Structure
 from pymatgen.core.sites import PeriodicSite
 
 from pretty_lattice.structures.preview_limits import (
-    MAX_SCENE_ATOMS,
+    DEFAULT_PREVIEW_LIMITS,
+    PreviewLimits,
     enforce_scene_atom_limit,
 )
 from pretty_lattice.structures.schema import AtomSpec, ImageReason, VisibilityDependency
 from pretty_lattice.structures.visibility import (
+    minimal_visibility_dependency_groups,
     ordered_image_reasons,
     ordered_visibility_dependencies,
     ordered_visibility_dependency_groups,
@@ -56,6 +58,7 @@ def build_atom_records(
     structure: Structure,
     *,
     can_generate_periodic_images: bool,
+    limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
 ) -> AtomRecords:
     sites: list[SceneSite] = []
     atom_records: dict[AtomKey, AtomRecord] = {}
@@ -99,6 +102,7 @@ def build_atom_records(
                     image_reasons=image_reasons,
                     site=site_data,
                     visibility_dependencies=visibility_dependencies,
+                    limits=limits,
                 )
                 if image_offset == CANONICAL_IMAGE_OFFSET:
                     canonical_source_keys.append((index, image_offset))
@@ -110,6 +114,7 @@ def build_atom_records(
             image_reasons=(),
             site=site_data,
             visibility_dependencies=(),
+            limits=limits,
         )
         canonical_source_keys.append((index, CANONICAL_IMAGE_OFFSET))
 
@@ -127,12 +132,13 @@ def ensure_atom_record(
     image_reasons: Sequence[ImageReason],
     site: SceneSite,
     visibility_dependencies: Sequence[VisibilityDependency],
+    limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
 ) -> AtomRecord:
     key = (site.index, image_offset)
     record = records.get(key)
     if record is None:
-        if len(records) >= MAX_SCENE_ATOMS:
-            enforce_scene_atom_limit(MAX_SCENE_ATOMS + 1)
+        if limits is not None and len(records) >= limits.max_scene_atoms:
+            enforce_scene_atom_limit(limits.max_scene_atoms + 1, limits=limits)
         record = AtomRecord(site=site, image_offset=image_offset)
         records[key] = record
 
@@ -149,9 +155,10 @@ def merge_atom_visibility_dependencies(
     if not new_dependencies:
         return
 
-    record.visibility_dependencies.update(new_dependencies)
-    if new_dependencies not in record.visibility_dependency_groups:
-        record.visibility_dependency_groups.append(new_dependencies)
+    record.visibility_dependency_groups = minimal_visibility_dependency_groups(
+        [*record.visibility_dependency_groups, new_dependencies]
+    )
+    record.visibility_dependencies = set().union(*record.visibility_dependency_groups)
 
 
 def atom_record_to_spec(

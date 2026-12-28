@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import socket
+import threading
+import time
+import webbrowser
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as metadata_version
+
+from rich import box
+from rich.console import Console, Group
+from rich.panel import Panel
+from rich.text import Text
+
+from pretty_lattice import __version__
+
+PACKAGE_NAME = "pretty-lattice"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+LOCALHOST_DISPLAY_HOST = "localhost"
+LOGO_COLOR = "cyan"
+PROMPT_SYMBOL = "›"
+_LOCALHOST_ALIASES = frozenset({"127.0.0.1", "0.0.0.0", "::", "::1"})
+
+
+def current_version() -> str:
+    try:
+        return metadata_version(PACKAGE_NAME)
+    except PackageNotFoundError:
+        return __version__
+
+
+def bind_listening_socket(
+    host: str,
+    requested_port: int,
+    *,
+    fallback_to_available_port: bool = False,
+) -> tuple[socket.socket, int]:
+    """Bind a TCP socket via getaddrinfo (IPv4/IPv6) to eliminate port-selection TOCTOU races."""
+    try:
+        return _bind_socket_for_port(host, requested_port)
+    except OSError:
+        if fallback_to_available_port and requested_port != 0:
+            return _bind_socket_for_port(host, 0)
+        raise
+
+
+def _bind_socket_for_port(host: str, port: int) -> tuple[socket.socket, int]:
+    addr_infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    last_error: OSError | None = None
+    for family, socktype, proto, _canonname, sockaddr in addr_infos:
+        sock = socket.socket(family, socktype, proto)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(sockaddr)
+            sock.set_inheritable(True)
+            bound_port = int(sock.getsockname()[1])
+            return sock, bound_port
+        except OSError as exc:
+            sock.close()
+            last_error = exc
+
+    if last_error is not None:
+        raise last_error
+    raise OSError(f"Could not resolve host address: {host}")
+
+
+def display_url(host: str, port: int) -> str:
+    if host in _LOCALHOST_ALIASES:
+        return f"http://{LOCALHOST_DISPLAY_HOST}:{port}/"
+    if ":" in host and not host.startswith("["):
+        return f"http://[{host}]:{port}/"
+    return f"http://{host}:{port}/"
+
+
+def connect_host(host: str) -> str:
+    if host in _LOCALHOST_ALIASES:
+        return LOCALHOST_DISPLAY_HOST
+    return host
+
+
+def wait_for_server(host: str, port: int, timeout_seconds: float = 30.0) -> bool:
+    deadline = time.monotonic() + timeout_seconds
+
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.2):
+                return True
+        except OSError:
+            time.sleep(0.05)
+
+    return False
+
+
+def open_browser_when_ready(url: str, host: str, port: int) -> None:
+    if not wait_for_server(host, port):
+        Console(stderr=True).print(
+            "[yellow]Could not start the local server.[/yellow] "
+            "Run [bold]prl --verbose[/bold] for details."
+        )
+        return
+
+    try:
+        opened = webbrowser.open(url)
+    except webbrowser.Error:
+        opened = False
+
+    if not opened:
+        Console(stderr=True).print(
+            "[yellow]Could not open a browser automatically.[/yellow] "
+            f"Open [cyan]{url}[/cyan] manually."
+        )
+
+
+def start_browser_opener(url: str, host: str, port: int) -> None:
+    threading.Thread(
+        target=open_browser_when_ready,
+        args=(url, host, port),
+        daemon=True,
+    ).start()
+
+
+def uvicorn_log_options(verbose: bool) -> dict[str, object]:
+    return {
+        "access_log": verbose,
+        "log_level": "info" if verbose else "warning",
+    }
+
+
+def _startup_title() -> Text:
+    return Text.assemble(
+        "💠 ",
+        ("Pretty", f"bold {LOGO_COLOR}"),
+        " ",
+        ("Lattice", f"bold {LOGO_COLOR}"),
+        "  ",
+        (f"v{current_version()}", "dim"),
+    )
+
+
+def _startup_server_line(url: str) -> Text:
+    return Text.assemble(
+        (PROMPT_SYMBOL, "green"),
+        "  ",
+        ("Local server:", "bold"),
+        "  ",
+        (url, "cyan"),
+    )
+
+
+def _startup_quit_line() -> Text:
+    return Text.assemble(
+        (PROMPT_SYMBOL, "green"),
+        "  ",
+        ("press ", "dim"),
+        ("ctrl + c", "bold"),
+        (" to quit", "dim"),
+    )
+
+
+def print_startup_banner(url: str) -> None:
+    console = Console()
+    console.print(
+        Panel.fit(
+            Group(
+                _startup_title(),
+                Text(),
+                _startup_server_line(url),
+                _startup_quit_line(),
+            ),
+            box=box.ROUNDED,
+            border_style="dim",
+            padding=(0, 1),
+        ),
+        highlight=False,
+    )
+
+
+def _serve_with_socket(
+    app: object,
+    *,
+    host: str,
+    port: int,
+    sock: socket.socket,
+    log_options: dict[str, object],
+) -> None:
+    import uvicorn
+
+    config = uvicorn.Config(app, host=host, port=port, **log_options)
+    server = uvicorn.Server(config)
+    try:
+        server.run(sockets=[sock])
+    except KeyboardInterrupt:
+        pass
+
+
+def _run_reload_server(
+    *,
+    host: str,
+    port: int,
+    log_options: dict[str, object],
+) -> None:
+    import uvicorn
+
+    try:
+        uvicorn.run(
+            "pretty_lattice.server.app:create_app",
+            host=host,
+            port=port,
+            factory=True,
+            reload=True,
+            **log_options,
+        )
+    except KeyboardInterrupt:
+        pass
+
+
+def run_gui(
+    host: str,
+    port: int,
+    no_open: bool,
+    reload: bool,
+    verbose: bool,
+    fallback_to_available_port: bool,
+) -> None:
+    sock, selected_port = bind_listening_socket(
+        host,
+        port,
+        fallback_to_available_port=fallback_to_available_port,
+    )
+    url = display_url(host, selected_port)
+    probe_host = connect_host(host)
+    log_options = uvicorn_log_options(verbose)
+
+    if reload:
+        # Uvicorn's reloader spawns a subprocess that re-binds host:port itself.
+        sock.close()
+        print_startup_banner(url)
+        if not no_open:
+            start_browser_opener(url, probe_host, selected_port)
+        _run_reload_server(host=host, port=selected_port, log_options=log_options)
+        return
+
+    try:
+        print_startup_banner(url)
+        if not no_open:
+            start_browser_opener(url, probe_host, selected_port)
+
+        from pretty_lattice.server.app import create_app
+
+        _serve_with_socket(
+            create_app(),
+            host=host,
+            port=selected_port,
+            sock=sock,
+            log_options=log_options,
+        )
+    finally:
+        sock.close()

@@ -31,7 +31,7 @@ def read_structure_bytes(payload: bytes, filename: str | None = None) -> Structu
         raise StructureReadError("Uploaded structure file is empty.")
 
     display_name = filename or "uploaded structure"
-    safe_name = _safe_upload_name(display_name)
+    safe_name = safe_upload_name(display_name)
     try:
         with TemporaryDirectory(prefix="pretty-lattice-structure-") as temp_dir:
             structure_path = Path(temp_dir) / safe_name
@@ -44,11 +44,15 @@ def read_structure_bytes(payload: bytes, filename: str | None = None) -> Structu
     return _ensure_structure(structure, display_name)
 
 
-def _safe_upload_name(filename: str) -> str:
-    name = Path(filename).name.replace("\\", "_").replace("@", "_")
+def safe_upload_name(filename: str) -> str:
+    normalized_path = filename.replace("\\", "/")
+    name = Path(normalized_path).name.replace("@", "_")
     if name in {"", ".", ".."}:
         return "uploaded-structure"
     return name
+
+
+_safe_upload_name = safe_upload_name
 
 
 def _ensure_structure(structure: Structure, display_name: str) -> Structure:

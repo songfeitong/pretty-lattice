@@ -29,6 +29,9 @@ export const LARGE_STRUCTURE_BOND_ALGORITHM: BondAlgorithm =
 export const IMAGE_REASONS = sceneContract.imageReasons as ImageReason[];
 export const VISIBILITY_DEPENDENCIES =
   sceneContract.visibilityDependencies as VisibilityDependency[];
+export const PREVIEW_LIMIT_ERROR_CODES = sceneContract.previewLimitErrorCodes;
+
+export const MAX_HEADER_CUTOFF_OVERRIDES_BYTES = 4 * 1024;
 
 export const BOND_ALGORITHM_OPTIONS: { label: string; value: BondAlgorithm }[] =
   sceneContract.bondAlgorithms.map((entry) => ({
@@ -40,6 +43,8 @@ export interface StructureSummary {
   formula: string;
   atomCount: number;
   cell: CellSummary;
+  parameters?: CellParameters;
+  elementCounts?: Record<string, number>;
   symmetry: SymmetrySummary;
 }
 
@@ -50,6 +55,16 @@ export interface CellSummary {
   alpha: string;
   beta: string;
   gamma: string;
+}
+
+export interface CellParameters {
+  a: number;
+  b: number;
+  c: number;
+  alpha: number;
+  beta: number;
+  gamma: number;
+  volume: number;
 }
 
 export interface SymmetrySummary {
@@ -200,24 +215,40 @@ export async function uploadStructurePreview(
   }
 
   const endpoint = previewEndpointForOptions(options);
-  let response: Response;
-  const headers: Record<string, string> = {
-    "content-type": file.type || "application/octet-stream",
-    "x-pretty-lattice-filename": encodeURIComponent(file.name),
-  };
-  if (options.cutoffOverrides) {
-    headers["x-pretty-lattice-bond-cutoff-overrides"] = JSON.stringify(
-      options.cutoffOverrides,
-    );
-  }
+  const serializedOverrides = options.cutoffOverrides
+    ? JSON.stringify(options.cutoffOverrides)
+    : null;
+  const useMultipart =
+    serializedOverrides !== null &&
+    new TextEncoder().encode(serializedOverrides).byteLength > MAX_HEADER_CUTOFF_OVERRIDES_BYTES;
 
+  let response: Response;
   try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers,
-      body: file,
-      signal: options.signal,
-    });
+    if (useMultipart && serializedOverrides !== null) {
+      const formData = new FormData();
+      formData.append("file", file, file.name);
+      formData.append("filename", file.name);
+      formData.append("bondCutoffOverrides", serializedOverrides);
+      response = await fetch(endpoint, {
+        method: "POST",
+        body: formData,
+        signal: options.signal,
+      });
+    } else {
+      const headers: Record<string, string> = {
+        "content-type": file.type || "application/octet-stream",
+        "x-pretty-lattice-filename": encodeURIComponent(file.name),
+      };
+      if (serializedOverrides !== null) {
+        headers["x-pretty-lattice-bond-cutoff-overrides"] = serializedOverrides;
+      }
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: file,
+        signal: options.signal,
+      });
+    }
   } catch (error) {
     if (isAbortError(error)) throw error;
     throw new StructurePreviewError(BACKEND_UNAVAILABLE_MESSAGE, "backend-unavailable");

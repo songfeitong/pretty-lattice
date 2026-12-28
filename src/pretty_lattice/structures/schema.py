@@ -2,27 +2,51 @@ from __future__ import annotations
 
 import json
 import math
-from importlib.resources import files
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict
 
-BondAlgorithm = Literal["crystal-nn", "minimum-distance", "cut-off-dict"]
-ImageReason = Literal["boundary", "bonded"]
-VisibilityDependency = Literal["boundaryAtoms", "oneHopBondedAtoms"]
+from pretty_lattice.structures.contract import (
+    BOND_ALGORITHM_ALIASES,
+    BOND_ALGORITHM_LABELS,
+    DEFAULT_BOND_ALGORITHM,
+    LARGE_STRUCTURE_ATOM_COUNT,
+    LARGE_STRUCTURE_BOND_ALGORITHM,
+    MEDIUM_STRUCTURE_ATOM_COUNT,
+    BondAlgorithm,
+    ImageReason,
+    VisibilityDependency,
+)
 
-_SCENE_CONTRACT = json.loads(files(__package__).joinpath("scene_contract.json").read_text())
-
-MEDIUM_STRUCTURE_ATOM_COUNT = int(_SCENE_CONTRACT["structureSizeTiers"]["mediumFromAtomCount"])
-LARGE_STRUCTURE_ATOM_COUNT = int(_SCENE_CONTRACT["structureSizeTiers"]["largeFromAtomCount"])
-DEFAULT_BOND_ALGORITHM = cast(BondAlgorithm, _SCENE_CONTRACT["defaultBondAlgorithm"])
-LARGE_STRUCTURE_BOND_ALGORITHM = cast(BondAlgorithm, _SCENE_CONTRACT["largeStructureBondAlgorithm"])
-BOND_ALGORITHM_LABELS: dict[BondAlgorithm, str] = {
-    cast(BondAlgorithm, entry["value"]): str(entry["pythonLabel"])
-    for entry in _SCENE_CONTRACT["bondAlgorithms"]
-}
-BOND_ALGORITHM_ALIASES: dict[str, BondAlgorithm] = {
-    alias: cast(BondAlgorithm, value)
-    for alias, value in _SCENE_CONTRACT["bondAlgorithmAliases"].items()
-}
+__all__ = [
+    "AnalysisWarningSpec",
+    "AtomSpec",
+    "BOND_ALGORITHM_ALIASES",
+    "BOND_ALGORITHM_LABELS",
+    "BondAlgorithm",
+    "BondCutoffRange",
+    "BondFamilySpec",
+    "BondSpec",
+    "CellParametersSpec",
+    "CellSpec",
+    "CellSummarySpec",
+    "CustomBondRecalculationError",
+    "DEFAULT_BOND_ALGORITHM",
+    "ImageReason",
+    "InvalidBondCutoffOverridesError",
+    "LARGE_STRUCTURE_ATOM_COUNT",
+    "LARGE_STRUCTURE_BOND_ALGORITHM",
+    "MEDIUM_STRUCTURE_ATOM_COUNT",
+    "PolyhedronSpec",
+    "SceneSpec",
+    "StructureSummarySpec",
+    "SymmetrySummarySpec",
+    "UnsupportedBondAlgorithmError",
+    "VisibilityDependency",
+    "bond_algorithm_label",
+    "classify_structure_size",
+    "default_bond_algorithm_for_atom_count",
+    "normalize_bond_algorithm",
+    "parse_bond_cutoff_overrides",
+]
 
 
 class UnsupportedBondAlgorithmError(ValueError):
@@ -50,6 +74,16 @@ class CellSummarySpec(TypedDict):
     gamma: str
 
 
+class CellParametersSpec(TypedDict):
+    a: float
+    b: float
+    c: float
+    alpha: float
+    beta: float
+    gamma: float
+    volume: float
+
+
 class SymmetrySummarySpec(TypedDict):
     available: bool
     spaceGroup: str | None
@@ -64,6 +98,8 @@ class StructureSummarySpec(TypedDict):
     formula: str
     atomCount: int
     cell: CellSummarySpec
+    parameters: CellParametersSpec
+    elementCounts: dict[str, int]
     symmetry: SymmetrySummarySpec
 
 

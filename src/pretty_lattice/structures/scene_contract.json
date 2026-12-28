@@ -8,6 +8,16 @@
   "previewLimits": {
     "maxUploadBytes": 4194304
   },
+  "previewLimitErrorCodes": {
+    "uploadTooLarge": "upload-too-large",
+    "structureTooManyAtoms": "structure-too-many-atoms",
+    "sceneTooManyAtoms": "scene-too-many-atoms",
+    "sceneTooManyBonds": "scene-too-many-bonds",
+    "sceneTooManyPolyhedra": "scene-too-many-polyhedra",
+    "sceneResponseTooLarge": "scene-response-too-large",
+    "bondSearchTooExpensive": "bond-search-too-expensive",
+    "bondCutoffSearchTooExpensive": "bond-cutoff-search-too-expensive"
+  },
   "bondAlgorithms": [
     {
       "value": "crystal-nn",

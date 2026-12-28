@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from email.parser import BytesParser
+from email.policy import default as default_email_policy
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -15,6 +18,9 @@ from pretty_lattice.structures.schema import (
     normalize_bond_algorithm,
     parse_bond_cutoff_overrides,
 )
+
+# Allowance for multipart framing and structured JSON cutoff overrides beyond the file payload.
+MAX_MULTIPART_OVERHEAD_BYTES = 1 * 1024 * 1024
 
 router = APIRouter()
 
@@ -34,18 +40,23 @@ async def create_structure_preview(
         alias="x-pretty-lattice-bond-cutoff-overrides",
     ),
 ) -> dict[str, object]:
-    filename = _uploaded_filename(request)
     try:
         normalized_bond_algorithm = normalize_bond_algorithm(bond_algorithm)
     except UnsupportedBondAlgorithmError as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+
+    payload, filename, raw_cutoff_overrides = await _extract_upload(
+        request,
+        header_cutoff_overrides=bond_cutoff_overrides,
+    )
     try:
-        normalized_cutoff_overrides = parse_bond_cutoff_overrides(bond_cutoff_overrides)
+        normalized_cutoff_overrides = parse_bond_cutoff_overrides(raw_cutoff_overrides)
     except InvalidBondCutoffOverridesError as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
 
-    payload = await _uploaded_payload(request)
     StructureReadError, PreviewLimitExceeded, create_preview = _structure_preview_dependencies()
+    cache = getattr(request.app.state, "structure_cache", None)
+    limiter = getattr(request.app.state, "preview_limiter", None)
     try:
         return await create_preview(
             payload,
@@ -53,6 +64,8 @@ async def create_structure_preview(
             bond_algorithm=normalized_bond_algorithm,
             bond_cutoff_overrides=normalized_cutoff_overrides,
             include_connectivity=include_connectivity,
+            cache=cache,
+            limiter=limiter,
         )
     except StructureReadError as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
@@ -70,14 +83,140 @@ async def create_structure_preview(
         ) from exc
 
 
-async def _uploaded_payload(request: Request) -> bytes:
+async def _extract_upload(
+    request: Request,
+    *,
+    header_cutoff_overrides: str | None,
+) -> tuple[bytes, str, str | None]:
+    content_type = request.headers.get("content-type", "")
+    if content_type.lower().startswith("multipart/form-data"):
+        return await _extract_multipart_upload(
+            request,
+            content_type=content_type,
+            header_cutoff_overrides=header_cutoff_overrides,
+        )
+
+    payload = await _read_bounded_body(request, max_bytes=MAX_STRUCTURE_UPLOAD_BYTES)
+    return payload, _uploaded_filename(request), header_cutoff_overrides
+
+
+async def _extract_multipart_upload(
+    request: Request,
+    *,
+    content_type: str,
+    header_cutoff_overrides: str | None,
+) -> tuple[bytes, str, str | None]:
+    raw_body = await _read_bounded_body(
+        request,
+        max_bytes=MAX_STRUCTURE_UPLOAD_BYTES + MAX_MULTIPART_OVERHEAD_BYTES,
+    )
+    header_prefix = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode(
+        "latin-1", errors="ignore"
+    )
+    message = BytesParser(policy=default_email_policy).parsebytes(header_prefix + raw_body)
+    if not message.is_multipart():
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Malformed multipart structure upload."},
+        )
+
+    file_payload: bytes | None = None
+    part_filename: str | None = None
+    explicit_filename: str | None = None
+    form_cutoff_overrides: str | None = None
+    metadata_raw: str | None = None
+
+    for part in message.iter_parts():
+        field_name = part.get_param("name", header="content-disposition")
+        raw_part = part.get_payload(decode=True)
+        part_bytes = raw_part if isinstance(raw_part, bytes) else b""
+        if field_name == "file":
+            file_payload = part_bytes
+            part_filename = part.get_filename()
+        elif field_name == "filename":
+            explicit_filename = _decode_utf8_field(part_bytes, field_name="filename")
+        elif field_name == "bondCutoffOverrides":
+            form_cutoff_overrides = _decode_utf8_field(
+                part_bytes, field_name="bondCutoffOverrides"
+            )
+        elif field_name == "metadata":
+            metadata_raw = _decode_utf8_field(part_bytes, field_name="metadata")
+
+    if file_payload is None:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Multipart upload is missing the 'file' part."},
+        )
+    if len(file_payload) > MAX_STRUCTURE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "upload-too-large",
+                "message": STRUCTURE_FILE_TOO_LARGE_MESSAGE,
+            },
+        )
+
+    metadata_filename: str | None = None
+    metadata_overrides: str | None = None
+    if metadata_raw:
+        try:
+            metadata = json.loads(metadata_raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Upload metadata must be a JSON object."},
+            ) from exc
+        if not isinstance(metadata, dict):
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Upload metadata must be a JSON object."},
+            )
+        if isinstance(metadata.get("filename"), str) and metadata["filename"].strip():
+            metadata_filename = metadata["filename"]
+        if "bondCutoffOverrides" in metadata and metadata["bondCutoffOverrides"] is not None:
+            raw_override_value = metadata["bondCutoffOverrides"]
+            metadata_overrides = (
+                raw_override_value
+                if isinstance(raw_override_value, str)
+                else json.dumps(raw_override_value)
+            )
+
+    filename = (
+        explicit_filename
+        or metadata_filename
+        or part_filename
+        or _uploaded_filename(request)
+    )
+    overrides = (
+        form_cutoff_overrides
+        if form_cutoff_overrides is not None
+        else (
+            metadata_overrides
+            if metadata_overrides is not None
+            else header_cutoff_overrides
+        )
+    )
+    return file_payload, filename, overrides
+
+
+def _decode_utf8_field(raw: bytes, *, field_name: str) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": f"Multipart field '{field_name}' must be valid UTF-8."},
+        ) from exc
+
+
+async def _read_bounded_body(request: Request, *, max_bytes: int) -> bytes:
     content_length = request.headers.get("content-length")
     if content_length is not None:
         try:
             upload_size = int(content_length)
         except ValueError:
             upload_size = None
-        if upload_size is not None and upload_size > MAX_STRUCTURE_UPLOAD_BYTES:
+        if upload_size is not None and upload_size > max_bytes:
             raise HTTPException(
                 status_code=413,
                 detail={
@@ -88,7 +227,7 @@ async def _uploaded_payload(request: Request) -> bytes:
 
     payload = bytearray()
     async for chunk in request.stream():
-        if len(payload) + len(chunk) > MAX_STRUCTURE_UPLOAD_BYTES:
+        if len(payload) + len(chunk) > max_bytes:
             raise HTTPException(
                 status_code=413,
                 detail={

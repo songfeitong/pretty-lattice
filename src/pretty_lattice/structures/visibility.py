@@ -3,12 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from itertools import product
 
-from pretty_lattice.structures.schema import ImageReason, VisibilityDependency
-
-IMAGE_REASON_ORDER: tuple[ImageReason, ...] = ("boundary", "bonded")
-VISIBILITY_DEPENDENCY_ORDER: tuple[VisibilityDependency, ...] = (
-    "boundaryAtoms",
-    "oneHopBondedAtoms",
+from pretty_lattice.structures.contract import (
+    IMAGE_REASON_ORDER,
+    VISIBILITY_DEPENDENCY_ORDER,
+    ImageReason,
+    VisibilityDependency,
 )
 
 
