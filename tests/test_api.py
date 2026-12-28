@@ -427,6 +427,50 @@ async def test_structure_preview_rejects_huge_json_integer_cutoff_override_with_
 
 
 @pytest.mark.anyio
+async def test_structure_preview_multipart_rejects_defects_and_huge_metadata_int() -> None:
+    payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
+    boundary = "----prl-defect-test"
+
+    duplicate_param_body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; name="other"; filename="SrTiO3.cif"\r\n'
+        f"\r\n"
+    ).encode() + payload + f"\r\n--{boundary}--\r\n".encode()
+
+    invalid_base64_body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="SrTiO3.cif"\r\n'
+        f"Content-Transfer-Encoding: base64\r\n"
+        f"\r\n"
+        f"!!!not-valid-base64!!!\r\n"
+        f"--{boundary}--\r\n"
+    ).encode()
+
+    huge_int_metadata_body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="SrTiO3.cif"\r\n'
+        f"\r\n"
+    ).encode() + payload + (
+        f"\r\n--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="metadata"\r\n'
+        f"\r\n"
+        f'{{"big": {"9" * 4401}}}\r\n'
+        f"--{boundary}--\r\n"
+    ).encode()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        for body in (duplicate_param_body, invalid_base64_body, huge_int_metadata_body):
+            response = await client.post(
+                "/api/structure-preview",
+                content=body,
+                headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+            )
+            assert response.status_code == 400
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("filename", "structure"),
     [

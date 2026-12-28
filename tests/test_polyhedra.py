@@ -259,6 +259,30 @@ def test_polyhedron_faces_fall_back_to_convex_hull_when_merge_is_not_manifold(
     assert polyhedra_module._is_closed_oriented_manifold(faces)
 
 
+def test_polyhedron_faces_never_return_open_mesh_for_sub_picometer_near_coplanar_vertex() -> None:
+    # Regression test: 9th O at +3e-13 produces a near-zero-area sliver on ConvexHull.
+    # Fallback must preserve a closed oriented manifold (or skip), never return open edges.
+    offsets = [
+        [-1.0, -1.0, -1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, -1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [1.0, 1.0, 1.0],
+        [-1.0, 0.0, 1.0 + 3e-13],
+    ]
+    positions = [[2.0 + dx, 0.0 + dy, 2.0 + dz] for dx, dy, dz in offsets]
+
+    faces = polyhedra_module._polyhedron_faces_from_positions(positions)
+
+    assert faces == [] or (
+        _edge_incidence_counts(faces) == {2}
+        and polyhedra_module._is_closed_oriented_manifold(faces)
+    )
+
+
 def _edge_incidence_counts(faces: list[list[int]]) -> set[int]:
     counts: dict[tuple[int, int], int] = {}
     for face in faces:

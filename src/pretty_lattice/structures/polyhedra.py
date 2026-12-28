@@ -159,37 +159,61 @@ def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[
     centered_positions = [_subtract(position, centroid) for position in positions]
 
     try:
-        hull_simplices = ConvexHull(centered_positions).simplices
+        hull = ConvexHull(centered_positions)
     except (QhullError, ValueError):
         return []
 
-    hull_triangles = _outward_hull_triangles(centered_positions, hull_simplices)
-    if not hull_triangles:
+    raw_hull_triangles = _outward_hull_triangles(
+        centered_positions,
+        hull.simplices,
+        hull_equations=hull.equations,
+        drop_degenerate=False,
+    )
+    filtered_hull_triangles = _outward_hull_triangles(
+        centered_positions,
+        hull.simplices,
+        hull_equations=hull.equations,
+        drop_degenerate=True,
+    )
+    if not raw_hull_triangles:
         return []
 
-    merged_faces = _merge_coplanar_hull_faces(centered_positions, hull_triangles)
-    if _is_closed_oriented_manifold(merged_faces):
-        return merged_faces
-    return hull_triangles
+    if filtered_hull_triangles:
+        merged_faces = _merge_coplanar_hull_faces(centered_positions, filtered_hull_triangles)
+        if _is_closed_oriented_manifold(merged_faces):
+            return merged_faces
+    if _is_closed_oriented_manifold(raw_hull_triangles):
+        return raw_hull_triangles
+    return []
 
 
 def _outward_hull_triangles(
     centered_positions: list[list[float]],
     hull_simplices: Iterable[Iterable[int]],
+    *,
+    hull_equations: Iterable[Iterable[float]] | None = None,
+    drop_degenerate: bool = True,
 ) -> list[list[int]]:
     origin = [0.0, 0.0, 0.0]
     triangles: list[list[int]] = []
-    for simplex in hull_simplices:
+    equations_list = list(hull_equations) if hull_equations is not None else None
+    for idx, simplex in enumerate(hull_simplices):
         face_indices = [int(index) for index in simplex]
         if len(set(face_indices)) != 3:
             continue
+        equation_normal = (
+            [float(equations_list[idx][axis]) for axis in range(3)]
+            if equations_list is not None
+            else None
+        )
         oriented = _outward_oriented_face(
             face_indices,
             hull_centroid=origin,
             positions=centered_positions,
+            preferred_outward_normal=equation_normal,
         )
         face_positions = [centered_positions[index] for index in oriented]
-        if _triangle_area(face_positions) <= _DEGENERATE_AREA_TOLERANCE:
+        if drop_degenerate and _triangle_area(face_positions) <= _DEGENERATE_AREA_TOLERANCE:
             continue
         triangles.append(oriented)
     return triangles
@@ -477,14 +501,19 @@ def _outward_oriented_face(
     *,
     hull_centroid: list[float],
     positions: list[list[float]],
+    preferred_outward_normal: list[float] | None = None,
 ) -> list[int]:
     face_positions = [positions[index] for index in face_indices]
     normal = _cross(
         _subtract(face_positions[1], face_positions[0]),
         _subtract(face_positions[2], face_positions[0]),
     )
-    face_centroid = _centroid(face_positions)
-    if _dot(normal, _subtract(face_centroid, hull_centroid)) < 0:
+    reference = (
+        preferred_outward_normal
+        if preferred_outward_normal is not None
+        else _subtract(_centroid(face_positions), hull_centroid)
+    )
+    if _dot(normal, reference) < 0:
         return [face_indices[0], face_indices[2], face_indices[1]]
 
     return face_indices

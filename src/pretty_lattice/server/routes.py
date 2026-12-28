@@ -127,7 +127,7 @@ async def _extract_multipart_upload(
         ) from exc
 
     message = BytesParser(policy=default_email_policy).parsebytes(header_prefix + raw_body)
-    if not message.is_multipart() or message.defects:
+    if not message.is_multipart() or _has_email_defects(message):
         raise HTTPException(
             status_code=400,
             detail={"message": "Malformed multipart structure upload."},
@@ -141,7 +141,7 @@ async def _extract_multipart_upload(
     seen_fields: set[str] = set()
 
     for part in message.iter_parts():
-        if part.defects:
+        if _has_email_defects(part):
             raise HTTPException(
                 status_code=400,
                 detail={"message": "Malformed multipart structure upload."},
@@ -157,6 +157,11 @@ async def _extract_multipart_upload(
                 )
             seen_fields.add(field_name)
         raw_part = part.get_payload(decode=True)
+        if _has_email_defects(part):
+            raise HTTPException(
+                status_code=400,
+                detail={"message": "Malformed multipart structure upload."},
+            )
         part_bytes = raw_part if isinstance(raw_part, bytes) else b""
         if field_name == "file":
             file_payload = part_bytes
@@ -189,7 +194,7 @@ async def _extract_multipart_upload(
     if metadata_raw:
         try:
             metadata = json.loads(metadata_raw)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(
                 status_code=400,
                 detail={"message": "Upload metadata must be a JSON object."},
@@ -203,11 +208,17 @@ async def _extract_multipart_upload(
             metadata_filename = metadata["filename"]
         if "bondCutoffOverrides" in metadata and metadata["bondCutoffOverrides"] is not None:
             raw_override_value = metadata["bondCutoffOverrides"]
-            metadata_overrides = (
-                raw_override_value
-                if isinstance(raw_override_value, str)
-                else json.dumps(raw_override_value)
-            )
+            try:
+                metadata_overrides = (
+                    raw_override_value
+                    if isinstance(raw_override_value, str)
+                    else json.dumps(raw_override_value)
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"message": "Upload metadata bondCutoffOverrides is invalid."},
+                ) from exc
 
     filename = (
         explicit_filename
@@ -225,6 +236,17 @@ async def _extract_multipart_upload(
         )
     )
     return file_payload, filename, overrides
+
+
+def _has_email_defects(message_obj: object) -> bool:
+    if getattr(message_obj, "defects", None):
+        return True
+    values_fn = getattr(message_obj, "values", None)
+    if callable(values_fn):
+        for header in values_fn():
+            if getattr(header, "defects", None):
+                return True
+    return False
 
 
 def _decode_utf8_field(raw: bytes, *, field_name: str) -> str:

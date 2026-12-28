@@ -170,6 +170,22 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
     with pytest.raises(SystemExit, match="src/pretty_lattice/web_static/assets/index.js"):
         build_release.verify_sdist_static_assets(missing_js_sdist)
 
+    missing_root_asset_wheel = tmp_path / "missing-root-asset.whl"
+    _write_zip(
+        missing_root_asset_wheel,
+        {
+            "pretty_lattice/structures/scene_contract.json": b"{}",
+            "pretty_lattice/web_static/index.html": (
+                b'<!doctype html><link rel="icon" href="/favicon.svg">'
+                b'<script src="./entry.js"></script>'
+                b'<script src="/assets/index.js"></script>'
+            ),
+            "pretty_lattice/web_static/assets/index.js": b"console.log('ok');",
+        },
+    )
+    with pytest.raises(SystemExit, match="pretty_lattice/web_static/favicon.svg"):
+        build_release.verify_wheel_static_assets(missing_root_asset_wheel)
+
     incomplete_sdist = tmp_path / "incomplete.tar.gz"
     _write_tar_gz(
         incomplete_sdist,

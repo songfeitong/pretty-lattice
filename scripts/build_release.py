@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -173,17 +174,19 @@ class _AssetReferenceParser(HTMLParser):
 
 
 def _normalize_local_asset_reference(value: str) -> str | None:
-    parsed = urlsplit(value.strip())
+    stripped = value.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    parsed = urlsplit(stripped)
     if parsed.scheme or parsed.netloc:
         return None
     path = parsed.path
-    if path.startswith("/assets/"):
-        return path.lstrip("/")
-    if path.startswith("./assets/"):
-        return path[2:]
-    if path.startswith("assets/"):
-        return path
-    return None
+    if not path or path.endswith("/"):
+        return None
+    normalized = posixpath.normpath(path.lstrip("/"))
+    if normalized in {"", "."} or normalized == ".." or normalized.startswith("../"):
+        return None
+    return normalized
 
 
 def _extract_local_asset_references(index_html: str) -> list[str]:
