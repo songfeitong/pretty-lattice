@@ -69,6 +69,7 @@ import {
   previewSafeAreaForInspector,
   sceneOffsetXForInspector,
   type FigureBondingState,
+  type FigureDocumentState,
 } from "../model";
 
 const EMPTY_BOND_CUTOFF_OVERRIDES: Record<string, BondCutoffRange> = {};
@@ -117,6 +118,14 @@ function AppContent() {
     },
     [closeActiveColorPicker, workspaceStore],
   );
+  const handleLaunchedSceneLoaded = useCallback(
+    (nextScene: SceneSpec, figure: FigureDocumentState) => {
+      closeActiveColorPicker();
+      workspaceStore.initializeForLaunchedScene(nextScene, figure);
+      afterWorkspaceResetRef.current(nextScene);
+    },
+    [closeActiveColorPicker, workspaceStore],
+  );
   const handleResetAll = useCallback(
     (nextScene: SceneSpec) => {
       closeActiveColorPicker();
@@ -157,6 +166,7 @@ function AppContent() {
     setErrorMessage,
   } = useStructurePreview({
     onBondAlgorithmSceneLoaded: handleBondAlgorithmSceneLoaded,
+    onLaunchedSceneLoaded: handleLaunchedSceneLoaded,
     onPreviewCleared: handlePreviewCleared,
     onResetAll: handleResetAll,
     onResetForNewScene: handleResetForNewScene,

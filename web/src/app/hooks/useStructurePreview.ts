@@ -11,6 +11,7 @@ import {
   BACKEND_UNAVAILABLE_MESSAGE,
   BACKEND_UNAVAILABLE_TITLE,
   DEFAULT_BOND_ALGORITHM,
+  LARGE_STRUCTURE_BOND_ALGORITHM,
   PREVIEW_LIMIT_ERROR_CODES,
   STATIC_SCENE_PREVIEW_NAME,
   StructurePreviewError,
@@ -28,10 +29,21 @@ import {
   type BondingMode,
   type CustomBondingProfile,
   type FigureBondingState,
+  type FigureDocumentState,
 } from "../../model";
+import { resolveFigureSpec } from "../../model/figureSpecResolver";
+import {
+  LARGE_STRUCTURE_ATOM_COUNT,
+  MAX_STRUCTURE_UPLOAD_BYTES,
+} from "../../model/structureLimits";
 import type { PreviewStatus } from "../previewState";
-import { MAX_STRUCTURE_UPLOAD_BYTES } from "../../model/structureLimits";
 import { LatestRequestRunner } from "./latestRequest";
+import {
+  clearLaunchHash,
+  fetchLaunchSession,
+  launchUploadOptionsForSpec,
+  readLaunchTokenFromHash,
+} from "./useLaunchSession";
 
 const STRUCTURE_FILE_TOO_LARGE_MESSAGE = "File is too large to preview.";
 const STRUCTURE_PARSE_ERROR_MESSAGE = "pymatgen could not parse this file.";
@@ -39,6 +51,7 @@ export type StructurePreviewErrorKind =
   | "backend-unavailable"
   | "bonding-error"
   | "file-too-large"
+  | "launch-error"
   | "parse-error"
   | "static-example";
 export type ConnectivityIntent = "bonds" | "polyhedra" | "oneHopBondedAtoms" | "objects" | "preserve";
@@ -52,6 +65,10 @@ interface UseStructurePreviewOptions {
   onBondAlgorithmSceneLoaded: (
     nextScene: SceneSpec,
     bonding: FigureBondingState,
+  ) => void;
+  onLaunchedSceneLoaded?: (
+    nextScene: SceneSpec,
+    figure: FigureDocumentState,
   ) => void;
   onPreviewCleared: () => void;
   onResetAll: (nextScene: SceneSpec) => void;
@@ -75,14 +92,19 @@ interface SceneUpdateFailurePolicy {
 
 export function useStructurePreview({
   onBondAlgorithmSceneLoaded,
+  onLaunchedSceneLoaded,
   onPreviewCleared,
   onResetAll,
   onResetForNewScene,
 }: UseStructurePreviewOptions) {
   const isStaticScenePreview = hasStaticScenePreview();
+  const [initialLaunchToken] = useState<string | null>(() =>
+    isStaticScenePreview ? null : readLaunchTokenFromHash(),
+  );
+  const startsLoadingOnMount = isStaticScenePreview || initialLaunchToken !== null;
   const [session, setSession] = useState<LoadedPreviewSession | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>(() =>
-    isStaticScenePreview ? "loading" : "idle",
+    startsLoadingOnMount ? "loading" : "idle",
   );
   const [errorMessage, setRawErrorMessage] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<StructurePreviewErrorKind | null>(null);
@@ -95,9 +117,19 @@ export function useStructurePreview({
   }
   const requestRunner = requestRunnerRef.current;
   const structureSessionIdRef = useRef(0);
-  const isLoadingStructureRef = useRef(isStaticScenePreview);
+  const isLoadingStructureRef = useRef(startsLoadingOnMount);
   const sessionRef = useRef<LoadedPreviewSession | null>(session);
   sessionRef.current = session;
+  const launchCallbacksRef = useRef({
+    onLaunchedSceneLoaded,
+    onPreviewCleared,
+    onResetForNewScene,
+  });
+  launchCallbacksRef.current = {
+    onLaunchedSceneLoaded,
+    onPreviewCleared,
+    onResetForNewScene,
+  };
   const scene = session?.scene ?? null;
   const selectedFileName = session?.fileName ?? null;
   const bondingMode = session?.bondingMode ?? DEFAULT_BOND_ALGORITHM;
@@ -160,6 +192,117 @@ export function useStructurePreview({
     };
   }, [isStaticScenePreview, onPreviewCleared, onResetForNewScene, requestRunner, setPreviewError]);
 
+  useEffect(() => {
+    if (!initialLaunchToken) {
+      return;
+    }
+
+    const token = initialLaunchToken;
+
+    async function loadLaunchSession() {
+      const loadSessionId = ++structureSessionIdRef.current;
+      isLoadingStructureRef.current = true;
+      setPreviewStatus("loading");
+      setErrorMessage(null);
+      setConnectivityRetryable(false);
+
+      const outcome = await requestRunner.run(async (signal) => {
+        const { file, session: launchSession } = await fetchLaunchSession(
+          token,
+          signal,
+        );
+        if (file.size > MAX_STRUCTURE_UPLOAD_BYTES) {
+          throw new StructurePreviewError(
+            STRUCTURE_FILE_TOO_LARGE_MESSAGE,
+            "preview-failed",
+          );
+        }
+        const uploadOptions = launchUploadOptionsForSpec(launchSession.spec);
+        const nextScene = await uploadStructurePreview(file, {
+          ...uploadOptions,
+          signal,
+        });
+        const resolved = resolveFigureSpec(nextScene, launchSession.spec, {
+          sourceSha256: launchSession.sourceSha256,
+          strict: launchSession.strict,
+        });
+        return {
+          file,
+          nextScene,
+          resolved,
+          uploadOptions,
+        };
+      });
+
+      if (loadSessionId !== structureSessionIdRef.current) {
+        return;
+      }
+      isLoadingStructureRef.current = false;
+
+      if (outcome.status === "success") {
+        const { file, nextScene, resolved, uploadOptions } = outcome.value;
+        const defaultBondAlgorithm =
+          uploadOptions.bondAlgorithm !== undefined
+            ? nextScene.summary.atomCount >= LARGE_STRUCTURE_ATOM_COUNT
+              ? LARGE_STRUCTURE_BOND_ALGORITHM
+              : DEFAULT_BOND_ALGORITHM
+            : defaultBondAlgorithmForScene(nextScene);
+
+        setSession({
+          bondingMode: resolved.figure.bonding.mode,
+          customBondingProfile: resolved.figure.bonding.customProfile,
+          defaultBondAlgorithm,
+          file,
+          fileName: file.name,
+          scene: nextScene,
+          sessionId: loadSessionId,
+        });
+        setConnectivityStatus(nextScene.connectivity);
+        setConnectivityIntent(null);
+        const {
+          onLaunchedSceneLoaded: handleLaunched,
+          onResetForNewScene: handleReset,
+        } = launchCallbacksRef.current;
+        if (handleLaunched) {
+          handleLaunched(nextScene, resolved.figure);
+        } else {
+          handleReset(nextScene);
+        }
+        setPreviewStatus("ready");
+      } else if (outcome.status === "error") {
+        const error = outcome.error;
+        const activeSession = sessionRef.current;
+        if (activeSession) {
+          structureSessionIdRef.current = activeSession.sessionId;
+        } else {
+          setSession(null);
+          launchCallbacksRef.current.onPreviewCleared();
+        }
+        setConnectivityStatus(activeSession?.scene.connectivity ?? "ready");
+        setPreviewStatus(activeSession ? "ready" : "error");
+        setPreviewError(
+          isBackendUnavailablePreviewError(error)
+            ? "backend-unavailable"
+            : "launch-error",
+          error instanceof Error
+            ? error.message
+            : STRUCTURE_PARSE_ERROR_MESSAGE,
+        );
+      }
+    }
+
+    void loadLaunchSession();
+
+    return () => {
+      requestRunner.cancel();
+    };
+  }, [
+    initialLaunchToken,
+    requestRunner,
+    setErrorMessage,
+    setPreviewError,
+  ]);
+
   const handleFileChange = useCallback(
     async (event: ChangeEvent<HTMLInputElement>) => {
       const file = event.target.files?.[0];
@@ -167,6 +310,8 @@ export function useStructurePreview({
       if (!file) {
         return;
       }
+
+      clearLaunchHash();
 
       if (isStaticScenePreview) {
         setPreviewError("backend-unavailable", BACKEND_UNAVAILABLE_MESSAGE);

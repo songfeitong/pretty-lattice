@@ -59,6 +59,10 @@ export interface FigureWorkspaceState {
 
 export interface FigureWorkspaceStore {
   getState: () => FigureWorkspaceState;
+  initializeForLaunchedScene: (
+    scene: SceneSpec,
+    figure: FigureDocumentState,
+  ) => void;
   pruneObjectStylesForScene: (scene: SceneSpec) => void;
   resetAll: (scene: SceneSpec) => void;
   resetForNewScene: (scene: SceneSpec | null) => void;
@@ -118,6 +122,32 @@ export function createFigureWorkspaceStore(
     }
     state = nextState;
     emit();
+  }
+
+  function initializeForLaunchedScene(
+    scene: SceneSpec,
+    figure: FigureDocumentState,
+  ) {
+    update((current) => ({
+      ...current,
+      activeCommonPanelTab: "display",
+      atomLocateRequest: null,
+      bondLocateRequest: null,
+      bondObjectsResetToken: current.bondObjectsResetToken + 1,
+      cameraCommand: {
+        camera: figure.camera,
+        id: current.cameraCommand.id + 1,
+        kind: "reset",
+      },
+      exportError: null,
+      exportProjection: createDefaultExportProjectionState(),
+      figure,
+      inspectedSceneObject: null,
+      isInspectorOpen: false,
+      isStructureSummaryCollapsed: true,
+      previewSettings: createDefaultPreviewSettingsState(scene),
+      pulsedSceneObject: null,
+    }));
   }
 
   function resetForNewScene(scene: SceneSpec | null) {
@@ -202,6 +232,7 @@ export function createFigureWorkspaceStore(
 
   return {
     getState: () => state,
+    initializeForLaunchedScene,
     pruneObjectStylesForScene: pruneForScene,
     resetAll,
     resetForNewScene,
