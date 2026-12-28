@@ -17,6 +17,11 @@ export interface ExportProjectedSize {
   width: number;
 }
 
+export interface ExportProjectionState {
+  pixelsPerProjectedUnit: number | null;
+  projectedSize: ExportProjectedSize | null;
+}
+
 export interface ExportSettingsState {
   aspectRatioLocked: boolean;
   background: ExportBackground;
@@ -26,7 +31,6 @@ export interface ExportSettingsState {
   height: number;
   legendLayout: ExportLegendLayout;
   meshQuality: ExportMeshQuality;
-  pixelsPerProjectedUnit: number | null;
   supersampling: ExportSupersampling;
   width: number;
 }
@@ -97,7 +101,6 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettingsState = {
   height: 2000,
   legendLayout: "horizontal",
   meshQuality: "high",
-  pixelsPerProjectedUnit: null,
   supersampling: 2,
   width: 2000,
 };
@@ -107,6 +110,66 @@ export function createDefaultExportSettings(): ExportSettingsState {
     ...DEFAULT_EXPORT_SETTINGS,
     components: { ...DEFAULT_EXPORT_SETTINGS.components },
   };
+}
+
+export function createDefaultExportProjectionState(): ExportProjectionState {
+  return {
+    pixelsPerProjectedUnit: null,
+    projectedSize: null,
+  };
+}
+
+export function computeExportProjectedScale(
+  settings: Pick<ExportSettingsState, "height" | "width">,
+  projectedSize?: ExportProjectedSize | null,
+): number | null {
+  const safeProjectedSize = normalizeExportProjectedSize(projectedSize);
+  if (!safeProjectedSize) {
+    return null;
+  }
+
+  return Math.min(
+    settings.width / safeProjectedSize.width,
+    settings.height / safeProjectedSize.height,
+  );
+}
+
+export function deriveExportProjectedScale(
+  previousSettings: ExportSettingsState,
+  nextSettings: ExportSettingsState,
+  projectedSize?: ExportProjectedSize | null,
+  currentScale: number | null = null,
+): number | null {
+  if (!nextSettings.aspectRatioLocked) {
+    return null;
+  }
+
+  const safeProjectedSize = normalizeExportProjectedSize(projectedSize);
+  if (!safeProjectedSize) {
+    return currentScale;
+  }
+
+  if (!previousSettings.aspectRatioLocked) {
+    return computeExportProjectedScale(previousSettings, safeProjectedSize);
+  }
+
+  if (
+    nextSettings.width !== previousSettings.width ||
+    nextSettings.height !== previousSettings.height
+  ) {
+    if (nextSettings.height === previousSettings.height) {
+      return nextSettings.width / safeProjectedSize.width;
+    }
+    if (nextSettings.width === previousSettings.width) {
+      return nextSettings.height / safeProjectedSize.height;
+    }
+    return (
+      nextSettings.width / safeProjectedSize.width +
+      nextSettings.height / safeProjectedSize.height
+    ) / 2;
+  }
+
+  return currentScale ?? computeExportProjectedScale(nextSettings, safeProjectedSize);
 }
 
 export function setExportDimension(
@@ -120,7 +183,6 @@ export function setExportDimension(
     return {
       ...settings,
       [dimension]: nextValue,
-      pixelsPerProjectedUnit: null,
     };
   }
 
@@ -133,9 +195,6 @@ export function setExportDimension(
       ...settings,
       width: nextValue,
       height: clampExportDimension(Math.round(nextValue / safeAspectRatio)),
-      pixelsPerProjectedUnit: safeProjectedSize
-        ? nextValue / safeProjectedSize.width
-        : settings.pixelsPerProjectedUnit,
     };
   }
 
@@ -143,9 +202,6 @@ export function setExportDimension(
     ...settings,
     height: nextValue,
     width: clampExportDimension(Math.round(nextValue * safeAspectRatio)),
-    pixelsPerProjectedUnit: safeProjectedSize
-      ? nextValue / safeProjectedSize.height
-      : settings.pixelsPerProjectedUnit,
   };
 }
 
@@ -157,7 +213,6 @@ export function setExportAspectRatioLocked(
   const nextSettings = {
     ...settings,
     aspectRatioLocked,
-    pixelsPerProjectedUnit: aspectRatioLocked ? settings.pixelsPerProjectedUnit : null,
   };
 
   return aspectRatioLocked
@@ -168,17 +223,18 @@ export function setExportAspectRatioLocked(
 export function syncExportSettingsProjectedSize(
   settings: ExportSettingsState,
   projectedSize?: ExportProjectedSize,
+  pixelsPerProjectedUnit: number | null = null,
 ): ExportSettingsState {
   if (!settings.aspectRatioLocked) {
     return settings;
   }
 
   const safeProjectedSize = normalizeExportProjectedSize(projectedSize);
-  if (safeProjectedSize && hasExportProjectedScale(settings.pixelsPerProjectedUnit)) {
+  if (safeProjectedSize && hasExportProjectedScale(pixelsPerProjectedUnit)) {
     return applyExportProjectedScale(
       settings,
       safeProjectedSize,
-      settings.pixelsPerProjectedUnit,
+      pixelsPerProjectedUnit,
     );
   }
 
@@ -199,8 +255,13 @@ export function syncExportSettingsProjectedSize(
 export function syncExportSettingsAspectRatio(
   settings: ExportSettingsState,
   aspectRatio: number,
+  pixelsPerProjectedUnit: number | null = null,
 ): ExportSettingsState {
-  return syncExportSettingsProjectedSize(settings, projectedSizeFromAspectRatio(aspectRatio));
+  return syncExportSettingsProjectedSize(
+    settings,
+    projectedSizeFromAspectRatio(aspectRatio),
+    pixelsPerProjectedUnit,
+  );
 }
 
 export function setExportFormat(
@@ -365,20 +426,14 @@ function fitExportSettingsInsideProjectedSize(
     );
 
     return applyExportProjectedScale(
-      {
-        ...settings,
-        pixelsPerProjectedUnit,
-      },
+      settings,
       safeProjectedSize,
       pixelsPerProjectedUnit,
     );
   }
 
   return fitExportSettingsInsideAspectRatio(
-    {
-      ...settings,
-      pixelsPerProjectedUnit: null,
-    },
+    settings,
     exportAspectRatioFromSettings(settings),
   );
 }
@@ -414,23 +469,22 @@ function applyExportProjectedScale(
   projectedSize: ExportProjectedSize,
   pixelsPerProjectedUnit: number,
 ): ExportSettingsState {
-  const nextSettings = {
-    ...settings,
-    height: clampExportDimension(Math.round(projectedSize.height * pixelsPerProjectedUnit)),
-    pixelsPerProjectedUnit,
-    width: clampExportDimension(Math.round(projectedSize.width * pixelsPerProjectedUnit)),
-  };
+  const nextHeight = clampExportDimension(
+    Math.round(projectedSize.height * pixelsPerProjectedUnit),
+  );
+  const nextWidth = clampExportDimension(
+    Math.round(projectedSize.width * pixelsPerProjectedUnit),
+  );
 
-  if (nextSettings.height === settings.height && nextSettings.width === settings.width) {
-    return settings.pixelsPerProjectedUnit === pixelsPerProjectedUnit
-      ? settings
-      : {
-          ...settings,
-          pixelsPerProjectedUnit,
-        };
+  if (nextHeight === settings.height && nextWidth === settings.width) {
+    return settings;
   }
 
-  return nextSettings;
+  return {
+    ...settings,
+    height: nextHeight,
+    width: nextWidth,
+  };
 }
 
 function clampExportDimension(value: number): number {
@@ -478,7 +532,7 @@ function normalizeExportAspectRatio(value: number): number {
 }
 
 function normalizeExportProjectedSize(
-  projectedSize?: ExportProjectedSize,
+  projectedSize?: ExportProjectedSize | null,
 ): ExportProjectedSize | null {
   if (
     !projectedSize ||
@@ -493,8 +547,8 @@ function normalizeExportProjectedSize(
   return projectedSize;
 }
 
-function hasExportProjectedScale(value: number | null): value is number {
-  return value !== null && Number.isFinite(value) && value > 0;
+function hasExportProjectedScale(value: number | null | undefined): value is number {
+  return value !== null && value !== undefined && Number.isFinite(value) && value > 0;
 }
 
 function projectedSizeFromAspectRatio(aspectRatio: number): ExportProjectedSize {

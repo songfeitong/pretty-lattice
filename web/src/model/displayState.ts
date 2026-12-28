@@ -6,14 +6,10 @@ import type {
   VisibilityDependency,
 } from "../api/scene";
 import {
-  visibleSceneForObjectStyles,
+  resolveAtomVisibleForStyle,
+  resolveBondVisibleForStyle,
   type ObjectStyleState,
 } from "./objectStyles";
-import {
-  createDefaultBondVisibilityOverrides,
-  isBondVisible,
-  type BondVisibilityOverrides,
-} from "./bondObjects";
 
 export interface ComponentVisibilityState {
   atoms: boolean;
@@ -104,43 +100,55 @@ export function visibleSceneForComponents(
   scene: SceneSpec | null,
   visibility: ComponentVisibilityState,
   objectStyles?: ObjectStyleState,
-  bondVisibility: BondVisibilityOverrides = createDefaultBondVisibilityOverrides(),
 ): SceneSpec | null {
   if (!scene) {
     return scene;
   }
 
+  // Filter periodic visibility and object-style visibility in a single O(A+B+P) pass.
   const atomIndexMap = new Map<number, number>();
   const atoms: AtomSpec[] = [];
-  scene.atoms.forEach((atom, atomIndex) => {
-    if (isAtomAvailable(atom, visibility)) {
+  for (let atomIndex = 0; atomIndex < scene.atoms.length; atomIndex += 1) {
+    const atom = scene.atoms[atomIndex]!;
+    if (
+      isAtomAvailable(atom, visibility) &&
+      (!objectStyles || resolveAtomVisibleForStyle(atom, objectStyles))
+    ) {
       atomIndexMap.set(atomIndex, atoms.length);
       atoms.push(atom);
     }
-  });
-  const bonds = visibility.bonds
-    ? scene.bonds.flatMap((bond) =>
-        isBondVisible(bond, bondVisibility)
-          ? remapBond(bond, atomIndexMap)
-          : [],
-      )
-    : [];
-  const polyhedra = visibility.polyhedra
-    ? scene.polyhedra.flatMap((polyhedron) => remapPolyhedron(polyhedron, atomIndexMap))
-    : [];
+  }
 
-  const visibleScene = {
+  const bonds: BondSpec[] = [];
+  if (visibility.bonds) {
+    for (const bond of scene.bonds) {
+      if (objectStyles && !resolveBondVisibleForStyle(bond, objectStyles)) {
+        continue;
+      }
+      const startAtomIndex = atomIndexMap.get(bond.startAtomIndex);
+      const endAtomIndex = atomIndexMap.get(bond.endAtomIndex);
+      if (startAtomIndex !== undefined && endAtomIndex !== undefined) {
+        bonds.push({ ...bond, startAtomIndex, endAtomIndex });
+      }
+    }
+  }
+
+  const polyhedra: PolyhedronSpec[] = [];
+  if (visibility.polyhedra) {
+    for (const polyhedron of scene.polyhedra) {
+      const remapped = remapPolyhedron(polyhedron, atomIndexMap);
+      if (remapped) {
+        polyhedra.push(remapped);
+      }
+    }
+  }
+
+  return {
     ...scene,
     atoms,
     bonds,
     polyhedra,
   };
-
-  if (!objectStyles) {
-    return visibleScene;
-  }
-
-  return visibleSceneForObjectStyles(visibleScene, objectStyles);
 }
 
 function isAtomAvailable(atom: AtomSpec, visibility: ComponentVisibilityState): boolean {
@@ -151,38 +159,25 @@ function isAtomAvailable(atom: AtomSpec, visibility: ComponentVisibilityState): 
   return dependencyGroupsAllow(atom.visibilityDependencyGroups, visibility);
 }
 
-function remapBond(
-  bond: BondSpec,
-  atomIndexMap: Map<number, number>,
-): BondSpec[] {
-  const startAtomIndex = atomIndexMap.get(bond.startAtomIndex);
-  const endAtomIndex = atomIndexMap.get(bond.endAtomIndex);
-  if (startAtomIndex === undefined || endAtomIndex === undefined) {
-    return [];
-  }
-
-  return [{ ...bond, startAtomIndex, endAtomIndex }];
-}
-
 function remapPolyhedron(
   polyhedron: PolyhedronSpec,
   atomIndexMap: Map<number, number>,
-): PolyhedronSpec[] {
+): PolyhedronSpec | null {
+  const centerAtomIndex = atomIndexMap.get(polyhedron.centerAtomIndex);
+  if (centerAtomIndex === undefined) {
+    return null;
+  }
+
   const hullAtomIndices: number[] = [];
   for (const atomIndex of polyhedron.hullAtomIndices) {
     const visibleAtomIndex = atomIndexMap.get(atomIndex);
     if (visibleAtomIndex === undefined) {
-      return [];
+      return null;
     }
     hullAtomIndices.push(visibleAtomIndex);
   }
 
-  const centerAtomIndex = atomIndexMap.get(polyhedron.centerAtomIndex);
-  if (centerAtomIndex === undefined) {
-    return [];
-  }
-
-  return [{ ...polyhedron, centerAtomIndex, hullAtomIndices }];
+  return { ...polyhedron, centerAtomIndex, hullAtomIndices };
 }
 
 function dependencyGroupsAllow(

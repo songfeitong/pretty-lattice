@@ -17,7 +17,6 @@ export interface StructureExportResult {
 }
 
 export async function createStructureExportResult({
-  bondVisibilityOverrides,
   cameraPose,
   componentOpacity,
   componentVisibility,
@@ -39,7 +38,6 @@ export async function createStructureExportResult({
     scene,
     componentVisibility,
     style.objectStyles,
-    bondVisibilityOverrides,
   );
   if (!visibleScene) {
     throw new Error("No structure is available to export.");

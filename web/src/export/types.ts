@@ -3,7 +3,6 @@ import type { CameraPoseSnapshot } from "../scene/cameraPose";
 import type {
   ComponentOpacityState,
   ComponentVisibilityState,
-  BondVisibilityOverrides,
   ExportFormat,
   ExportSettingsState,
   StyleState,
@@ -12,7 +11,6 @@ import type {
 } from "../model";
 
 export interface CreateFigureExportOptions {
-  bondVisibilityOverrides: BondVisibilityOverrides;
   cameraPose: CameraPoseSnapshot;
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;

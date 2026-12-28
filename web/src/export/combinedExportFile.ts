@@ -8,7 +8,6 @@ import type {
 import { exportFileStem } from "./fileNames";
 
 export async function createCombinedExportFile({
-  bondVisibilityOverrides,
   cameraPose,
   componentOpacity,
   componentVisibility,
@@ -26,7 +25,6 @@ export async function createCombinedExportFile({
     scene,
     componentVisibility,
     style.objectStyles,
-    bondVisibilityOverrides,
   );
   const rasterImage = await renderCombinedExportRaster({
     cameraPose,

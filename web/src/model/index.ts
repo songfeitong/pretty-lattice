@@ -4,6 +4,7 @@ export * from "./crystalCameraState";
 export * from "./displayState";
 export * from "./elementLegend";
 export * from "./exportSettings";
+export * from "./figureSpec";
 export * from "./layout";
 export * from "./objectStyles";
 export * from "./rendering";

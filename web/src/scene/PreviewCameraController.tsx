@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { OrthographicCamera, Quaternion } from "three";
 
 import type { CameraInteractionStore } from "../model/cameraInteractionStore";
+import type { CameraCommand } from "../model/crystalCameraState";
 import type { PreviewSafeArea } from "../model/layout";
 import { clampViewScale, type InteractionMode } from "../model/viewState";
 import { applyCameraPose } from "./cameraPose";
@@ -31,8 +32,7 @@ const VIEW_SCALE_SYNC_EPSILON = 0.0005;
 const FRUSTUM_SYNC_EPSILON = 0.000001;
 
 export function PreviewCameraController({
-  cameraAnimatedCommandVersion,
-  cameraCommandVersion,
+  cameraCommand,
   cameraInteractionStore,
   cameraPose,
   cellVectors,
@@ -44,11 +44,9 @@ export function PreviewCameraController({
   reducedMotion,
   onCameraCommandAnimationActiveChange,
   onCameraControlsInteractionActiveChange,
-  resetCounter,
   safeArea,
 }: {
-  cameraAnimatedCommandVersion: number;
-  cameraCommandVersion: number;
+  cameraCommand: CameraCommand;
   cameraInteractionStore: CameraInteractionStore;
   cameraPose: CrystalCameraPose;
   cellVectors: VectorTuple[];
@@ -63,7 +61,6 @@ export function PreviewCameraController({
     isActive: boolean,
     quaternionSnapshot?: Quaternion,
   ) => void;
-  resetCounter: number;
   safeArea: PreviewSafeArea;
 }) {
   const { camera, gl, invalidate, size } = useThree();
@@ -74,11 +71,16 @@ export function PreviewCameraController({
   );
   const cameraPoseRef = useRef(cameraPose);
   const hasAppliedInitialPoseRef = useRef(false);
-  const lastCameraAnimatedCommandVersionRef = useRef(cameraAnimatedCommandVersion);
-  const lastCameraCommandVersionRef = useRef(cameraCommandVersion);
+  const lastCameraCommandIdRef = useRef(cameraCommand.id);
   const lastFrameCameraQuaternionRef = useRef(new Quaternion());
   const lastLayoutSpanRef = useRef(layout.span);
-  const lastResetCounterRef = useRef(resetCounter);
+  const lastResetCommandIdRef = useRef(
+    cameraCommand.kind === "reset" ? cameraCommand.id : 0,
+  );
+  if (cameraCommand.kind === "reset") {
+    lastResetCommandIdRef.current = cameraCommand.id;
+  }
+  const controlsResetId = lastResetCommandIdRef.current;
   const syncedViewScaleRef = useRef(cameraInteractionStore.getViewScaleSnapshot());
   const effectiveMouseInertia = mouseInertia && !reducedMotion;
 
@@ -187,31 +189,23 @@ export function PreviewCameraController({
     onCameraControlsInteractionActiveChange,
     onControlsChange: handleControlsChange,
     requestFrame,
-    resetCounter,
+    resetCounter: controlsResetId,
     viewportHeight: size.height,
     viewportWidth: size.width,
   });
 
   useLayoutEffect(() => {
-    const commandChanged =
-      cameraCommandVersion !== lastCameraCommandVersionRef.current;
-    const animatedCommandChanged =
-      cameraAnimatedCommandVersion !==
-      lastCameraAnimatedCommandVersionRef.current;
-    const resetChanged = resetCounter !== lastResetCounterRef.current;
+    const commandChanged = cameraCommand.id !== lastCameraCommandIdRef.current;
     const layoutSpanChanged =
       Math.abs(layout.span - lastLayoutSpanRef.current) > 1e-8;
     const shouldAnimate =
       hasAppliedInitialPoseRef.current &&
       commandChanged &&
-      animatedCommandChanged &&
-      !resetChanged &&
+      cameraCommand.kind === "animate" &&
       !layoutSpanChanged &&
       !reducedMotion;
 
-    lastCameraCommandVersionRef.current = cameraCommandVersion;
-    lastCameraAnimatedCommandVersionRef.current = cameraAnimatedCommandVersion;
-    lastResetCounterRef.current = resetCounter;
+    lastCameraCommandIdRef.current = cameraCommand.id;
     lastLayoutSpanRef.current = layout.span;
     hasAppliedInitialPoseRef.current = true;
 
@@ -229,19 +223,21 @@ export function PreviewCameraController({
     }
 
     cameraAnimationRef.current = null;
-    setCameraAnimationActive(false, commandChanged && animatedCommandChanged);
+    setCameraAnimationActive(
+      false,
+      commandChanged && cameraCommand.kind === "animate",
+    );
     applyCameraPose(camera, cameraPoseRef.current, layout.span);
     syncTargetAndUpdate();
     requestFrame();
   }, [
     camera,
-    cameraAnimatedCommandVersion,
-    cameraCommandVersion,
+    cameraCommand.id,
+    cameraCommand.kind,
     clearTrackballPending,
     layout.span,
     reducedMotion,
     requestFrame,
-    resetCounter,
     setCameraAnimationActive,
     syncTargetAndUpdate,
   ]);

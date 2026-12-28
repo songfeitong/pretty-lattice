@@ -10,6 +10,7 @@ import {
   DEFAULT_MOUSE_INERTIA,
   DEFAULT_PREVIEW_MESH_QUALITY,
   DEFAULT_STRUCTURE_LINE_WIDTH,
+  type CameraCommand,
   type ComponentOpacityState,
   type MeshQuality,
   type StructureLineWidthState,
@@ -26,7 +27,6 @@ import { PREVIEW_THEME_COLORS } from "../theme/previewTheme";
 import type { ResolvedTheme } from "../theme/themePreference";
 import {
   computeCrystalCameraPose,
-  type CrystalCameraState,
 } from "./crystalCamera";
 import { MaterialPresetLights } from "./MaterialPresetLights";
 import {
@@ -94,11 +94,9 @@ const FPS_REPORT_INTERVAL_MS = 250;
 const FPS_SMOOTHING_WEIGHT = 0.18;
 
 export function LatticeScene({
+  cameraCommand,
   cameraOrientationRef,
-  cameraAnimatedCommandVersion = 0,
   cameraInteractionStore,
-  cameraState,
-  cameraCommandVersion,
   componentOpacity,
   dragSensitivity = DEFAULT_DRAG_SENSITIVITY,
   interactionLocked,
@@ -116,7 +114,6 @@ export function LatticeScene({
   onBondInspect,
   onBondPulse,
   onLockedInteractionAttempt,
-  resetCounter,
   safeArea = EMPTY_SAFE_AREA,
   scene,
   inspectedAtomId = null,
@@ -137,11 +134,9 @@ export function LatticeScene({
   theme = "light",
   unitCellLineStyle = "solid",
 }: {
+  cameraCommand: CameraCommand;
   cameraOrientationRef?: CameraOrientationRef;
-  cameraAnimatedCommandVersion?: number;
   cameraInteractionStore: CameraInteractionStore;
-  cameraCommandVersion: number;
-  cameraState: CrystalCameraState;
   componentOpacity: ComponentOpacityState;
   dragSensitivity?: number;
   interactionLocked: boolean;
@@ -162,7 +157,6 @@ export function LatticeScene({
   onBondInspect?: (bondId: string | null) => void;
   onBondPulse?: (bondId: string) => void;
   onLockedInteractionAttempt?: () => void;
-  resetCounter: number;
   safeArea?: PreviewSafeArea;
   scene: SceneSpec;
   inspectedAtomId?: string | null;
@@ -193,10 +187,10 @@ export function LatticeScene({
     () =>
       computeCrystalCameraPose(
         layoutSourceScene.cell.vectors,
-        cameraState,
+        cameraCommand.camera,
         structureLayout.span,
       ),
-    [cameraState, layoutSourceScene.cell.vectors, structureLayout.span],
+    [cameraCommand.camera, layoutSourceScene.cell.vectors, structureLayout.span],
   );
   const layout = useMemo<SceneLayout>(
     () => ({
@@ -238,8 +232,7 @@ export function LatticeScene({
         lighting={materialFamily.lighting}
       />
       <PreviewCameraController
-        cameraAnimatedCommandVersion={cameraAnimatedCommandVersion}
-        cameraCommandVersion={cameraCommandVersion}
+        cameraCommand={cameraCommand}
         cameraInteractionStore={cameraInteractionStore}
         cameraPose={layout.cameraPose}
         cellVectors={layoutSourceScene.cell.vectors}
@@ -255,7 +248,6 @@ export function LatticeScene({
         onCameraControlsInteractionActiveChange={
           onCameraControlsInteractionActiveChange
         }
-        resetCounter={resetCounter}
         safeArea={safeArea}
       />
       <PreviewSceneContent

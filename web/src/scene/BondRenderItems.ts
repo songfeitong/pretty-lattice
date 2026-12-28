@@ -38,7 +38,7 @@ export function resolveEffectiveBondRadius(
   baseRadius: number,
 ): number {
   const hasRadiusOverride =
-    objectStyles.bondOverrides[bond.id]?.radius !== undefined ||
+    objectStyles.bondOverrides[bond.relationId]?.radius !== undefined ||
     objectStyles.bondFamilyOverrides[bond.familyKey]?.radius !== undefined;
 
   if (!hasRadiusOverride && (!Number.isFinite(baseRadius) || baseRadius <= 0)) {

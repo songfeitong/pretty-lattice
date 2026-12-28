@@ -2,7 +2,6 @@ import type {
   AtomRadiusModel,
   AtomSpec,
   BondSpec,
-  PolyhedronSpec,
   SceneSpec,
 } from "../api/scene";
 import {
@@ -31,15 +30,24 @@ export interface ElementObjectStyleOverride {
   visible?: boolean;
 }
 
-export interface BondObjectStyleOverride {
+export interface BondFamilyStyleOverride {
   opacity?: number;
   radius?: number;
+  visible?: boolean;
 }
+
+export interface BondStyleOverride {
+  opacity?: number;
+  radius?: number;
+  visible?: boolean;
+}
+
+export type BondStyleProperty = keyof BondStyleOverride;
 
 export interface ObjectStyleState {
   atomOverrides: Record<string, AtomObjectStyleOverride>;
-  bondFamilyOverrides: Record<string, BondObjectStyleOverride>;
-  bondOverrides: Record<string, BondObjectStyleOverride>;
+  bondFamilyOverrides: Record<string, BondFamilyStyleOverride>;
+  bondOverrides: Record<string, BondStyleOverride>;
   customAtomRadii: Record<string, number>;
   customRadiusBaseModel: AtomRadiusModel | null;
   customRadiusPreviousScale: number | null;
@@ -85,7 +93,7 @@ export function resolveBondRadiusForStyle(
   baseRadius: number,
 ): number {
   return clampBondRadius(
-    objectStyles.bondOverrides[bond.id]?.radius ??
+    objectStyles.bondOverrides[bond.relationId]?.radius ??
       objectStyles.bondFamilyOverrides[bond.familyKey]?.radius ??
       baseRadius,
   );
@@ -97,23 +105,52 @@ export function resolveBondOpacityForStyle(
   baseOpacity: number,
 ): number {
   return clampAtomOpacity(
-    objectStyles.bondOverrides[bond.id]?.opacity ??
+    objectStyles.bondOverrides[bond.relationId]?.opacity ??
       objectStyles.bondFamilyOverrides[bond.familyKey]?.opacity ??
       baseOpacity,
   );
 }
 
+export function resolveBondVisibleForStyle(
+  bond: BondSpec,
+  objectStyles: ObjectStyleState,
+  globalBondsVisible = true,
+): boolean {
+  const bondOverride = objectStyles.bondOverrides[bond.relationId];
+  const familyOverride = objectStyles.bondFamilyOverrides[bond.familyKey];
+  return (bondOverride?.visible ?? familyOverride?.visible ?? true) && globalBondsVisible;
+}
+
+export function bondHasExplicitHiddenOverride(
+  objectStyles: ObjectStyleState,
+  bond: Pick<BondSpec, "relationId">,
+): boolean {
+  return objectStyles.bondOverrides[bond.relationId]?.visible === false;
+}
+
 export function setBondFamilyOverrideProperty(
   objectStyles: ObjectStyleState,
   familyKey: string,
-  property: keyof BondObjectStyleOverride,
+  property: "radius" | "opacity",
   value: number,
+): ObjectStyleState;
+export function setBondFamilyOverrideProperty(
+  objectStyles: ObjectStyleState,
+  familyKey: string,
+  property: "visible",
+  value: boolean,
+): ObjectStyleState;
+export function setBondFamilyOverrideProperty(
+  objectStyles: ObjectStyleState,
+  familyKey: string,
+  property: BondStyleProperty,
+  value: number | boolean,
 ): ObjectStyleState {
   const bondFamilyOverrides = {
     ...objectStyles.bondFamilyOverrides,
     [familyKey]: {
       ...objectStyles.bondFamilyOverrides[familyKey],
-      [property]: property === "radius" ? clampBondRadius(value) : clampAtomOpacity(value),
+      [property]: clampBondStyleValue(property, value),
     },
   };
   return { ...objectStyles, bondFamilyOverrides };
@@ -121,17 +158,82 @@ export function setBondFamilyOverrideProperty(
 
 export function setBondOverrideProperty(
   objectStyles: ObjectStyleState,
-  bondId: string,
-  property: keyof BondObjectStyleOverride,
+  relationId: string,
+  property: "radius" | "opacity",
   value: number,
+): ObjectStyleState;
+export function setBondOverrideProperty(
+  objectStyles: ObjectStyleState,
+  relationId: string,
+  property: "visible",
+  value: boolean,
+): ObjectStyleState;
+export function setBondOverrideProperty(
+  objectStyles: ObjectStyleState,
+  relationId: string,
+  property: BondStyleProperty,
+  value: number | boolean,
 ): ObjectStyleState {
   const bondOverrides = {
     ...objectStyles.bondOverrides,
-    [bondId]: {
-      ...objectStyles.bondOverrides[bondId],
-      [property]: property === "radius" ? clampBondRadius(value) : clampAtomOpacity(value),
+    [relationId]: {
+      ...objectStyles.bondOverrides[relationId],
+      [property]: clampBondStyleValue(property, value),
     },
   };
+  return { ...objectStyles, bondOverrides };
+}
+
+export function setBondFamilyVisible(
+  objectStyles: ObjectStyleState,
+  familyKey: string,
+  visible: boolean,
+): ObjectStyleState {
+  if (!visible) {
+    return setBondFamilyOverrideProperty(objectStyles, familyKey, "visible", false);
+  }
+
+  const currentOverride = objectStyles.bondFamilyOverrides[familyKey];
+  if (!currentOverride || currentOverride.visible === undefined) {
+    return objectStyles;
+  }
+
+  const nextOverride = removeBondOverrideProperty(currentOverride, "visible");
+  const bondFamilyOverrides = { ...objectStyles.bondFamilyOverrides };
+  if (hasBondOverride(nextOverride)) {
+    bondFamilyOverrides[familyKey] = nextOverride;
+  } else {
+    delete bondFamilyOverrides[familyKey];
+  }
+  return { ...objectStyles, bondFamilyOverrides };
+}
+
+export function setBondRelationVisible(
+  objectStyles: ObjectStyleState,
+  bondOrRelationId: Pick<BondSpec, "relationId"> | string,
+  visible: boolean,
+): ObjectStyleState {
+  const relationId =
+    typeof bondOrRelationId === "string"
+      ? bondOrRelationId
+      : bondOrRelationId.relationId;
+
+  if (!visible) {
+    return setBondOverrideProperty(objectStyles, relationId, "visible", false);
+  }
+
+  const currentOverride = objectStyles.bondOverrides[relationId];
+  if (!currentOverride || currentOverride.visible === undefined) {
+    return objectStyles;
+  }
+
+  const nextOverride = removeBondOverrideProperty(currentOverride, "visible");
+  const bondOverrides = { ...objectStyles.bondOverrides };
+  if (hasBondOverride(nextOverride)) {
+    bondOverrides[relationId] = nextOverride;
+  } else {
+    delete bondOverrides[relationId];
+  }
   return { ...objectStyles, bondOverrides };
 }
 
@@ -139,21 +241,101 @@ export function clearBondOverridePropertyForFamily(
   objectStyles: ObjectStyleState,
   bonds: readonly BondSpec[],
   familyKey: string,
-  property: keyof BondObjectStyleOverride,
+  property: BondStyleProperty,
 ): ObjectStyleState {
-  const bondIds = new Set(
-    bonds.filter((bond) => bond.familyKey === familyKey).map((bond) => bond.id),
+  const relationIds = new Set(
+    bonds.filter((bond) => bond.familyKey === familyKey).map((bond) => bond.relationId),
   );
-  const bondOverrides: Record<string, BondObjectStyleOverride> = {};
-  for (const [bondId, override] of Object.entries(objectStyles.bondOverrides)) {
-    const nextOverride = bondIds.has(bondId)
+  const bondOverrides: Record<string, BondStyleOverride> = {};
+  for (const [relationId, override] of Object.entries(objectStyles.bondOverrides)) {
+    const nextOverride = relationIds.has(relationId)
       ? removeBondOverrideProperty(override, property)
       : override;
     if (hasBondOverride(nextOverride)) {
-      bondOverrides[bondId] = nextOverride;
+      bondOverrides[relationId] = nextOverride;
     }
   }
   return { ...objectStyles, bondOverrides };
+}
+
+export function clearBondStyleProperty(
+  objectStyles: ObjectStyleState,
+  property: BondStyleProperty,
+): ObjectStyleState {
+  const bondFamilyOverrides: Record<string, BondFamilyStyleOverride> = {};
+  for (const [familyKey, override] of Object.entries(objectStyles.bondFamilyOverrides)) {
+    const nextOverride = removeBondOverrideProperty(override, property);
+    if (hasBondOverride(nextOverride)) {
+      bondFamilyOverrides[familyKey] = nextOverride;
+    }
+  }
+
+  const bondOverrides: Record<string, BondStyleOverride> = {};
+  for (const [relationId, override] of Object.entries(objectStyles.bondOverrides)) {
+    const nextOverride = removeBondOverrideProperty(override, property);
+    if (hasBondOverride(nextOverride)) {
+      bondOverrides[relationId] = nextOverride;
+    }
+  }
+
+  return {
+    ...objectStyles,
+    bondFamilyOverrides,
+    bondOverrides,
+  };
+}
+
+export function pruneObjectStylesForScene(
+  objectStyles: ObjectStyleState,
+  scene: Pick<SceneSpec, "bondFamilies" | "bonds">,
+): ObjectStyleState {
+  const validFamilyKeys = new Set(scene.bondFamilies.map((family) => family.key));
+  const validRelationIds = new Set(scene.bonds.map((bond) => bond.relationId));
+
+  let changed = false;
+  const bondFamilyOverrides: Record<string, BondFamilyStyleOverride> = {};
+  for (const [familyKey, override] of Object.entries(objectStyles.bondFamilyOverrides)) {
+    if (validFamilyKeys.has(familyKey) && hasBondOverride(override)) {
+      bondFamilyOverrides[familyKey] = override;
+    } else {
+      changed = true;
+    }
+  }
+
+  const bondOverrides: Record<string, BondStyleOverride> = {};
+  for (const [relationId, override] of Object.entries(objectStyles.bondOverrides)) {
+    if (validRelationIds.has(relationId) && hasBondOverride(override)) {
+      bondOverrides[relationId] = override;
+    } else {
+      changed = true;
+    }
+  }
+
+  if (!changed) {
+    return objectStyles;
+  }
+
+  return {
+    ...objectStyles,
+    bondFamilyOverrides,
+    bondOverrides,
+  };
+}
+
+export function haveObjectStyleVisibilitiesChanged(
+  previous: ObjectStyleState,
+  next: ObjectStyleState,
+): boolean {
+  if (previous === next) {
+    return false;
+  }
+
+  return (
+    visibilityMapChanged(previous.atomOverrides, next.atomOverrides) ||
+    visibilityMapChanged(previous.elementOverrides, next.elementOverrides) ||
+    visibilityMapChanged(previous.bondFamilyOverrides, next.bondFamilyOverrides) ||
+    visibilityMapChanged(previous.bondOverrides, next.bondOverrides)
+  );
 }
 
 export function clampBondRadius(value: number): number {
@@ -253,19 +435,6 @@ export function baseAtomRadiusForStyle(
   return clampAtomRadius(
     atomRadiusForModel(atom, style.atomRadiusModel) * (style.atomRadius / 100),
   );
-}
-
-export function createCustomAtomRadii(
-  atoms: readonly AtomSpec[],
-  style: AtomAppearanceStyleContext,
-): Record<string, number> {
-  const customAtomRadii: Record<string, number> = {};
-
-  for (const atom of atoms) {
-    customAtomRadii[atomObjectStyleKey(atom)] = resolveAtomRadiusForStyle(atom, style);
-  }
-
-  return customAtomRadii;
 }
 
 export function canonicalAtomsForObjectStyles(
@@ -397,32 +566,6 @@ export function setElementOverrideProperty(
   };
 }
 
-export function visibleSceneForObjectStyles(
-  scene: SceneSpec,
-  objectStyles: ObjectStyleState,
-): SceneSpec {
-  const atomIndexMap = new Map<number, number>();
-  const atoms: AtomSpec[] = [];
-
-  scene.atoms.forEach((atom, atomIndex) => {
-    if (!resolveAtomVisibleForStyle(atom, objectStyles)) {
-      return;
-    }
-
-    atomIndexMap.set(atomIndex, atoms.length);
-    atoms.push(atom);
-  });
-
-  return {
-    ...scene,
-    atoms,
-    bonds: scene.bonds.flatMap((bond) => remapBond(bond, atomIndexMap)),
-    polyhedra: scene.polyhedra.flatMap((polyhedron) =>
-      remapPolyhedron(polyhedron, atomIndexMap),
-    ),
-  };
-}
-
 export function clampAtomRadius(value: number): number {
   if (!Number.isFinite(value)) {
     return MIN_ATOM_RADIUS;
@@ -453,6 +596,27 @@ function atomOverrideForAtom(
     objectStyles.atomOverrides[atomObjectStyleKey(atom)] ??
     objectStyles.atomOverrides[atom.id]
   );
+}
+
+function visibilityMapChanged(
+  previous: Record<string, { visible?: boolean }>,
+  next: Record<string, { visible?: boolean }>,
+): boolean {
+  if (previous === next) {
+    return false;
+  }
+
+  for (const [key, override] of Object.entries(previous)) {
+    if (override.visible !== next[key]?.visible) {
+      return true;
+    }
+  }
+  for (const [key, override] of Object.entries(next)) {
+    if (override.visible !== previous[key]?.visible) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function clearAtomOverrideProperty(
@@ -514,17 +678,34 @@ function hasElementOverride(override: ElementObjectStyleOverride): boolean {
   );
 }
 
-function removeBondOverrideProperty(
-  override: BondObjectStyleOverride,
-  property: keyof BondObjectStyleOverride,
-): BondObjectStyleOverride {
+function removeBondOverrideProperty<T extends BondStyleOverride>(
+  override: T,
+  property: BondStyleProperty,
+): T {
   const nextOverride = { ...override };
   delete nextOverride[property];
   return nextOverride;
 }
 
-function hasBondOverride(override: BondObjectStyleOverride): boolean {
-  return override.opacity !== undefined || override.radius !== undefined;
+function hasBondOverride(override: BondStyleOverride): boolean {
+  return (
+    override.opacity !== undefined ||
+    override.radius !== undefined ||
+    override.visible !== undefined
+  );
+}
+
+function clampBondStyleValue(
+  property: BondStyleProperty,
+  value: number | boolean,
+): number | boolean {
+  if (property === "radius") {
+    return clampBondRadius(Number(value));
+  }
+  if (property === "opacity") {
+    return clampAtomOpacity(Number(value));
+  }
+  return Boolean(value);
 }
 
 function clampObjectStyleValue(
@@ -564,38 +745,4 @@ function cleanObjectStyleState(objectStyles: ObjectStyleState): ObjectStyleState
       ),
     ),
   };
-}
-
-function remapBond(
-  bond: BondSpec,
-  atomIndexMap: Map<number, number>,
-): BondSpec[] {
-  const startAtomIndex = atomIndexMap.get(bond.startAtomIndex);
-  const endAtomIndex = atomIndexMap.get(bond.endAtomIndex);
-  if (startAtomIndex === undefined || endAtomIndex === undefined) {
-    return [];
-  }
-
-  return [{ ...bond, startAtomIndex, endAtomIndex }];
-}
-
-function remapPolyhedron(
-  polyhedron: PolyhedronSpec,
-  atomIndexMap: Map<number, number>,
-): PolyhedronSpec[] {
-  const hullAtomIndices: number[] = [];
-  for (const atomIndex of polyhedron.hullAtomIndices) {
-    const visibleAtomIndex = atomIndexMap.get(atomIndex);
-    if (visibleAtomIndex === undefined) {
-      return [];
-    }
-    hullAtomIndices.push(visibleAtomIndex);
-  }
-
-  const centerAtomIndex = atomIndexMap.get(polyhedron.centerAtomIndex);
-  if (centerAtomIndex === undefined) {
-    return [];
-  }
-
-  return [{ ...polyhedron, centerAtomIndex, hullAtomIndices }];
 }

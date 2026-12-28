@@ -45,7 +45,6 @@ export async function createFigureExportFiles(
   options: CreateFigureExportOptions,
 ): Promise<FigureExportFile[]> {
   const {
-    bondVisibilityOverrides,
     cameraPose,
     componentVisibility,
     fileName,
@@ -70,7 +69,6 @@ export async function createFigureExportFiles(
     scene,
     componentVisibility,
     style.objectStyles,
-    bondVisibilityOverrides,
   );
   let structureBounds: RasterExportBounds | undefined;
 

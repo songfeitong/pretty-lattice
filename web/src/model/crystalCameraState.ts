@@ -13,3 +13,11 @@ export interface CrystalCameraState {
   secondary: CrystalCameraScreenDirection;
   rollDegrees: number;
 }
+
+export type CameraCommandKind = "snap" | "animate" | "reset";
+
+export interface CameraCommand {
+  id: number;
+  kind: CameraCommandKind;
+  camera: CrystalCameraState;
+}

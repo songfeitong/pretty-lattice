@@ -15,63 +15,11 @@ export interface CustomBondingProfile {
   cutoffOverrides: Record<string, BondCutoffRange>;
 }
 
-export interface BondVisibilityOverrides {
-  hiddenFamilies: ReadonlySet<string>;
-  hiddenBondRelations: ReadonlySet<string>;
-}
-
 export interface InspectedBondInfo {
   bond: BondSpec;
   family: BondFamilySpec;
   startAtom: AtomSpec;
   endAtom: AtomSpec;
-}
-
-export function createDefaultBondVisibilityOverrides(): BondVisibilityOverrides {
-  return {
-    hiddenFamilies: new Set<string>(),
-    hiddenBondRelations: new Set<string>(),
-  };
-}
-
-export function isBondVisible(
-  bond: BondSpec,
-  overrides: BondVisibilityOverrides,
-  globallyVisible = true,
-): boolean {
-  return (
-    globallyVisible &&
-    !overrides.hiddenFamilies.has(bond.familyKey) &&
-    !overrides.hiddenBondRelations.has(bond.relationId)
-  );
-}
-
-export function setBondFamilyVisible(
-  overrides: BondVisibilityOverrides,
-  familyKey: string,
-  visible: boolean,
-): BondVisibilityOverrides {
-  const hiddenFamilies = new Set(overrides.hiddenFamilies);
-  if (visible) {
-    hiddenFamilies.delete(familyKey);
-  } else {
-    hiddenFamilies.add(familyKey);
-  }
-  return { ...overrides, hiddenFamilies };
-}
-
-export function setBondRelationVisible(
-  overrides: BondVisibilityOverrides,
-  bond: BondSpec,
-  visible: boolean,
-): BondVisibilityOverrides {
-  const hiddenBondRelations = new Set(overrides.hiddenBondRelations);
-  if (visible) {
-    hiddenBondRelations.delete(bond.relationId);
-  } else {
-    hiddenBondRelations.add(bond.relationId);
-  }
-  return { ...overrides, hiddenBondRelations };
 }
 
 export function inspectedBondInfoForId(

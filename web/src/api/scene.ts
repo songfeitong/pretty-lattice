@@ -10,8 +10,8 @@ export interface SceneSpec {
   polyhedra: PolyhedronSpec[];
   summary: StructureSummary;
   warnings?: AnalysisWarningSpec[];
-  connectivity?: "deferred" | "ready";
-  bondAlgorithm?: BondAlgorithm;
+  connectivity: "deferred" | "ready";
+  bondAlgorithm: BondAlgorithm;
 }
 
 export type BondAlgorithm = "crystal-nn" | "minimum-distance" | "cut-off-dict";

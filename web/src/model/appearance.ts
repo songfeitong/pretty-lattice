@@ -89,7 +89,7 @@ export function createCustomColormapFromScheme(
 ): CustomColormap {
   return {
     baseColorScheme: colorScheme,
-    elements: elementColorsForScheme(colorScheme),
+    elements: {},
   };
 }
 
@@ -98,25 +98,29 @@ export function createCustomColormapFromStyle(
   style: StyleState,
 ): CustomColormap {
   const baseColorScheme = baseColorSchemeForStyle(style);
+  const baseElements = elementColorsForScheme(baseColorScheme);
+  const overrides = elementColorOverridesForStyle(atoms, style);
+  const elements: Record<string, string> = {};
+
+  if (overrides) {
+    for (const [element, color] of Object.entries(overrides)) {
+      if (color !== baseElements[element]) {
+        elements[element] = color;
+      }
+    }
+  }
+
   return {
     baseColorScheme,
-    elements: {
-      ...elementColorsForScheme(baseColorScheme),
-      ...elementColorOverridesForStyle(atoms, style),
-    },
+    elements,
   };
 }
 
 export function hasCustomColormapChanges(customColormap: CustomColormap): boolean {
   const baseElements = elementColorsForScheme(customColormap.baseColorScheme);
-  const customElements = customColormap.elements;
-  const elementSymbols = new Set([
-    ...Object.keys(baseElements),
-    ...Object.keys(customElements),
-  ]);
 
-  for (const element of elementSymbols) {
-    if (customElements[element] !== baseElements[element]) {
+  for (const [element, color] of Object.entries(customColormap.elements)) {
+    if (color !== baseElements[element]) {
       return true;
     }
   }
