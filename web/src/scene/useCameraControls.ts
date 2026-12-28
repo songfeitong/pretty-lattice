@@ -101,6 +101,10 @@ export function useCameraControls({
 
   const trackballDirectFlushPendingRef = useRef(false);
   const trackballInertiaPendingRef = useRef(false);
+  // Three.js r171 TrackballControls retains _lastAngle/_lastAxis while
+  // staticMoving is true, so recreate TrackballControls when inertia toggles.
+  const trackballInertiaKey =
+    interactionMode === "trackball" ? effectiveMouseInertia : false;
 
   const getCameraZoomSnapshot = useCallback(
     () => (camera instanceof OrthographicCamera ? camera.zoom : 0),
@@ -325,6 +329,7 @@ export function useCameraControls({
     requestFrame,
     resetCounter,
     startCameraControlsInteraction,
+    trackballInertiaKey,
   ]);
 
   useEffect(() => {
@@ -381,6 +386,7 @@ export function useCameraControls({
     interactionMode,
     onControlsChange,
     resetCounter,
+    trackballInertiaKey,
     viewportHeight,
     viewportWidth,
   ]);

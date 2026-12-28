@@ -34,8 +34,10 @@ export const POLYHEDRON_EDGE_LINE_WIDTH_PIXELS = 1;
 export const POLYHEDRON_EDGE_OPACITY = 0.6;
 const POLYHEDRON_EDGE_OPACITY_RATIO =
   POLYHEDRON_EDGE_OPACITY / POLYHEDRON_SURFACE_OPACITY;
-// Matches Three.js EdgesGeometry default 1-degree dihedral threshold.
+// Matches Three.js EdgesGeometry default 1-degree dihedral threshold and
+// 4-decimal quantized Float32 vertex hashing.
 const POLYHEDRON_EDGE_THRESHOLD_DOT = Math.cos(Math.PI / 180);
+const POLYHEDRON_EDGE_HASH_PRECISION = 1e4;
 
 export interface PolyhedronSurfaceBatchBuild {
   edgePositions: number[];
@@ -414,77 +416,94 @@ function PolyhedronEdges({
   return <primitive object={edgeLine} />;
 }
 
-function extractPolyhedronEdgePositions(
+export function extractPolyhedronEdgePositions(
   positions: readonly number[],
   indices: readonly number[],
 ): number[] {
-  const edgeNormals = new Map<
+  const edgeData = new Map<
     string,
-    { a: number; b: number; normals: Vector3[] }
+    { index0: number; index1: number; normal: Vector3 } | null
   >();
-  const v0 = new Vector3();
-  const v1 = new Vector3();
-  const v2 = new Vector3();
+  const vertices = [new Vector3(), new Vector3(), new Vector3()] as const;
   const edge1 = new Vector3();
   const edge2 = new Vector3();
+  const normal = new Vector3();
+  const hashes: [string, string, string] = ["", "", ""];
+  const edgePositions: number[] = [];
 
   for (let offset = 0; offset + 2 < indices.length; offset += 3) {
-    const i0 = indices[offset]!;
-    const i1 = indices[offset + 1]!;
-    const i2 = indices[offset + 2]!;
-    v0.set(positions[i0 * 3]!, positions[i0 * 3 + 1]!, positions[i0 * 3 + 2]!);
-    v1.set(positions[i1 * 3]!, positions[i1 * 3 + 1]!, positions[i1 * 3 + 2]!);
-    v2.set(positions[i2 * 3]!, positions[i2 * 3 + 1]!, positions[i2 * 3 + 2]!);
-    edge1.subVectors(v1, v0);
-    edge2.subVectors(v2, v0);
-    const normal = new Vector3().crossVectors(edge1, edge2);
+    const triIndices = [
+      indices[offset]!,
+      indices[offset + 1]!,
+      indices[offset + 2]!,
+    ] as const;
+
+    for (let corner = 0; corner < 3; corner += 1) {
+      const idx = triIndices[corner]!;
+      const x = Math.fround(positions[idx * 3]!);
+      const y = Math.fround(positions[idx * 3 + 1]!);
+      const z = Math.fround(positions[idx * 3 + 2]!);
+      vertices[corner]!.set(x, y, z);
+      hashes[corner] =
+        `${Math.round(x * POLYHEDRON_EDGE_HASH_PRECISION)},` +
+        `${Math.round(y * POLYHEDRON_EDGE_HASH_PRECISION)},` +
+        `${Math.round(z * POLYHEDRON_EDGE_HASH_PRECISION)}`;
+    }
+
+    if (
+      hashes[0] === hashes[1] ||
+      hashes[1] === hashes[2] ||
+      hashes[2] === hashes[0]
+    ) {
+      continue;
+    }
+
+    edge1.subVectors(vertices[1], vertices[0]);
+    edge2.subVectors(vertices[2], vertices[0]);
+    normal.crossVectors(edge1, edge2);
     if (normal.lengthSq() <= 1e-20) {
       continue;
     }
     normal.normalize();
 
-    const triEdges: readonly [number, number][] = [
-      [i0, i1],
-      [i1, i2],
-      [i2, i0],
-    ];
-    for (const [start, end] of triEdges) {
-      const a = Math.min(start, end);
-      const b = Math.max(start, end);
-      const key = `${a}:${b}`;
-      const existing = edgeNormals.get(key);
-      if (existing) {
-        existing.normals.push(normal);
-      } else {
-        edgeNormals.set(key, { a, b, normals: [normal] });
+    for (let j = 0; j < 3; j += 1) {
+      const jNext = (j + 1) % 3;
+      const hash0 = hashes[j]!;
+      const hash1 = hashes[jNext]!;
+      const hash = `${hash0}_${hash1}`;
+      const reverseHash = `${hash1}_${hash0}`;
+      const reverseEdge = edgeData.get(reverseHash);
+
+      if (reverseEdge) {
+        if (normal.dot(reverseEdge.normal) <= POLYHEDRON_EDGE_THRESHOLD_DOT) {
+          const v0 = vertices[j]!;
+          const v1 = vertices[jNext]!;
+          edgePositions.push(v0.x, v0.y, v0.z, v1.x, v1.y, v1.z);
+        }
+        edgeData.set(reverseHash, null);
+      } else if (!edgeData.has(hash)) {
+        edgeData.set(hash, {
+          index0: triIndices[j]!,
+          index1: triIndices[jNext]!,
+          normal: normal.clone(),
+        });
       }
     }
   }
 
-  const edgePositions: number[] = [];
-  for (const { a, b, normals } of edgeNormals.values()) {
-    let keep = normals.length === 1;
-    if (!keep) {
-      for (let i = 0; i < normals.length && !keep; i += 1) {
-        for (let j = i + 1; j < normals.length; j += 1) {
-          if (normals[i]!.dot(normals[j]!) <= POLYHEDRON_EDGE_THRESHOLD_DOT) {
-            keep = true;
-            break;
-          }
-        }
-      }
-    }
-    if (!keep) {
+  for (const unmatched of edgeData.values()) {
+    if (!unmatched) {
       continue;
     }
 
+    const { index0, index1 } = unmatched;
     edgePositions.push(
-      positions[a * 3]!,
-      positions[a * 3 + 1]!,
-      positions[a * 3 + 2]!,
-      positions[b * 3]!,
-      positions[b * 3 + 1]!,
-      positions[b * 3 + 2]!,
+      Math.fround(positions[index0 * 3]!),
+      Math.fround(positions[index0 * 3 + 1]!),
+      Math.fround(positions[index0 * 3 + 2]!),
+      Math.fround(positions[index1 * 3]!),
+      Math.fround(positions[index1 * 3 + 1]!),
+      Math.fround(positions[index1 * 3 + 2]!),
     );
   }
 

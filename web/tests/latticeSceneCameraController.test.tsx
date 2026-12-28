@@ -108,6 +108,7 @@ mock.module("@react-three/fiber", () => ({
   useFrame: (callback: (state?: unknown, delta?: number) => void) => {
     latestFrameCallback = callback;
   },
+  extend: () => {},
   useThree: (selector?: (state: {
     camera: OrthographicCamera;
     gl: { domElement: HTMLCanvasElement };
@@ -938,11 +939,12 @@ describe("LatticeScene camera commands", () => {
     expect(interactionChanges).toEqual([]);
   });
 
-  test("updates drag sensitivity and mouse inertia in place without recreating controls", () => {
+  test("updates drag sensitivity in place and recreates TrackballControls when mouse inertia toggles", () => {
     const scene = orthogonalScene();
+    const cameraInteractionStore = createCameraInteractionStore();
     const baseProps = {
       cameraCommandVersion: 0,
-      cameraInteractionStore: createCameraInteractionStore(),
+      cameraInteractionStore,
       cameraState: createDefaultCrystalCameraState(scene.cell.vectors),
       componentOpacity: createDefaultComponentOpacity(),
       dragSensitivity: 1,
@@ -973,10 +975,146 @@ describe("LatticeScene camera commands", () => {
         mouseInertia={false}
       />,
     );
-    expect(latestControls).toBe(initialControls);
-    expect(initialControls?.disposeCalls).toBe(0);
-    expect(initialControls?.staticMoving).toBe(true);
-    expect(initialControls?.rotateSpeed).toBeCloseTo(8);
+    const recreatedControls = latestControls;
+    expect(recreatedControls).toBeInstanceOf(MockTrackballControls);
+    expect(recreatedControls).not.toBe(initialControls);
+    expect(initialControls?.disposeCalls).toBe(1);
+    expect(recreatedControls?.disposeCalls).toBe(0);
+    expect(recreatedControls?.staticMoving).toBe(true);
+    expect(recreatedControls?.rotateSpeed).toBeCloseTo(8);
+
+    // Ensure the controls "change" listener re-attaches to the recreated instance.
+    invalidateCalls = 0;
+    act(() => recreatedControls?.dispatchTestEvent("change"));
+    expect(invalidateCalls).toBeGreaterThan(0);
+
+    // OrbitControls does not use Trackball inertia, so toggling mouseInertia stays in place.
+    rerender(
+      <LatticeScene
+        {...baseProps}
+        dragSensitivity={2.5}
+        interactionMode="orbit"
+        mouseInertia={false}
+      />,
+    );
+    const orbitControls = latestControls;
+    expect(orbitControls).toBeInstanceOf(MockOrbitControls);
+    expect(orbitControls?.disposeCalls).toBe(0);
+
+    rerender(
+      <LatticeScene
+        {...baseProps}
+        dragSensitivity={2.5}
+        interactionMode="orbit"
+        mouseInertia={true}
+      />,
+    );
+    expect(latestControls).toBe(orbitControls);
+    expect(orbitControls?.disposeCalls).toBe(0);
+  });
+
+  test("re-enabling mouse inertia in real TrackballControls produces zero residual rotation", () => {
+    // Run in a fresh Bun process so Three.js TrackballControls is unmocked.
+    const script = `
+      import { GlobalRegistrator } from "@happy-dom/global-registrator";
+      GlobalRegistrator.register({ url: "http://127.0.0.1:5173" });
+      import React from "react";
+      import { render, act } from "@testing-library/react";
+      import { OrthographicCamera } from "three";
+      import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
+      import { useCameraControls } from "./src/scene/useCameraControls";
+
+      const camera = new OrthographicCamera(-10, 10, 10, -10, 0.01, 1000);
+      camera.position.set(0, 0, 16);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(0, 0, 0);
+      const domElement = document.createElement("canvas");
+      domElement.getBoundingClientRect = () => ({
+        left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON() {}
+      });
+      domElement.setPointerCapture = () => {};
+      domElement.releasePointerCapture = () => {};
+      document.body.appendChild(domElement);
+
+      let api = null;
+      function Harness({ mouseInertia }) {
+        api = useCameraControls({
+          camera,
+          domElement,
+          dragSensitivity: 1,
+          effectiveMouseInertia: mouseInertia,
+          effectiveSafeArea: { bottom: 0, left: 0, right: 0, top: 0 },
+          fitZoom: 1,
+          interactionLocked: false,
+          interactionMode: "trackball",
+          onCancelAnimation: () => {},
+          onControlsChange: () => {},
+          requestFrame: () => {},
+          resetCounter: 0,
+          viewportHeight: 400,
+          viewportWidth: 400,
+        });
+        return null;
+      }
+
+      const { rerender, unmount } = render(React.createElement(Harness, { mouseInertia: false }));
+      const firstControls = api.controlsRef.current;
+      if (!(firstControls instanceof TrackballControls)) {
+        throw new Error("Expected real TrackballControls instance.");
+      }
+
+      // Simulate a drag while inertia is disabled (staticMoving = true), which
+      // causes Three.js r171 TrackballControls to record non-zero _lastAngle.
+      function makePointerEvent(type, x, y) {
+        const event = new PointerEvent(type, {
+          button: 0, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse", bubbles: true
+        });
+        Object.defineProperties(event, {
+          pageX: { value: x },
+          pageY: { value: y },
+        });
+        return event;
+      }
+
+      domElement.dispatchEvent(makePointerEvent("pointerdown", 200, 200));
+      domElement.dispatchEvent(makePointerEvent("pointermove", 280, 230));
+      firstControls.update();
+      domElement.dispatchEvent(makePointerEvent("pointerup", 280, 230));
+
+      const draggedQuat = camera.quaternion.clone();
+      const recordedAngle = firstControls._lastAngle;
+      if (!(recordedAngle > 0)) {
+        throw new Error("Expected Three.js TrackballControls to record stale _lastAngle during staticMoving drag.");
+      }
+
+      // Toggle mouse inertia back ON: controls must recreate and produce zero residual rotation.
+      act(() => {
+        rerender(React.createElement(Harness, { mouseInertia: true }));
+      });
+      const secondControls = api.controlsRef.current;
+      if (secondControls === firstControls) {
+        throw new Error("Expected TrackballControls to be recreated when inertia toggles.");
+      }
+
+      for (let i = 0; i < 10; i += 1) {
+        secondControls.update();
+      }
+      const residualAngle = draggedQuat.angleTo(camera.quaternion);
+      unmount();
+      console.log(JSON.stringify({ recordedAngle, residualAngle }));
+    `;
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: `${import.meta.dir}/..`,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    const parsed = JSON.parse(proc.stdout.toString().trim()) as {
+      recordedAngle: number;
+      residualAngle: number;
+    };
+    expect(parsed.recordedAngle).toBeGreaterThan(0);
+    expect(parsed.residualAngle).toBeCloseTo(0, 10);
   });
 });
 

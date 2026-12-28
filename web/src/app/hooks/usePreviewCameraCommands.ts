@@ -89,6 +89,7 @@ export function usePreviewCameraCommands({
           currentViewState.camera.secondary,
           poseVectors.up,
           poseVectors.outward,
+          currentViewState.camera.primaryBasis,
         ),
       );
     });
@@ -243,6 +244,7 @@ export function usePreviewCameraCommands({
             cameraOrientationRef.current,
             primary,
             secondary,
+            currentViewState.camera.primaryBasis,
           ),
         );
       });
@@ -269,6 +271,7 @@ export function usePreviewCameraCommands({
             cameraOrientationRef.current,
             currentViewState.camera.primary,
             secondary,
+            currentViewState.camera.primaryBasis,
           ),
         );
       });

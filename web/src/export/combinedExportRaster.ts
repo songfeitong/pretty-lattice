@@ -15,11 +15,6 @@ import type {
   UnitCellLineStyle,
 } from "../model";
 import {
-  baseColorSchemeForStyle,
-  deriveElementLegendEntries,
-  elementColorOverridesForStyle,
-} from "../model";
-import {
   assertExportCanvasSize,
   canvasToPngBlob,
   canvasToRasterBlob,
@@ -29,6 +24,7 @@ import {
   rasterFormatForExportFormat,
 } from "./rasterCanvas";
 import {
+  deriveExportLegendEntries,
   legendExportStyle,
   renderLegendCanvas,
 } from "./legendExport";
@@ -132,15 +128,9 @@ export async function renderCombinedExportRaster({
   );
 
   if (settings.components.legend) {
-    const colorScheme = baseColorSchemeForStyle(style);
-    const elementColorOverrides = elementColorOverridesForStyle(scene.atoms, style);
     const renderedLegend = await renderLegendCanvas({
       background: "transparent",
-      entries: deriveElementLegendEntries(
-        visibleScene,
-        colorScheme,
-        elementColorOverrides,
-      ),
+      entries: deriveExportLegendEntries(visibleScene, style),
       includeText: settings.format !== "pdf",
       layout: settings.legendLayout,
       style: legendExportStyle(settings, accessoryReferenceSize),

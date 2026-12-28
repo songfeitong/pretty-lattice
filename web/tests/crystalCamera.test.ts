@@ -295,6 +295,63 @@ describe("crystal camera math", () => {
     expect(roundTripped.direct).toEqual([1, 0, 0]);
     expect(roundTripped.rollDegrees).toBeCloseTo(0);
   });
+
+  test("preserves reciprocal primaryBasis and roll reference across triclinic round-trips", () => {
+    const triclinicCell: VectorTuple[] = [
+      [5, 0, 0],
+      [1.5, 4.5, 0],
+      [1, 1.2, 4],
+    ];
+    const baseState = applyCrystalCameraRoll(
+      triclinicCell,
+      {
+        direct: [1, 0, 0],
+        primary: "outward",
+        primaryBasis: "reciprocal",
+        reciprocal: [1, 1, 0],
+        secondary: "upward",
+        rollDegrees: 0,
+      },
+      35,
+    );
+    const vectors = computeCrystalCameraVectors(triclinicCell, baseState);
+    const roundTripped = stateFromViewVectors(
+      triclinicCell,
+      baseState.primary,
+      baseState.secondary,
+      vectors.up,
+      vectors.outward,
+      baseState.primaryBasis,
+    );
+    const roundTrippedVectors = computeCrystalCameraVectors(
+      triclinicCell,
+      roundTripped,
+    );
+
+    expect(roundTripped.primaryBasis).toBe("reciprocal");
+    expect(roundTripped.rollDegrees).toBeCloseTo(35, 2);
+
+    // Dropping primaryBasis to "direct" would shift the roll reference on this triclinic cell.
+    const directRoundTrip = stateFromViewVectors(
+      triclinicCell,
+      baseState.primary,
+      baseState.secondary,
+      vectors.up,
+      vectors.outward,
+      "direct",
+    );
+    expect(Math.abs(directRoundTrip.rollDegrees - 35)).toBeGreaterThan(1);
+    expectVectorClose(roundTrippedVectors.outward, [
+      vectors.outward.x,
+      vectors.outward.y,
+      vectors.outward.z,
+    ]);
+    expectVectorClose(roundTrippedVectors.up, [
+      vectors.up.x,
+      vectors.up.y,
+      vectors.up.z,
+    ]);
+  });
 });
 
 function expectVectorClose(actual: Vector3, expected: VectorTuple) {

@@ -86,6 +86,7 @@ export function cameraStateFromVectorEditorDraft({
     cameraState.secondary,
     cameraVectors.up,
     cameraVectors.outward,
+    cameraState.primaryBasis,
   );
 }
 
@@ -93,6 +94,7 @@ export function vectorEditorRows(
   cameraState: CrystalCameraState,
   draft: VectorEditorDraft,
 ): readonly VectorEditorRowModel[] {
+  const isReciprocalPrimary = cameraState.primaryBasis === "reciprocal";
   const secondaryOptions = SCREEN_AXIS_OPTIONS.filter(
     (option) => option.direction !== cameraState.primary,
   );
@@ -101,17 +103,22 @@ export function vectorEditorRows(
     {
       basisLabels: ["a", "b", "c"],
       draft: draft.direct,
-      isPrimaryAxis: true,
-      label: screenAxisLabel(cameraState.primary),
+      isPrimaryAxis: !isReciprocalPrimary,
+      label: screenAxisLabel(
+        isReciprocalPrimary ? cameraState.secondary : cameraState.primary,
+      ),
       row: "direct",
+      ...(isReciprocalPrimary ? { secondaryOptions } : {}),
     },
     {
       basisLabels: ["a*", "b*", "c*"],
       draft: draft.reciprocal,
-      isPrimaryAxis: false,
-      label: screenAxisLabel(cameraState.secondary),
+      isPrimaryAxis: isReciprocalPrimary,
+      label: screenAxisLabel(
+        isReciprocalPrimary ? cameraState.primary : cameraState.secondary,
+      ),
       row: "reciprocal",
-      secondaryOptions,
+      ...(!isReciprocalPrimary ? { secondaryOptions } : {}),
     },
   ] as const;
 }

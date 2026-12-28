@@ -1,8 +1,13 @@
-import type {
-  ElementLegendEntry,
-  ExportBackground,
-  ExportFormat,
-  ExportSettingsState,
+import type { SceneSpec } from "../api/scene";
+import {
+  baseColorSchemeForStyle,
+  deriveElementLegendEntries,
+  elementColorOverridesForStyle,
+  type ElementLegendEntry,
+  type ExportBackground,
+  type ExportFormat,
+  type ExportSettingsState,
+  type StyleState,
 } from "../model";
 import type { RasterExportTextItem } from "../scene/exportRenderer";
 import {
@@ -31,6 +36,26 @@ export interface LegendExportStyle {
   rowGap: number;
   swatchSize: number;
   textGap: number;
+}
+
+export function deriveExportLegendEntries(
+  visibleScene: SceneSpec | null,
+  style: StyleState,
+): ElementLegendEntry[] {
+  if (!visibleScene) {
+    return [];
+  }
+
+  const colorScheme = baseColorSchemeForStyle(style);
+  const elementColorOverrides = elementColorOverridesForStyle(
+    visibleScene.atoms,
+    style,
+  );
+  return deriveElementLegendEntries(
+    visibleScene,
+    colorScheme,
+    elementColorOverrides,
+  );
 }
 
 export async function createLegendExportFile({

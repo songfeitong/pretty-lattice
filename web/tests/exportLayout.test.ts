@@ -18,14 +18,20 @@ import {
 import {
   DEFAULT_STRUCTURE_LINE_WIDTH,
   EXPORT_RENDER_DIMENSION_MAX,
+  baseColorSchemeForStyle,
   createDefaultComponentOpacity,
   createDefaultComponentVisibility,
   createDefaultExportSettings,
   createDefaultStyle,
+  elementColorOverridesForStyle,
   setElementOverrideProperty,
   visibleSceneForComponents,
 } from "../src/model";
-import { legendExportStyle } from "../src/export/legendExport";
+import {
+  deriveExportLegendEntries,
+  legendExportStyle,
+} from "../src/export/legendExport";
+import { createAtomRenderItems } from "../src/scene/AtomRenderItems";
 import { crystalAxisExportSize } from "../src/export/crystalAxesExport";
 import {
   ORIENTATION_GIZMO_LABEL_FONT_SIZE,
@@ -294,7 +300,172 @@ describe("combined export layout", () => {
       toBlobSpy.mockRestore();
     }
   });
+
+  test("matches exported legend swatch color to rendered structure color when hiding elements under autoDistinct schemes", async () => {
+    const fullScene = liclScene();
+    const baseStyle = {
+      ...createDefaultStyle(),
+      colorScheme: "vesta-soft" as const,
+      distinguishSimilarColors: true,
+    };
+    const style = {
+      ...baseStyle,
+      objectStyles: setElementOverrideProperty(
+        baseStyle.objectStyles,
+        "Cl",
+        "visible",
+        false,
+      ),
+    };
+    const visibility = createDefaultComponentVisibility(fullScene);
+    const visibleScene = visibleSceneForComponents(
+      fullScene,
+      visibility,
+      style.objectStyles,
+    )!;
+
+    // StructureSceneObjects derives autoDistinct overrides from visibleScene.atoms.
+    const structureColorOverrides = elementColorOverridesForStyle(
+      visibleScene.atoms,
+      style,
+    );
+    const [renderedLiAtom] = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms: visibleScene.atoms,
+      colorOverrides: structureColorOverrides,
+      colorScheme: baseColorSchemeForStyle(style),
+      style,
+    });
+    expect(renderedLiAtom).toBeDefined();
+
+    // Unfiltered scene.atoms would have shifted Li to a different autoDistinct color.
+    const unfilteredOverrides = elementColorOverridesForStyle(
+      fullScene.atoms,
+      style,
+    );
+    expect(unfilteredOverrides?.Li).not.toBe(renderedLiAtom!.color);
+
+    // Export legend helper matches structure atom color identically.
+    const legendEntries = deriveExportLegendEntries(visibleScene, style);
+    expect(legendEntries).toEqual([
+      { color: renderedLiAtom!.color, element: "Li" },
+    ]);
+
+    // Verify combined export raster draws the matching swatch color onto the legend canvas.
+    const drawnSwatchColors: string[] = [];
+    const fillStyles: unknown[] = [];
+    let currentFillStyle: unknown = "";
+    const stubContext = {
+      arc: () => {},
+      beginPath: () => {},
+      clearRect: () => {},
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      drawImage: () => {},
+      fill: () => {
+        fillStyles.push(currentFillStyle);
+        if (typeof currentFillStyle === "string" && currentFillStyle.startsWith("#")) {
+          drawnSwatchColors.push(currentFillStyle);
+        }
+      },
+      fillRect: () => {},
+      get fillStyle() {
+        return currentFillStyle;
+      },
+      set fillStyle(value: unknown) {
+        currentFillStyle = value;
+      },
+      fillText: () => {},
+      font: "",
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+      lineWidth: 1,
+      measureText: (text: string) => ({ width: text.length * 12 }),
+      restore: () => {},
+      save: () => {},
+      scale: () => {},
+      stroke: () => {},
+      strokeStyle: "",
+      textBaseline: "middle",
+    } as unknown as CanvasRenderingContext2D;
+
+    const getContextSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "getContext",
+    ).mockReturnValue(stubContext);
+    const toBlobSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "toBlob",
+    ).mockImplementation((callback, type) => {
+      callback(new Blob(["encoded"], { type: type ?? "image/png" }));
+    });
+
+    try {
+      await renderCombinedExportRaster({
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        componentOpacity: createDefaultComponentOpacity(),
+        componentVisibility: visibility,
+        lightStrength: 1,
+        renderers: {
+          renderCrystalAxesCanvas: async () => ({
+            canvas: document.createElement("canvas"),
+            height: 64,
+            width: 64,
+          }),
+          renderStructureCanvas: async () => ({
+            canvas: document.createElement("canvas"),
+            height: 300,
+            width: 400,
+          }),
+        },
+        scene: fullScene,
+        settings: {
+          ...createDefaultExportSettings(),
+          background: "transparent",
+          combineComponents: true,
+          components: {
+            crystalAxes: false,
+            legend: true,
+            structure: false,
+          },
+          format: "png",
+          height: 300,
+          supersampling: 1,
+          width: 400,
+        },
+        showCrystalAxisLabels: false,
+        style,
+        structureLineWidth: DEFAULT_STRUCTURE_LINE_WIDTH,
+        unitCellLineStyle: "solid",
+        visibleScene,
+      });
+
+      expect(drawnSwatchColors).toEqual([renderedLiAtom!.color]);
+    } finally {
+      getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+    }
+  });
 });
+
+function liclScene(): SceneSpec {
+  const base = twoElementScene();
+  return {
+    ...base,
+    atoms: [
+      {
+        ...base.atoms[0]!,
+        element: "Li",
+        id: "Li-0",
+        siteId: "Li-0",
+      },
+      base.atoms[1]!,
+    ],
+    summary: {
+      ...base.summary,
+      formula: "LiCl",
+    },
+  };
+}
 
 function twoElementScene(): SceneSpec {
   return {

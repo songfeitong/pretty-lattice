@@ -1,0 +1,478 @@
+import { act } from "@testing-library/react";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type { ReconcilerRoot, RootState } from "@react-three/fiber";
+import type { ReactNode } from "react";
+import { createRoot as createDomRoot, type Root as DomRoot } from "react-dom/client";
+import { OrthographicCamera, Quaternion, Scene } from "three";
+
+import { createCameraPoseSnapshot } from "../src/scene/cameraPose";
+import {
+  disposeOffscreenExportRenderer,
+  renderCrystalAxesRasterCanvas,
+  setOffscreenExportRendererRuntimeForTesting,
+} from "../src/scene/exportRenderer";
+
+interface FakePooledRootRecord {
+  advanceCalls: number;
+  canvas: HTMLCanvasElement;
+  configureCalls: number;
+  contextLost: boolean;
+  disposeCalls: number;
+  forceContextLossCalls: number;
+  renderListsDisposeCalls: number;
+  unmountCalls: number;
+}
+
+function stubCanvas2D() {
+  const stubContext = {
+    drawImage: () => {},
+    fillRect: () => {},
+    fillText: () => {},
+    getImageData: (_x: number, _y: number, width: number, height: number) => {
+      const data = new Uint8ClampedArray(width * height * 4);
+      data[3] = 255;
+      return { data, height, width };
+    },
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: "high",
+    strokeText: () => {},
+  } as unknown as CanvasRenderingContext2D;
+
+  return spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+    stubContext,
+  );
+}
+
+function createFakeR3fRootFactory(options?: {
+  failRenderOnRootIndex?: number;
+  neverCommitOnRootIndex?: number;
+  onAdvance?: (record: FakePooledRootRecord) => void;
+  onBeforeAdvance?: (record: FakePooledRootRecord) => void;
+}) {
+  const records: FakePooledRootRecord[] = [];
+  const extendedCatalogues: unknown[] = [];
+
+  const extend = (catalogue: unknown) => {
+    extendedCatalogues.push(catalogue);
+  };
+
+  const createRoot = (
+    canvas: HTMLCanvasElement,
+  ): ReconcilerRoot<HTMLCanvasElement> => {
+    const rootIndex = records.length;
+    const record: FakePooledRootRecord = {
+      advanceCalls: 0,
+      canvas,
+      configureCalls: 0,
+      contextLost: false,
+      disposeCalls: 0,
+      forceContextLossCalls: 0,
+      renderListsDisposeCalls: 0,
+      unmountCalls: 0,
+    };
+    records.push(record);
+
+    const mountContainer = document.createElement("div");
+    let domRoot: DomRoot | null = null;
+    const camera = new OrthographicCamera(-50, 50, 50, -50, 0.1, 20);
+    const scene = new Scene();
+    const gl = {
+      dispose: () => {
+        record.disposeCalls += 1;
+      },
+      domElement: canvas,
+      forceContextLoss: () => {
+        record.forceContextLossCalls += 1;
+      },
+      getContext: () => ({
+        isContextLost: () => record.contextLost,
+      }),
+      renderLists: {
+        dispose: () => {
+          record.renderListsDisposeCalls += 1;
+        },
+      },
+      setClearColor: () => {},
+      setPixelRatio: () => {},
+      setSize: () => {},
+    };
+    const rootState = {
+      advance: () => {
+        options?.onBeforeAdvance?.(record);
+        record.advanceCalls += 1;
+        options?.onAdvance?.(record);
+      },
+      camera,
+      gl,
+      scene,
+    } as unknown as RootState;
+
+    const store = {
+      getState: () => rootState,
+    };
+
+    let onCreatedCallback: ((state: RootState) => void) | undefined;
+
+    return {
+      configure: async (config) => {
+        record.configureCalls += 1;
+        onCreatedCallback = config?.onCreated;
+        return {} as ReconcilerRoot<HTMLCanvasElement>;
+      },
+      render: (element: ReactNode) => {
+        onCreatedCallback?.(rootState);
+        if (options?.neverCommitOnRootIndex === rootIndex) {
+          return store as unknown as ReturnType<
+            ReconcilerRoot<HTMLCanvasElement>["render"]
+          >;
+        }
+
+        if (!domRoot) {
+          domRoot = createDomRoot(mountContainer);
+        }
+
+        const shouldThrow =
+          options?.failRenderOnRootIndex === rootIndex &&
+          record.configureCalls === 1;
+
+        function ThrowingChild(): ReactNode {
+          throw new Error("Simulated offscreen subtree render failure");
+        }
+
+        // Render only the ErrorBoundary + RenderReady (or a throwing child inside the boundary)
+        // in React DOM so we exercise the real ExportRenderErrorBoundary lifecycle.
+        const boundaryElement = element as {
+          props?: { children?: ReactNode[]; onError?: (error: unknown) => void };
+          type?: React.ComponentType<{
+            children?: ReactNode;
+            onError: (error: unknown) => void;
+          }>;
+        };
+        const BoundaryType = boundaryElement?.type;
+        const onError = boundaryElement?.props?.onError;
+        const childrenArray = Array.isArray(boundaryElement?.props?.children)
+          ? boundaryElement.props.children
+          : [];
+        const renderReadyNode = childrenArray[childrenArray.length - 1];
+
+        if (BoundaryType && onError) {
+          act(() => {
+            domRoot!.render(
+              <BoundaryType onError={onError}>
+                {shouldThrow ? <ThrowingChild /> : null}
+                {renderReadyNode}
+              </BoundaryType>,
+            );
+          });
+        }
+
+        return store as unknown as ReturnType<
+          ReconcilerRoot<HTMLCanvasElement>["render"]
+        >;
+      },
+      unmount: () => {
+        record.unmountCalls += 1;
+        act(() => {
+          domRoot?.unmount();
+        });
+        domRoot = null;
+      },
+    };
+  };
+
+  return { createRoot, extend, extendedCatalogues, records };
+}
+
+const CUBIC_CELL: [number, number, number][] = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+afterEach(async () => {
+  await disposeOffscreenExportRenderer();
+  setOffscreenExportRendererRuntimeForTesting(null);
+});
+
+describe("offscreen export renderer pool (B1, B2, S1)", () => {
+  test("B1: renders standalone offscreen export in a fresh R3F namespace without prior <Canvas> and cleans up _roots", () => {
+    // Runs in a fresh Bun process with real @react-three/fiber and no <Canvas> mounted.
+    const script = `
+      import { GlobalRegistrator } from "@happy-dom/global-registrator";
+      GlobalRegistrator.register({ url: "http://127.0.0.1:5173" });
+      import { _roots, createRoot } from "@react-three/fiber";
+      import { Quaternion } from "three";
+      import { createCameraPoseSnapshot } from "./src/scene/cameraPose";
+      import {
+        disposeOffscreenExportRenderer,
+        renderCrystalAxesRasterCanvas,
+        setOffscreenExportRendererRuntimeForTesting,
+      } from "./src/scene/exportRenderer";
+
+      const canvas2dStub = {
+        drawImage() {},
+        fillRect() {},
+        fillText() {},
+        strokeText() {},
+        getImageData(_x, _y, w, h) {
+          const data = new Uint8ClampedArray(w * h * 4);
+          data[3] = 255;
+          return { data, width: w, height: h };
+        },
+      };
+      HTMLCanvasElement.prototype.getContext = () => canvas2dStub;
+
+      let glContextLost = false;
+      const canvases = [];
+      setOffscreenExportRendererRuntimeForTesting({
+        createRoot: (canvas) => {
+          canvases.push(canvas);
+          const realRoot = createRoot(canvas);
+          return {
+            configure: (opts) =>
+              realRoot.configure({
+                ...opts,
+                gl: {
+                  domElement: canvas,
+                  render() {},
+                  setPixelRatio() {},
+                  setSize() {},
+                  setClearColor() {},
+                  getContext: () => ({ isContextLost: () => glContextLost }),
+                  renderLists: { dispose() {} },
+                  dispose() {},
+                  forceContextLoss() {},
+                },
+              }),
+            render: (el) => realRoot.render(el),
+            unmount: () => realRoot.unmount(),
+          };
+        },
+      });
+
+      const first = await renderCrystalAxesRasterCanvas({
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        showLabels: false,
+        size: 64,
+        supersampling: 1,
+      });
+
+      // Simulate WebGL context loss while idle: entry must unmount so R3F _roots does not leak.
+      glContextLost = true;
+      canvases[0].dispatchEvent(new Event("webglcontextlost"));
+      glContextLost = false;
+
+      const second = await renderCrystalAxesRasterCanvas({
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        showLabels: false,
+        size: 64,
+        supersampling: 1,
+      });
+
+      await disposeOffscreenExportRenderer();
+      // R3F removes entries from _roots inside a 500ms timeout after unmount.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      console.log(JSON.stringify({
+        firstWidth: first.width,
+        secondWidth: second.width,
+        canvasCount: canvases.length,
+        remainingRoots: _roots.size,
+      }));
+    `;
+
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: `${import.meta.dir}/..`,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    expect(proc.exitCode).toBe(0);
+    const result = JSON.parse(proc.stdout.toString().trim()) as {
+      canvasCount: number;
+      firstWidth: number;
+      remainingRoots: number;
+      secondWidth: number;
+    };
+    expect(result.firstWidth).toBeGreaterThan(0);
+    expect(result.secondWidth).toBeGreaterThan(0);
+    expect(result.canvasCount).toBe(2);
+    expect(result.remainingRoots).toBe(0);
+  });
+
+  test("B1: recovers export queue cleanly when React subtree throws or render commit times out", async () => {
+    const getContextSpy = stubCanvas2D();
+    const consoleErrorSpy = spyOn(console, "error").mockImplementation(() => {});
+    const factory = createFakeR3fRootFactory({
+      failRenderOnRootIndex: 0,
+      neverCommitOnRootIndex: 1,
+    });
+    setOffscreenExportRendererRuntimeForTesting({
+      createRoot: factory.createRoot,
+      extend: factory.extend as typeof import("@react-three/fiber").extend,
+      renderTimeoutMs: 40,
+    });
+
+    try {
+      const options = {
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: CUBIC_CELL,
+        showLabels: false,
+        size: 64,
+        supersampling: 1 as const,
+      };
+
+      // 1st export throws inside React subtree -> caught by ErrorBoundary, disposes root 0.
+      await expect(renderCrystalAxesRasterCanvas(options)).rejects.toThrow(
+        /Simulated offscreen subtree render failure/,
+      );
+      expect(factory.extendedCatalogues.length).toBeGreaterThan(0);
+      expect(factory.records[0]?.unmountCalls).toBe(1);
+      expect(factory.records[0]?.disposeCalls).toBe(1);
+
+      // 2nd export never commits -> safety timeout rejects and disposes root 1.
+      await expect(renderCrystalAxesRasterCanvas(options)).rejects.toThrow(
+        /timed out/i,
+      );
+      expect(factory.records[1]?.unmountCalls).toBe(1);
+      expect(factory.records[1]?.disposeCalls).toBe(1);
+
+      // 3rd export succeeds cleanly on a fresh pooled root (queue is not deadlocked).
+      const recovered = await renderCrystalAxesRasterCanvas(options);
+      expect(recovered.width).toBeGreaterThan(0);
+      expect(recovered.height).toBeGreaterThan(0);
+      expect(factory.records).toHaveLength(3);
+      expect(factory.records[2]?.unmountCalls).toBe(0);
+    } finally {
+      consoleErrorSpy.mockRestore();
+      getContextSpy.mockRestore();
+    }
+  });
+
+  test("B2: disposes pooled root on idle context loss and rejects instead of returning a blank image on mid-render context loss", async () => {
+    const getContextSpy = stubCanvas2D();
+    let loseDuringAdvance = false;
+    const factory = createFakeR3fRootFactory({
+      onAdvance: (record) => {
+        if (loseDuringAdvance) {
+          loseDuringAdvance = false;
+          record.contextLost = true;
+        }
+      },
+    });
+    setOffscreenExportRendererRuntimeForTesting({
+      createRoot: factory.createRoot,
+      extend: factory.extend as typeof import("@react-three/fiber").extend,
+    });
+
+    try {
+      const options = {
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: CUBIC_CELL,
+        showLabels: false,
+        size: 64,
+        supersampling: 1 as const,
+      };
+
+      // Initial render creates root 0.
+      const first = await renderCrystalAxesRasterCanvas(options);
+      expect(first.width).toBeGreaterThan(0);
+      expect(factory.records).toHaveLength(1);
+
+      // Idle webglcontextlost must unmount & dispose root 0 (no leaked _roots entry).
+      factory.records[0]!.contextLost = true;
+      factory.records[0]!.canvas.dispatchEvent(new Event("webglcontextlost"));
+      // Wait for queued disposal task via disposeOffscreenExportRenderer barrier or next render.
+      await disposeOffscreenExportRenderer();
+      expect(factory.records[0]!.unmountCalls).toBe(1);
+      expect(factory.records[0]!.disposeCalls).toBe(1);
+      expect(factory.records[0]!.renderListsDisposeCalls).toBe(1);
+
+      // Next render creates fresh root 1, then loses context during state.advance().
+      loseDuringAdvance = true;
+      await expect(renderCrystalAxesRasterCanvas(options)).rejects.toThrow(
+        /context was lost/i,
+      );
+      expect(factory.records).toHaveLength(2);
+      expect(factory.records[1]!.unmountCalls).toBe(1);
+      expect(factory.records[1]!.disposeCalls).toBe(1);
+
+      // Subsequent render recovers cleanly on fresh root 2.
+      const recovered = await renderCrystalAxesRasterCanvas(options);
+      expect(recovered.width).toBeGreaterThan(0);
+      expect(factory.records).toHaveLength(3);
+      expect(factory.records[2]!.unmountCalls).toBe(0);
+    } finally {
+      getContextSpy.mockRestore();
+    }
+  });
+
+  test("S1: disposeOffscreenExportRenderer strictly waits for an in-flight font-waiting export", async () => {
+    const getContextSpy = stubCanvas2D();
+    const factory = createFakeR3fRootFactory();
+    setOffscreenExportRendererRuntimeForTesting({
+      createRoot: factory.createRoot,
+      extend: factory.extend as typeof import("@react-three/fiber").extend,
+    });
+
+    let resolveFonts: (() => void) | null = null;
+    const fontsReadyPromise = new Promise<void>((resolve) => {
+      resolveFonts = resolve;
+    });
+    const originalFontsDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "fonts",
+    );
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        ready: fontsReadyPromise,
+        status: "loading",
+      },
+    });
+
+    try {
+      const events: string[] = [];
+      let disposeFinished = false;
+
+      const renderPromise = renderCrystalAxesRasterCanvas({
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        cellVectors: CUBIC_CELL,
+        showLabels: true,
+        size: 64,
+        supersampling: 1,
+      }).then((canvas) => {
+        events.push("render-complete");
+        return canvas;
+      });
+
+      const disposePromise = disposeOffscreenExportRenderer().then(() => {
+        disposeFinished = true;
+        events.push("disposed");
+      });
+
+      // Allow microtasks and timers to flush while fonts are still pending.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(disposeFinished).toBe(false);
+      expect(factory.records).toHaveLength(0);
+
+      // Resolving fonts lets the export run and then disposal runs strictly after it.
+      resolveFonts!();
+      const rendered = await renderPromise;
+      await disposePromise;
+
+      expect(rendered.width).toBeGreaterThan(0);
+      expect(events).toEqual(["render-complete", "disposed"]);
+      expect(factory.records).toHaveLength(1);
+      expect(factory.records[0]!.unmountCalls).toBe(1);
+    } finally {
+      if (originalFontsDescriptor) {
+        Object.defineProperty(document, "fonts", originalFontsDescriptor);
+      } else {
+        delete (document as { fonts?: unknown }).fonts;
+      }
+      getContextSpy.mockRestore();
+    }
+  });
+});

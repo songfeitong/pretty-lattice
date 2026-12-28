@@ -1,5 +1,12 @@
-import { createRoot, type ReconcilerRoot, type RootState } from "@react-three/fiber";
-import { type ReactNode, useLayoutEffect } from "react";
+import {
+  createRoot,
+  extend,
+  type Catalogue,
+  type ReconcilerRoot,
+  type RootState,
+} from "@react-three/fiber";
+import { Component, type ReactNode, useLayoutEffect } from "react";
+import * as THREE from "three";
 import { OrthographicCamera, Quaternion, Vector3 } from "three";
 
 import type { SceneSpec } from "../api/scene";
@@ -136,14 +143,48 @@ export interface RenderCrystalAxesRasterOptions extends RenderCrystalAxesCanvasO
 
 interface PooledOffscreenExportRenderer {
   canvas: HTMLCanvasElement;
+  contextLost: boolean;
+  disposed: boolean;
   onContextLost: () => void;
   root: ReconcilerRoot<HTMLCanvasElement>;
   rootState: RootState | null;
 }
 
+export interface OffscreenExportRendererRuntime {
+  createRoot: (canvas: HTMLCanvasElement) => ReconcilerRoot<HTMLCanvasElement>;
+  extend: typeof extend;
+  renderTimeoutMs: number;
+}
+
+const DEFAULT_OFFSCREEN_RENDER_TIMEOUT_MS = 15_000;
+
+let offscreenRendererRuntime: OffscreenExportRendererRuntime = {
+  createRoot,
+  extend,
+  renderTimeoutMs: DEFAULT_OFFSCREEN_RENDER_TIMEOUT_MS,
+};
+
 let pooledOffscreenRenderer: PooledOffscreenExportRenderer | null = null;
+const pendingDisposalRenderers = new Set<PooledOffscreenExportRenderer>();
 let offscreenRenderQueue: Promise<void> = Promise.resolve();
 let offscreenRenderNonce = 0;
+
+export function setOffscreenExportRendererRuntimeForTesting(
+  overrides: Partial<OffscreenExportRendererRuntime> | null,
+): void {
+  offscreenRendererRuntime = overrides
+    ? {
+        createRoot: overrides.createRoot ?? createRoot,
+        extend: overrides.extend ?? extend,
+        renderTimeoutMs:
+          overrides.renderTimeoutMs ?? DEFAULT_OFFSCREEN_RENDER_TIMEOUT_MS,
+      }
+    : {
+        createRoot,
+        extend,
+        renderTimeoutMs: DEFAULT_OFFSCREEN_RENDER_TIMEOUT_MS,
+      };
+}
 
 function enqueueOffscreenRender<T>(task: () => Promise<T>): Promise<T> {
   const result = offscreenRenderQueue.then(task, task);
@@ -154,18 +195,92 @@ function enqueueOffscreenRender<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
+function ensureThreeCatalogueExtended(): void {
+  // Standalone createRoot() never mounts <Canvas>, so register the THREE
+  // namespace idempotently before rendering any offscreen scene.
+  offscreenRendererRuntime.extend(THREE as unknown as Catalogue);
+}
+
+function isRendererContextLost(
+  entry: PooledOffscreenExportRenderer,
+  state: RootState | null = entry.rootState,
+): boolean {
+  if (entry.contextLost) {
+    return true;
+  }
+
+  const glContext = state?.gl?.getContext?.();
+  return Boolean(glContext?.isContextLost?.());
+}
+
+function assertRendererContextAlive(
+  entry: PooledOffscreenExportRenderer,
+  state: RootState | null = entry.rootState,
+): void {
+  if (isRendererContextLost(entry, state)) {
+    entry.contextLost = true;
+    throw new Error("Offscreen WebGL context was lost during export.");
+  }
+}
+
+function disposePooledRendererEntry(entry: PooledOffscreenExportRenderer): void {
+  if (entry.disposed) {
+    return;
+  }
+
+  entry.disposed = true;
+  if (pooledOffscreenRenderer === entry) {
+    pooledOffscreenRenderer = null;
+  }
+  pendingDisposalRenderers.delete(entry);
+  entry.canvas.removeEventListener("webglcontextlost", entry.onContextLost);
+
+  const gl = entry.rootState?.gl;
+  try {
+    entry.root.unmount();
+  } finally {
+    // R3F delays forceContextLoss via setTimeout(500) and skips gl.dispose(),
+    // so explicitly release WebGL resources synchronously here.
+    gl?.renderLists?.dispose?.();
+    gl?.dispose?.();
+    gl?.forceContextLoss?.();
+  }
+}
+
+function disposePendingRenderers(): void {
+  for (const entry of Array.from(pendingDisposalRenderers)) {
+    disposePooledRendererEntry(entry);
+  }
+}
+
 function getOrCreatePooledOffscreenRenderer(): PooledOffscreenExportRenderer {
+  ensureThreeCatalogueExtended();
+  disposePendingRenderers();
+
   if (pooledOffscreenRenderer) {
-    return pooledOffscreenRenderer;
+    if (isRendererContextLost(pooledOffscreenRenderer)) {
+      disposePooledRendererEntry(pooledOffscreenRenderer);
+    } else {
+      return pooledOffscreenRenderer;
+    }
   }
 
   const canvas = document.createElement("canvas");
-  const root = createRoot(canvas);
+  const root = offscreenRendererRuntime.createRoot(canvas);
   const pooled: PooledOffscreenExportRenderer = {
     canvas,
+    contextLost: false,
+    disposed: false,
     onContextLost: () => {
+      pooled.contextLost = true;
       if (pooledOffscreenRenderer === pooled) {
         pooledOffscreenRenderer = null;
+      }
+      if (!pooled.disposed) {
+        pendingDisposalRenderers.add(pooled);
+        void enqueueOffscreenRender(async () => {
+          disposePooledRendererEntry(pooled);
+        });
       }
     },
     root,
@@ -176,46 +291,153 @@ function getOrCreatePooledOffscreenRenderer(): PooledOffscreenExportRenderer {
   return pooled;
 }
 
+interface ExportRenderErrorBoundaryProps {
+  children: ReactNode;
+  onError: (error: unknown) => void;
+}
+
+interface ExportRenderErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ExportRenderErrorBoundary extends Component<
+  ExportRenderErrorBoundaryProps,
+  ExportRenderErrorBoundaryState
+> {
+  state: ExportRenderErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ExportRenderErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return null;
+    }
+
+    return this.props.children;
+  }
+}
+
 async function renderIntoPooledRoot(
   pooled: PooledOffscreenExportRenderer,
   element: ReactNode,
 ): Promise<RootState> {
   const nonce = ++offscreenRenderNonce;
+  let settled = false;
   let resolveReady: (() => void) | null = null;
-  const ready = new Promise<void>((resolve) => {
+  let rejectReady: ((error: unknown) => void) | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimer = () => {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+  };
+
+  const settleResolve = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    clearTimer();
+    resolveReady?.();
+  };
+
+  const settleReject = (error: unknown) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    clearTimer();
+    rejectReady?.(error);
+  };
+
+  const ready = new Promise<void>((resolve, reject) => {
     resolveReady = resolve;
+    rejectReady = reject;
+    timeoutId = setTimeout(() => {
+      settleReject(
+        new Error("Offscreen export render timed out before committing."),
+      );
+    }, offscreenRendererRuntime.renderTimeoutMs);
   });
 
-  const store = pooled.root.render(
-    <>
-      {element}
-      <RenderReady key={nonce} onReady={() => resolveReady?.()} />
-    </>,
-  );
+  let store;
+  try {
+    store = pooled.root.render(
+      <ExportRenderErrorBoundary key={nonce} onError={settleReject}>
+        {element}
+        <RenderReady key={nonce} onReady={settleResolve} />
+      </ExportRenderErrorBoundary>,
+    );
+  } catch (error) {
+    settleReject(error);
+    throw error;
+  }
 
   await ready;
   return pooled.rootState ?? store.getState();
 }
 
+async function withPooledOffscreenRenderer<T>(
+  configureOptions: Parameters<ReconcilerRoot<HTMLCanvasElement>["configure"]>[0],
+  element: ReactNode,
+  renderFrame: (pooled: PooledOffscreenExportRenderer, state: RootState) => T,
+): Promise<T> {
+  const pooled = getOrCreatePooledOffscreenRenderer();
+  let state: RootState | null = null;
+  let failed = false;
+
+  try {
+    await pooled.root.configure({
+      ...configureOptions,
+      onCreated: (createdState) => {
+        pooled.rootState = createdState;
+        configureOptions?.onCreated?.(createdState);
+      },
+    });
+    assertRendererContextAlive(pooled, pooled.rootState);
+
+    state = await renderIntoPooledRoot(pooled, element);
+    assertRendererContextAlive(pooled, state);
+
+    const output = renderFrame(pooled, state);
+    assertRendererContextAlive(pooled, state);
+    return output;
+  } catch (error) {
+    failed = true;
+    disposePooledRendererEntry(pooled);
+    throw error;
+  } finally {
+    if (!failed && !pooled.disposed) {
+      if (isRendererContextLost(pooled, state)) {
+        disposePooledRendererEntry(pooled);
+      } else {
+        try {
+          await renderIntoPooledRoot(pooled, null);
+          if (isRendererContextLost(pooled, state)) {
+            disposePooledRendererEntry(pooled);
+          }
+        } catch {
+          disposePooledRendererEntry(pooled);
+        }
+      }
+    }
+  }
+}
+
 export async function disposeOffscreenExportRenderer(): Promise<void> {
   await enqueueOffscreenRender(async () => {
-    const pooled = pooledOffscreenRenderer;
-    pooledOffscreenRenderer = null;
-    if (!pooled) {
-      return;
+    if (pooledOffscreenRenderer) {
+      disposePooledRendererEntry(pooledOffscreenRenderer);
     }
-
-    pooled.canvas.removeEventListener("webglcontextlost", pooled.onContextLost);
-    const gl = pooled.rootState?.gl;
-    try {
-      pooled.root.unmount();
-    } finally {
-      // R3F delays forceContextLoss via setTimeout(500) and skips gl.dispose(),
-      // so explicitly release WebGL resources synchronously here.
-      gl?.renderLists?.dispose?.();
-      gl?.dispose?.();
-      gl?.forceContextLoss?.();
-    }
+    disposePendingRenderers();
   });
 }
 
@@ -266,92 +488,84 @@ export async function renderStructureRasterCanvas({
     structureLineWidth.unitCell,
   );
 
-  return enqueueOffscreenRender(async () => {
-    const pooled = getOrCreatePooledOffscreenRenderer();
-
-    await pooled.root.configure({
-      camera: {
-        far: Math.max(1000, layout.standardPose.distance + layout.span * 8),
-        near: 0.01,
-        position: layout.standardPose.cameraPosition,
-        zoom: 1,
+  return enqueueOffscreenRender(async () =>
+    withPooledOffscreenRenderer(
+      {
+        camera: {
+          far: Math.max(1000, layout.standardPose.distance + layout.span * 8),
+          near: 0.01,
+          position: layout.standardPose.cameraPosition,
+          zoom: 1,
+        },
+        dpr: 1,
+        frameloop: "never",
+        gl: EXPORT_RENDERER_PARAMETERS,
+        orthographic: true,
+        size: {
+          height: renderHeight,
+          left: 0,
+          top: 0,
+          width: renderWidth,
+        },
       },
-      dpr: 1,
-      frameloop: "never",
-      gl: EXPORT_RENDERER_PARAMETERS,
-      onCreated: (state) => {
-        pooled.rootState = state;
+      <>
+        <ExportSceneContent
+          backgroundColor={backgroundColor}
+          cameraPose={cameraPose}
+          componentOpacity={componentOpacity}
+          exportFramePlan={exportFramePlan}
+          layout={layout}
+          materialFamilies={materialFamilies}
+          meshDetail={meshDetail}
+          polyhedronEdgeLineWidthScale={polyhedronEdgeLineWidthScale}
+          scene={scene}
+          showAtoms={showAtoms}
+          showUnitCell={showUnitCell}
+          style={style}
+          unitCellLineColor={unitCellLineColor}
+          unitCellLineStyle={unitCellLineStyle}
+          unitCellLineWidthScale={unitCellLineWidthScale}
+        />
+        <MaterialPresetLights
+          headlightTarget={cameraPose.target}
+          intensityScale={lightStrength}
+          lighting={materialFamily.lighting}
+        />
+      </>,
+      (pooled, state) => {
+        state.gl.setPixelRatio(1);
+        state.gl.setSize(renderWidth, renderHeight, false);
+        state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
+        applyCameraPoseSnapshot(
+          state.camera,
+          cameraPose,
+          layout.standardPose.distance,
+          layout.span,
+        );
+        if (state.camera instanceof OrthographicCamera) {
+          applyOrthographicExportFrame(state.camera, exportFramePlan);
+        }
+        state.camera.updateMatrixWorld(true);
+        state.scene.updateMatrixWorld(true);
+
+        assertRendererContextAlive(pooled, state);
+        state.advance(performance.now(), true);
+        assertRendererContextAlive(pooled, state);
+
+        const outputCanvas =
+          supersampling === 1
+            ? copyCanvas(pooled.canvas)
+            : downsampleCanvas(pooled.canvas, width, height);
+
+        return {
+          canvas: outputCanvas,
+          contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
+          height,
+          width,
+        };
       },
-      orthographic: true,
-      size: {
-        height: renderHeight,
-        left: 0,
-        top: 0,
-        width: renderWidth,
-      },
-    });
-
-    try {
-      const state = await renderIntoPooledRoot(
-        pooled,
-        <>
-          <ExportSceneContent
-            backgroundColor={backgroundColor}
-            cameraPose={cameraPose}
-            componentOpacity={componentOpacity}
-            exportFramePlan={exportFramePlan}
-            layout={layout}
-            materialFamilies={materialFamilies}
-            meshDetail={meshDetail}
-            polyhedronEdgeLineWidthScale={polyhedronEdgeLineWidthScale}
-            scene={scene}
-            showAtoms={showAtoms}
-            showUnitCell={showUnitCell}
-            style={style}
-            unitCellLineColor={unitCellLineColor}
-            unitCellLineStyle={unitCellLineStyle}
-            unitCellLineWidthScale={unitCellLineWidthScale}
-          />
-          <MaterialPresetLights
-            headlightTarget={cameraPose.target}
-            intensityScale={lightStrength}
-            lighting={materialFamily.lighting}
-          />
-        </>,
-      );
-
-      state.gl.setPixelRatio(1);
-      state.gl.setSize(renderWidth, renderHeight, false);
-      state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
-      applyCameraPoseSnapshot(
-        state.camera,
-        cameraPose,
-        layout.standardPose.distance,
-        layout.span,
-      );
-      if (state.camera instanceof OrthographicCamera) {
-        applyOrthographicExportFrame(state.camera, exportFramePlan);
-      }
-      state.camera.updateMatrixWorld(true);
-      state.scene.updateMatrixWorld(true);
-
-      state.advance(performance.now(), true);
-
-      const outputCanvas =
-        supersampling === 1
-          ? copyCanvas(pooled.canvas)
-          : downsampleCanvas(pooled.canvas, width, height);
-
-      return {
-        canvas: outputCanvas,
-        contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
-        height,
-        width,
-      };
-    } finally {
-      await renderIntoPooledRoot(pooled, null);
-    }
-  });
+    ),
+  );
 }
 
 export async function renderStructureRasterImage(
@@ -527,121 +741,113 @@ export async function renderCrystalAxesRasterCanvas({
   });
   assertExportCanvasSize(renderCanvasSize, renderCanvasSize, "crystal axes");
 
-  if (showLabels) {
-    await awaitDocumentFontsReady();
-  }
-
   const cameraZoom = size * supersampling * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
 
   return enqueueOffscreenRender(async () => {
-    const pooled = getOrCreatePooledOffscreenRenderer();
-
-    await pooled.root.configure({
-      camera: {
-        far: 20,
-        near: 0.1,
-        position: ORIENTATION_GIZMO_CAMERA_POSITION,
-        zoom: cameraZoom,
-      },
-      dpr: 1,
-      frameloop: "never",
-      gl: EXPORT_RENDERER_PARAMETERS,
-      onCreated: (state) => {
-        pooled.rootState = state;
-      },
-      orthographic: true,
-      size: {
-        height: renderCanvasSize,
-        left: 0,
-        top: 0,
-        width: renderCanvasSize,
-      },
-    });
-
-    try {
-      const state = await renderIntoPooledRoot(
-        pooled,
-        <>
-          <ambientLight intensity={PREVIEW_AMBIENT_LIGHT_INTENSITY} />
-          <StaticOrientationGizmoScene
-            axes={axes}
-            cameraPose={cameraPose}
-            labelColor={labelColor}
-            labelHaloColor={labelHaloColor}
-            showLabelHalo={showLabelHalo}
-            showLabels={showLabels}
-          />
-          <CameraHeadlight />
-        </>,
-      );
-
-      state.scene.fog = null;
-      state.gl.setPixelRatio(1);
-      state.gl.setSize(renderCanvasSize, renderCanvasSize, false);
-      state.gl.setClearColor("#000000", 0);
-      state.camera.position.set(...ORIENTATION_GIZMO_CAMERA_POSITION);
-      state.camera.up.set(0, 1, 0);
-      state.camera.lookAt(0, 0, 0);
-      if (state.camera instanceof OrthographicCamera) {
-        state.camera.left = -renderCanvasSize / 2;
-        state.camera.right = renderCanvasSize / 2;
-        state.camera.top = renderCanvasSize / 2;
-        state.camera.bottom = -renderCanvasSize / 2;
-        state.camera.zoom = cameraZoom;
-        state.camera.near = 0.1;
-        state.camera.far = 20;
-        state.camera.updateProjectionMatrix();
-      }
-      state.camera.updateMatrixWorld(true);
-      state.scene.updateMatrixWorld(true);
-
-      state.advance(performance.now(), true);
-
-      const projectedTextItems = crystalAxisTextItems({
-        axes,
-        cameraPose,
-        crop: {
-          sourceX: 0,
-          sourceY: 0,
-        },
-        referenceSize: size,
-        renderCanvasSize,
-        rootState: state,
-        supersampling,
-      });
-      const cropped = cropTransparentCanvas(
-        pooled.canvas,
-        cropPaddingRatio,
-        includeProjectedTextItems ? textBounds(projectedTextItems) : [],
-      );
-      const textItems = includeProjectedTextItems
-        ? projectedTextItems.map((item) => ({
-            ...item,
-            size: item.size / supersampling,
-            x: (item.x - cropped.crop.sourceX) / supersampling,
-            y: (item.y - cropped.crop.sourceY) / supersampling,
-          }))
-        : undefined;
-      const outputCanvas =
-        supersampling === 1
-          ? cropped.canvas === pooled.canvas
-            ? copyCanvas(pooled.canvas)
-            : cropped.canvas
-          : downsampleCanvas(
-              cropped.canvas,
-              Math.max(1, Math.round(cropped.canvas.width / supersampling)),
-              Math.max(1, Math.round(cropped.canvas.height / supersampling)),
-            );
-
-      return {
-        canvas: outputCanvas,
-        height: outputCanvas.height,
-        textItems,
-        width: outputCanvas.width,
-      };
-    } finally {
-      await renderIntoPooledRoot(pooled, null);
+    if (showLabels) {
+      await awaitDocumentFontsReady();
     }
+
+    return withPooledOffscreenRenderer(
+      {
+        camera: {
+          far: 20,
+          near: 0.1,
+          position: ORIENTATION_GIZMO_CAMERA_POSITION,
+          zoom: cameraZoom,
+        },
+        dpr: 1,
+        frameloop: "never",
+        gl: EXPORT_RENDERER_PARAMETERS,
+        orthographic: true,
+        size: {
+          height: renderCanvasSize,
+          left: 0,
+          top: 0,
+          width: renderCanvasSize,
+        },
+      },
+      <>
+        <ambientLight intensity={PREVIEW_AMBIENT_LIGHT_INTENSITY} />
+        <StaticOrientationGizmoScene
+          axes={axes}
+          cameraPose={cameraPose}
+          labelColor={labelColor}
+          labelHaloColor={labelHaloColor}
+          showLabelHalo={showLabelHalo}
+          showLabels={showLabels}
+        />
+        <CameraHeadlight />
+      </>,
+      (pooled, state) => {
+        state.scene.fog = null;
+        state.gl.setPixelRatio(1);
+        state.gl.setSize(renderCanvasSize, renderCanvasSize, false);
+        state.gl.setClearColor("#000000", 0);
+        state.camera.position.set(...ORIENTATION_GIZMO_CAMERA_POSITION);
+        state.camera.up.set(0, 1, 0);
+        state.camera.lookAt(0, 0, 0);
+        if (state.camera instanceof OrthographicCamera) {
+          state.camera.left = -renderCanvasSize / 2;
+          state.camera.right = renderCanvasSize / 2;
+          state.camera.top = renderCanvasSize / 2;
+          state.camera.bottom = -renderCanvasSize / 2;
+          state.camera.zoom = cameraZoom;
+          state.camera.near = 0.1;
+          state.camera.far = 20;
+          state.camera.updateProjectionMatrix();
+        }
+        state.camera.updateMatrixWorld(true);
+        state.scene.updateMatrixWorld(true);
+
+        assertRendererContextAlive(pooled, state);
+        state.advance(performance.now(), true);
+        assertRendererContextAlive(pooled, state);
+
+        const projectedTextItems = crystalAxisTextItems({
+          axes,
+          cameraPose,
+          crop: {
+            sourceX: 0,
+            sourceY: 0,
+          },
+          referenceSize: size,
+          renderCanvasSize,
+          rootState: state,
+          supersampling,
+        });
+        const cropped = cropTransparentCanvas(
+          pooled.canvas,
+          cropPaddingRatio,
+          includeProjectedTextItems ? textBounds(projectedTextItems) : [],
+        );
+        const textItems = includeProjectedTextItems
+          ? projectedTextItems.map((item) => ({
+              ...item,
+              size: item.size / supersampling,
+              x: (item.x - cropped.crop.sourceX) / supersampling,
+              y: (item.y - cropped.crop.sourceY) / supersampling,
+            }))
+          : undefined;
+        const outputCanvas =
+          supersampling === 1
+            ? cropped.canvas === pooled.canvas
+              ? copyCanvas(pooled.canvas)
+              : cropped.canvas
+            : downsampleCanvas(
+                cropped.canvas,
+                Math.max(1, Math.round(cropped.canvas.width / supersampling)),
+                Math.max(1, Math.round(cropped.canvas.height / supersampling)),
+              );
+
+        return {
+          canvas: outputCanvas,
+          height: outputCanvas.height,
+          textItems,
+          width: outputCanvas.width,
+        };
+      },
+    );
   });
 }
 

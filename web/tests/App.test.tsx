@@ -89,6 +89,7 @@ mock.module("@react-three/fiber", () => {
       />
     ),
     useFrame: () => {},
+    extend: () => {},
     createRoot: () => ({
       configure: async () => {},
       render: () => ({

@@ -6,7 +6,11 @@ import {
   updateVectorEditorDraft,
   vectorEditorRows,
 } from "../src/app/controls/commonPanel/orientation/vectorEditorModel";
-import { createDefaultCrystalCameraState } from "../src/scene/crystalCamera";
+import {
+  applyCrystalCameraRoll,
+  computeCrystalCameraVectors,
+  createDefaultCrystalCameraState,
+} from "../src/scene/crystalCamera";
 import type { VectorTuple } from "../src/model";
 
 const CUBIC_CELL: VectorTuple[] = [
@@ -95,5 +99,75 @@ describe("vector editor model", () => {
         ],
       },
     ]);
+  });
+
+  test("preserves reciprocal primaryBasis and roll reference through triclinic vector editor round-trips", () => {
+    const triclinicCell: VectorTuple[] = [
+      [5, 0, 0],
+      [1.5, 4.5, 0],
+      [1, 1.2, 4],
+    ];
+    const reciprocalState = applyCrystalCameraRoll(
+      triclinicCell,
+      {
+        direct: [1, 0, 0],
+        primary: "outward",
+        primaryBasis: "reciprocal",
+        reciprocal: [1, 1, 0],
+        secondary: "upward",
+        rollDegrees: 0,
+      },
+      35,
+    );
+    const draft = resetVectorEditorDraft(reciprocalState);
+
+    expect(vectorEditorRows(reciprocalState, draft)).toMatchObject([
+      {
+        isPrimaryAxis: false,
+        label: "Y",
+        row: "direct",
+        secondaryOptions: [
+          { direction: "right", letter: "X", label: "Right" },
+          { direction: "upward", letter: "Y", label: "Up" },
+        ],
+      },
+      {
+        isPrimaryAxis: true,
+        label: "Z",
+        row: "reciprocal",
+      },
+    ]);
+
+    const exactDraft = {
+      direct: reciprocalState.direct.map(String) as [string, string, string],
+      reciprocal: reciprocalState.reciprocal.map(String) as [string, string, string],
+    };
+    const exactNextState = cameraStateFromVectorEditorDraft({
+      cameraState: reciprocalState,
+      cellVectors: triclinicCell,
+      draft: exactDraft,
+    });
+    expect(exactNextState).not.toBeNull();
+    expect(exactNextState?.primaryBasis).toBe("reciprocal");
+    expect(exactNextState?.rollDegrees).toBeCloseTo(35, 2);
+
+    const nextState = cameraStateFromVectorEditorDraft({
+      cameraState: reciprocalState,
+      cellVectors: triclinicCell,
+      draft,
+    });
+    expect(nextState).not.toBeNull();
+    expect(nextState?.primaryBasis).toBe("reciprocal");
+    // Draft values are formatted to 2 decimal places, preserving the reciprocal roll reference within ~0.2 deg.
+    expect(Math.abs((nextState?.rollDegrees ?? 0) - 35)).toBeLessThan(0.25);
+
+    const expectedVectors = computeCrystalCameraVectors(triclinicCell, reciprocalState);
+    const actualVectors = computeCrystalCameraVectors(triclinicCell, exactNextState!);
+    expect(actualVectors.outward.x).toBeCloseTo(expectedVectors.outward.x, 4);
+    expect(actualVectors.outward.y).toBeCloseTo(expectedVectors.outward.y, 4);
+    expect(actualVectors.outward.z).toBeCloseTo(expectedVectors.outward.z, 4);
+    expect(actualVectors.up.x).toBeCloseTo(expectedVectors.up.x, 4);
+    expect(actualVectors.up.y).toBeCloseTo(expectedVectors.up.y, 4);
+    expect(actualVectors.up.z).toBeCloseTo(expectedVectors.up.z, 4);
   });
 });

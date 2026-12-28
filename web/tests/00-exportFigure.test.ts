@@ -37,6 +37,199 @@ describe("exportFigure", () => {
     expect(view.getUint16(8, true)).toBe(0);
     expect(view.getUint16(10, true)).toBe(0);
   });
+
+  test("standalone legend export matches rendered structure color on LiCl vesta-soft when Cl is hidden", async () => {
+    // Import with a distinct query so App.test.tsx's module mock of exportFigure does not shadow createFigureExportFiles.
+    const exportFigureModulePath = "../src/app/exportFigure.ts?real-b5";
+    const { createFigureExportFiles } = (await import(
+      exportFigureModulePath
+    )) as typeof import("../src/app/exportFigure");
+    const { Quaternion } = await import("three");
+    const {
+      DEFAULT_STRUCTURE_LINE_WIDTH,
+      baseColorSchemeForStyle,
+      createDefaultBondVisibilityOverrides,
+      createDefaultComponentOpacity,
+      createDefaultComponentVisibility,
+      createDefaultExportSettings,
+      createDefaultStyle,
+      elementColorOverridesForStyle,
+      setElementOverrideProperty,
+      visibleSceneForComponents,
+    } = await import("../src/model");
+    const { createAtomRenderItems } = await import("../src/scene/AtomRenderItems");
+    const { createCameraPoseSnapshot } = await import("../src/scene/cameraPose");
+    const { spyOn } = await import("bun:test");
+
+    const scene = {
+      atoms: [
+        {
+          element: "Li",
+          fractionalPosition: [0, 0, 0] as [number, number, number],
+          id: "Li-0",
+          imageOffset: [0, 0, 0] as [number, number, number],
+          imageReasons: [],
+          isPeriodicImage: false,
+          position: [0, 0, 0] as [number, number, number],
+          siteId: "Li-0",
+          siteIndex: 0,
+          visibilityDependencies: [],
+          visibilityDependencyGroups: [],
+        },
+        {
+          element: "Cl",
+          fractionalPosition: [0.5, 0.5, 0.5] as [number, number, number],
+          id: "Cl-1",
+          imageOffset: [0, 0, 0] as [number, number, number],
+          imageReasons: [],
+          isPeriodicImage: false,
+          position: [2, 2, 2] as [number, number, number],
+          siteId: "Cl-1",
+          siteIndex: 1,
+          visibilityDependencies: [],
+          visibilityDependencyGroups: [],
+        },
+      ],
+      bondFamilies: [],
+      bonds: [],
+      cell: {
+        vectors: [
+          [4, 0, 0] as [number, number, number],
+          [0, 4, 0] as [number, number, number],
+          [0, 0, 4] as [number, number, number],
+        ],
+      },
+      polyhedra: [],
+      summary: {
+        atomCount: 2,
+        cell: {
+          a: "4.00",
+          alpha: "90.00",
+          b: "4.00",
+          beta: "90.00",
+          c: "4.00",
+          gamma: "90.00",
+        },
+        formula: "LiCl",
+        symmetry: {
+          available: false,
+          crystalSystem: null,
+          latticeSystem: null,
+          pointGroup: null,
+          pointGroupSchoenflies: null,
+          spaceGroup: null,
+          spaceGroupNumber: null,
+        },
+      },
+    };
+    const baseStyle = {
+      ...createDefaultStyle(),
+      colorScheme: "vesta-soft" as const,
+      distinguishSimilarColors: true,
+    };
+    const style = {
+      ...baseStyle,
+      objectStyles: setElementOverrideProperty(
+        baseStyle.objectStyles,
+        "Cl",
+        "visible",
+        false,
+      ),
+    };
+    const visibility = createDefaultComponentVisibility(scene);
+    const visibleScene = visibleSceneForComponents(
+      scene,
+      visibility,
+      style.objectStyles,
+    )!;
+    const [structureLi] = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms: visibleScene.atoms,
+      colorOverrides: elementColorOverridesForStyle(visibleScene.atoms, style),
+      colorScheme: baseColorSchemeForStyle(style),
+      style,
+    });
+
+    const drawnSwatchColors: string[] = [];
+    let currentFillStyle: unknown = "";
+    const stubContext = {
+      arc: () => {},
+      beginPath: () => {},
+      clearRect: () => {},
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      drawImage: () => {},
+      fill: () => {
+        if (typeof currentFillStyle === "string" && currentFillStyle.startsWith("#")) {
+          drawnSwatchColors.push(currentFillStyle);
+        }
+      },
+      fillRect: () => {},
+      get fillStyle() {
+        return currentFillStyle;
+      },
+      set fillStyle(value: unknown) {
+        currentFillStyle = value;
+      },
+      fillText: () => {},
+      font: "",
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+      lineWidth: 1,
+      measureText: (text: string) => ({ width: text.length * 12 }),
+      restore: () => {},
+      save: () => {},
+      scale: () => {},
+      stroke: () => {},
+      strokeStyle: "",
+      textBaseline: "middle",
+    } as unknown as CanvasRenderingContext2D;
+
+    const getContextSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "getContext",
+    ).mockReturnValue(stubContext);
+    const toBlobSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "toBlob",
+    ).mockImplementation((callback, type) => {
+      callback(new Blob(["encoded"], { type: type ?? "image/png" }));
+    });
+
+    try {
+      const files = await createFigureExportFiles({
+        bondVisibilityOverrides: createDefaultBondVisibilityOverrides(),
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        componentOpacity: createDefaultComponentOpacity(),
+        componentVisibility: visibility,
+        fileName: "LiCl.cif",
+        lightStrength: 1,
+        scene,
+        settings: {
+          ...createDefaultExportSettings(),
+          combineComponents: false,
+          components: {
+            crystalAxes: false,
+            legend: true,
+            structure: false,
+          },
+          format: "png",
+          supersampling: 1,
+        },
+        showCrystalAxisLabels: false,
+        structureLineWidth: DEFAULT_STRUCTURE_LINE_WIDTH,
+        style,
+        unitCellLineStyle: "solid",
+      });
+
+      expect(files.map((file: FigureExportFile) => file.fileName)).toEqual([
+        "LiCl-legend.png",
+      ]);
+      expect(drawnSwatchColors).toEqual([structureLi!.color]);
+    } finally {
+      getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+    }
+  });
 });
 
 function zipFileNames(bytes: Uint8Array): string[] {

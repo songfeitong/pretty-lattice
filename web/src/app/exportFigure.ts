@@ -1,7 +1,4 @@
 import {
-  baseColorSchemeForStyle,
-  deriveElementLegendEntries,
-  elementColorOverridesForStyle,
   validateExportSettings,
   visibleSceneForComponents,
 } from "../model";
@@ -19,6 +16,7 @@ import {
 } from "../export/zipExport";
 import {
   createLegendExportFile,
+  deriveExportLegendEntries,
   legendExportStyle,
 } from "../export/legendExport";
 import {
@@ -106,15 +104,9 @@ export async function createFigureExportFiles(
   }
 
   if (settings.components.legend) {
-    const colorScheme = baseColorSchemeForStyle(style);
-    const elementColorOverrides = elementColorOverridesForStyle(scene.atoms, style);
     files.push(
       await createLegendExportFile({
-        entries: deriveElementLegendEntries(
-          visibleScene,
-          colorScheme,
-          elementColorOverrides,
-        ),
+        entries: deriveExportLegendEntries(visibleScene, style),
         fileName: `${stem}-legend.${settings.format}`,
         format: settings.format,
         background: settings.background,

@@ -212,12 +212,21 @@ export function SceneFog({
         return;
       }
 
+      const outward = cameraOutward
+        ? scratchOutwardRef.current.set(...cameraOutward).normalize()
+        : scratchOutwardRef.current
+            .copy(CAMERA_LOCAL_OUTWARD)
+            .applyQuaternion(camera.quaternion)
+            .normalize();
+
       const resolvedDistance =
         cameraDistance !== undefined
           ? cameraDistance
-          : camera.position.length() > 1e-6
-            ? camera.position.length()
-            : layout.standardPose.distance;
+          : cameraDepthAlongOutward(
+              camera.position,
+              outward,
+              layout.standardPose.distance,
+            );
 
       if (!force && !cameraOutward) {
         const quatDelta = lastCameraQuaternionRef.current.angleTo(camera.quaternion);
@@ -232,13 +241,6 @@ export function SceneFog({
 
       lastCameraQuaternionRef.current.copy(camera.quaternion);
       lastCameraDistanceRef.current = resolvedDistance;
-
-      const outward = cameraOutward
-        ? scratchOutwardRef.current.set(...cameraOutward).normalize()
-        : scratchOutwardRef.current
-            .copy(CAMERA_LOCAL_OUTWARD)
-            .applyQuaternion(camera.quaternion)
-            .normalize();
 
       const depthRange = centeredPoints
         ? computeDepthFadingRangeFromPoints(centeredPoints, outward, layout.span)
@@ -299,6 +301,29 @@ export function SceneFog({
   });
 
   return null;
+}
+
+export function cameraDepthAlongOutward(
+  cameraPosition: Vector3 | VectorTuple,
+  outward: Vector3 | VectorTuple,
+  fallbackDistance: number,
+): number {
+  const ox = Array.isArray(outward) ? outward[0] : outward.x;
+  const oy = Array.isArray(outward) ? outward[1] : outward.y;
+  const oz = Array.isArray(outward) ? outward[2] : outward.z;
+  const outwardLength = Math.hypot(ox, oy, oz);
+  if (outwardLength <= 1e-12) {
+    return fallbackDistance;
+  }
+
+  const px = Array.isArray(cameraPosition) ? cameraPosition[0] : cameraPosition.x;
+  const py = Array.isArray(cameraPosition) ? cameraPosition[1] : cameraPosition.y;
+  const pz = Array.isArray(cameraPosition) ? cameraPosition[2] : cameraPosition.z;
+  if (Math.hypot(px, py, pz) <= 1e-6) {
+    return fallbackDistance;
+  }
+
+  return (px * ox + py * oy + pz * oz) / outwardLength;
 }
 
 export function computeSceneFogRange(

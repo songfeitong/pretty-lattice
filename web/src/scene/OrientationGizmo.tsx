@@ -89,6 +89,7 @@ export function OrientationGizmo({
   const previewTheme = PREVIEW_THEME_COLORS[theme];
   const visualCanvasRef = useRef<HTMLDivElement | null>(null);
   const visualCanvasRectRef = useRef<DOMRect | null>(null);
+  const hoverRectRefreshFrameRef = useRef<number | null>(null);
   const hoveredAxisRef = useRef<OrientationGizmoAxisLabel | null>(null);
   const lastPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -98,48 +99,21 @@ export function OrientationGizmo({
 
   const refreshVisualCanvasRect = useCallback(() => {
     const element = visualCanvasRef.current;
-    visualCanvasRectRef.current = element ? element.getBoundingClientRect() : null;
+    const rect = element ? element.getBoundingClientRect() : null;
+    visualCanvasRectRef.current = rect;
+    return rect;
   }, []);
 
-  useEffect(() => {
-    const element = visualCanvasRef.current;
-    if (!element) {
-      visualCanvasRectRef.current = null;
-      return;
-    }
-
-    refreshVisualCanvasRect();
-
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(() => {
-        refreshVisualCanvasRect();
-      });
-      resizeObserver.observe(element);
-    }
-
-    window.addEventListener("resize", refreshVisualCanvasRect, { passive: true });
-    window.addEventListener("scroll", refreshVisualCanvasRect, {
-      capture: true,
-      passive: true,
-    });
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("resize", refreshVisualCanvasRect);
-      window.removeEventListener("scroll", refreshVisualCanvasRect, true);
-    };
-  }, [refreshVisualCanvasRect, style]);
-
   const pickAxisFromPointer = useCallback(
-    (event: { clientX: number; clientY: number }) => {
-      let rect = visualCanvasRectRef.current;
+    (
+      event: { clientX: number; clientY: number },
+      options?: { forceRefreshRect?: boolean },
+    ) => {
+      const rect = options?.forceRefreshRect
+        ? refreshVisualCanvasRect()
+        : (visualCanvasRectRef.current ?? refreshVisualCanvasRect());
       if (!rect) {
-        const element = visualCanvasRef.current;
-        if (!element) {
-          return null;
-        }
-        rect = element.getBoundingClientRect();
-        visualCanvasRectRef.current = rect;
+        return null;
       }
 
       return pickOrientationGizmoAxis({
@@ -164,7 +138,7 @@ export function OrientationGizmo({
         rect,
       });
     },
-    [axes, cameraOrientationRef],
+    [axes, cameraOrientationRef, refreshVisualCanvasRect],
   );
 
   const updateHoveredAxis = useCallback((nextAxis: OrientationGizmoAxisLabel | null) => {
@@ -175,6 +149,65 @@ export function OrientationGizmo({
     hoveredAxisRef.current = nextAxis;
     setHoveredAxis(nextAxis);
   }, []);
+
+  const refreshRectAndReevaluateHover = useCallback(() => {
+    refreshVisualCanvasRect();
+    const lastPointer = lastPointerRef.current;
+    if (lastPointer) {
+      updateHoveredAxis(pickAxisFromPointer(lastPointer));
+    }
+  }, [pickAxisFromPointer, refreshVisualCanvasRect, updateHoveredAxis]);
+
+  const scheduleHoverRectRefresh = useCallback(() => {
+    if (typeof window.requestAnimationFrame !== "function") {
+      refreshRectAndReevaluateHover();
+      return;
+    }
+
+    if (hoverRectRefreshFrameRef.current !== null) {
+      return;
+    }
+
+    hoverRectRefreshFrameRef.current = window.requestAnimationFrame(() => {
+      hoverRectRefreshFrameRef.current = null;
+      refreshRectAndReevaluateHover();
+    });
+  }, [refreshRectAndReevaluateHover]);
+
+  useEffect(() => {
+    const element = visualCanvasRef.current;
+    if (!element) {
+      visualCanvasRectRef.current = null;
+      return;
+    }
+
+    refreshRectAndReevaluateHover();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        refreshRectAndReevaluateHover();
+      });
+      resizeObserver.observe(element);
+    }
+
+    window.addEventListener("resize", refreshRectAndReevaluateHover, {
+      passive: true,
+    });
+    window.addEventListener("scroll", refreshRectAndReevaluateHover, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", refreshRectAndReevaluateHover);
+      window.removeEventListener("scroll", refreshRectAndReevaluateHover, true);
+      if (hoverRectRefreshFrameRef.current !== null) {
+        window.cancelAnimationFrame(hoverRectRefreshFrameRef.current);
+        hoverRectRefreshFrameRef.current = null;
+      }
+    };
+  }, [refreshRectAndReevaluateHover, style]);
 
   useEffect(() => {
     if (!hoveredAxis) {
@@ -198,6 +231,7 @@ export function OrientationGizmo({
         clientY: event.clientY,
       };
       updateHoveredAxis(pickAxisFromPointer(event));
+      scheduleHoverRectRefresh();
     }
 
     function handlePointerDown(event: PointerEvent) {
@@ -205,7 +239,7 @@ export function OrientationGizmo({
         clientX: event.clientX,
         clientY: event.clientY,
       };
-      const axis = pickAxisFromPointer(event);
+      const axis = pickAxisFromPointer(event, { forceRefreshRect: true });
       if (!axis) {
         return;
       }
@@ -255,7 +289,7 @@ export function OrientationGizmo({
         window.clearTimeout(clickSuppressionTimeoutRef.current);
       }
     };
-  }, [onAxisClick, pickAxisFromPointer, updateHoveredAxis]);
+  }, [onAxisClick, pickAxisFromPointer, scheduleHoverRectRefresh, updateHoveredAxis]);
 
   useEffect(() => {
     const lastPointer = lastPointerRef.current;

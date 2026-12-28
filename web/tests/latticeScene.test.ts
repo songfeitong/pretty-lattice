@@ -3,10 +3,14 @@ import {
   BatchedMesh,
   Color,
   DirectionalLight,
+  EdgesGeometry,
   Matrix4,
+  Mesh,
+  MeshBasicMaterial,
   Object3D,
   OrthographicCamera,
   Quaternion,
+  Raycaster,
   Vector3,
 } from "three";
 
@@ -47,6 +51,7 @@ import {
 } from "../src/scene/cameraPose";
 import {
   createPolyhedronSurfaceBatchBuild,
+  extractPolyhedronEdgePositions,
   populateBatchedPolyhedraSurfaces,
 } from "../src/scene/BatchedPolyhedra";
 import {
@@ -61,6 +66,7 @@ import {
   bondBatchPopulationKey,
   createBondBatchBuild,
   initializeBatchedBondMesh,
+  unitBondCylinderGeometry,
   updateBatchedBondMeshInstances,
 } from "../src/scene/BatchedBonds";
 import { createAtomRenderItems } from "../src/scene/AtomRenderItems";
@@ -82,7 +88,11 @@ import {
 } from "../src/scene/exportFrame";
 import { syncCameraHeadlight } from "../src/scene/CameraHeadlight";
 import { structureLineWidthScale } from "../src/scene/exportRenderer";
-import { exportFogColor } from "../src/scene/ExportSceneContent";
+import {
+  exportCameraDepthAlongOutward,
+  exportFogColor,
+} from "../src/scene/ExportSceneContent";
+import { cameraDepthAlongOutward } from "../src/scene/StructureSceneObjects";
 import {
   applyOrthographicFrustum,
   computeCameraFitZoom,
@@ -626,6 +636,83 @@ describe("computeSceneLayout", () => {
     mesh.dispose();
   });
 
+  test("omits internal midpoint end-caps on bicolor bond geometry and distinguishes capacity keys by mode", () => {
+    const openGeometry = unitBondCylinderGeometry(12, true);
+    const closedGeometry = unitBondCylinderGeometry(12, false);
+
+    // Every normal on the open-ended bicolor half-bond is purely radial (ny === 0).
+    const openNormals = openGeometry.getAttribute("normal");
+    for (let i = 0; i < openNormals.count; i += 1) {
+      expect(Math.abs(openNormals.getY(i))).toBeLessThan(1e-6);
+    }
+
+    // Raycasting along the cylinder axis through the midpoint y = 0 hits no cap on open-ended bicolor geometry.
+    const material = new MeshBasicMaterial();
+    const openMesh = new Mesh(openGeometry, material);
+    const closedMesh = new Mesh(closedGeometry, material);
+    openMesh.updateMatrixWorld(true);
+    closedMesh.updateMatrixWorld(true);
+
+    const axialRay = new Raycaster(new Vector3(0, 5, 0), new Vector3(0, -1, 0));
+    expect(axialRay.intersectObject(openMesh)).toHaveLength(0);
+    expect(axialRay.intersectObject(closedMesh).length).toBeGreaterThan(0);
+
+    openGeometry.dispose();
+    closedGeometry.dispose();
+    material.dispose();
+
+    // Even when total instanceCount matches (1 bicolor bond = 2 instances vs 2 unicolor bonds = 2 instances),
+    // capacityKey and vertex/index budgets must distinguish cylinder topology.
+    expect(
+      bondBatchCapacityKey({ colorMode: "bicolor", itemCount: 1, radialSegments: 12 }),
+    ).not.toBe(
+      bondBatchCapacityKey({ colorMode: "unicolor", itemCount: 2, radialSegments: 12 }),
+    );
+
+    const style = createDefaultStyle();
+    const atoms = [
+      atom("Si-0", [0, 0, 0]),
+      atom("Si-1", [0, 2, 0]),
+      atom("Si-2", [0, 4, 0]),
+    ];
+    const bicolorItems = createBondRenderItems({
+      atoms,
+      bondColor: style.bondColor,
+      bondOpacity: 50,
+      bondRadius: 0.2,
+      bonds: [bond("bond-0", 0, 1)],
+      colorMode: "bicolor",
+      colorScheme: style.colorScheme,
+      style,
+    });
+    const unicolorItems = createBondRenderItems({
+      atoms,
+      bondColor: style.bondColor,
+      bondOpacity: 50,
+      bondRadius: 0.2,
+      bonds: [bond("bond-0", 0, 1), bond("bond-1", 1, 2)],
+      colorMode: "unicolor",
+      colorScheme: style.colorScheme,
+      style,
+    });
+
+    const bicolorBatch = createBondBatchBuild({
+      bondRenderItems: bicolorItems,
+      colorMode: "bicolor",
+      radialSegments: 12,
+    })!;
+    const unicolorBatch = createBondBatchBuild({
+      bondRenderItems: unicolorItems,
+      colorMode: "unicolor",
+      radialSegments: 12,
+    })!;
+    expect(bicolorBatch.instanceCount).toBe(2);
+    expect(unicolorBatch.instanceCount).toBe(2);
+    expect(bicolorBatch.capacityKey).not.toBe(unicolorBatch.capacityKey);
+    expect(bicolorBatch.maxVertexCount).toBeLessThan(unicolorBatch.maxVertexCount);
+    expect(bicolorBatch.maxIndexCount).toBeLessThan(unicolorBatch.maxIndexCount);
+  });
+
   test("updates atom and bond BatchedMesh instances in place without changing capacity key", () => {
     const style = createDefaultStyle();
     const atoms = [atom("Si-0", [0, 0, 0]), atom("Si-1", [2, 0, 0])];
@@ -862,6 +949,105 @@ describe("computeSceneLayout", () => {
   test("disables fog for transparent exports instead of using preview fog color", () => {
     expect(exportFogColor(null)).toBeNull();
     expect(exportFogColor("#123456")).toBe("#123456");
+  });
+
+  test("aligns fog depth with non-zero cameraPose.target in preview and export", () => {
+    const scene = sceneWithOffCenterAtoms();
+    const layout = computeSceneLayout(scene);
+    const orientation = new Quaternion().setFromAxisAngle(
+      new Vector3(0, 1, 0),
+      Math.PI / 4,
+    );
+    const outward = new Vector3(0, 0, 1).applyQuaternion(orientation).normalize();
+    const right = new Vector3(1, 0, 0).applyQuaternion(orientation).normalize();
+
+    const originPose = createCameraPoseSnapshot(orientation, [0, 0, 0]);
+    const axialShift = 5;
+    const lateralShift = 7;
+    const shiftedTarget = outward
+      .clone()
+      .multiplyScalar(axialShift)
+      .add(right.clone().multiplyScalar(lateralShift));
+    const shiftedPose = createCameraPoseSnapshot(orientation, [
+      shiftedTarget.x,
+      shiftedTarget.y,
+      shiftedTarget.z,
+    ]);
+    const lateralOnlyTarget = right.clone().multiplyScalar(lateralShift);
+    const lateralPose = createCameraPoseSnapshot(orientation, [
+      lateralOnlyTarget.x,
+      lateralOnlyTarget.y,
+      lateralOnlyTarget.z,
+    ]);
+
+    const originCamera = new OrthographicCamera();
+    const shiftedCamera = new OrthographicCamera();
+    const lateralCamera = new OrthographicCamera();
+    applyCameraPoseSnapshot(originCamera, originPose, layout.standardPose.distance, layout.span);
+    applyCameraPoseSnapshot(shiftedCamera, shiftedPose, layout.standardPose.distance, layout.span);
+    applyCameraPoseSnapshot(lateralCamera, lateralPose, layout.standardPose.distance, layout.span);
+
+    const originExportDepth = exportCameraDepthAlongOutward(
+      originPose,
+      layout.standardPose.distance,
+    );
+    const shiftedExportDepth = exportCameraDepthAlongOutward(
+      shiftedPose,
+      layout.standardPose.distance,
+    );
+    const lateralExportDepth = exportCameraDepthAlongOutward(
+      lateralPose,
+      layout.standardPose.distance,
+    );
+
+    expect(
+      cameraDepthAlongOutward(originCamera.position, outward, layout.standardPose.distance),
+    ).toBeCloseTo(originExportDepth);
+    expect(
+      cameraDepthAlongOutward(shiftedCamera.position, outward, layout.standardPose.distance),
+    ).toBeCloseTo(shiftedExportDepth);
+    expect(
+      cameraDepthAlongOutward(lateralCamera.position, outward, layout.standardPose.distance),
+    ).toBeCloseTo(lateralExportDepth);
+
+    // Pure lateral target shift must not alter view depth along outward.
+    expect(lateralExportDepth).toBeCloseTo(originExportDepth);
+    // Axial target shift translates view depth by exactly +axialShift.
+    expect(shiftedExportDepth - originExportDepth).toBeCloseTo(axialShift);
+
+    const range = computeDepthFadingRange(scene, layout.groupPosition, outward, layout.span);
+    const originFog = createSceneFog(
+      originExportDepth,
+      layout.span,
+      range.backOffset,
+      range.frontOffset,
+      50,
+      25,
+    )!;
+    const shiftedFog = createSceneFog(
+      shiftedExportDepth,
+      layout.span,
+      range.backOffset,
+      range.frontOffset,
+      50,
+      25,
+    )!;
+
+    expect(shiftedFog.near - originFog.near).toBeCloseTo(axialShift);
+    expect(shiftedFog.far - originFog.far).toBeCloseTo(axialShift);
+
+    // Every atom's normalized fog fade remains invariant when target shifts.
+    const offset = new Vector3(...layout.groupPosition);
+    for (const atomSpec of scene.atoms) {
+      const worldPoint = new Vector3(...atomSpec.position).add(offset);
+      const originViewDepth = originCamera.position.clone().sub(worldPoint).dot(outward);
+      const shiftedViewDepth = shiftedCamera.position.clone().sub(worldPoint).dot(outward);
+      const originFactor =
+        (originViewDepth - originFog.near) / (originFog.far - originFog.near);
+      const shiftedFactor =
+        (shiftedViewDepth - shiftedFog.near) / (shiftedFog.far - shiftedFog.near);
+      expect(shiftedFactor).toBeCloseTo(originFactor);
+    }
   });
 
   test("derives export aspect from the projected currently visible content", () => {
@@ -1169,6 +1355,53 @@ describe("computeSceneLayout", () => {
     expect(batch.itemCount).toBe(2);
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0, 1]);
     expect(batch.edgePositions).toHaveLength(72);
+  });
+
+  test("suppresses internal diagonal edges on split-index coplanar polyhedron faces like EdgesGeometry", () => {
+    // Two coplanar triangles forming a unit square, using distinct vertex indices
+    // for the shared diagonal endpoints (0, 2) vs (3, 4).
+    const positions = [
+      0, 0, 0, // 0
+      1, 0, 0, // 1
+      1, 1, 0, // 2
+      0, 0, 0, // 3 (duplicate of 0)
+      1, 1, 0, // 4 (duplicate of 2)
+      0, 1, 0, // 5
+    ];
+    const indices = [
+      0, 1, 2,
+      3, 4, 5,
+    ];
+
+    const edgePositions = extractPolyhedronEdgePositions(positions, indices);
+    // 4 outer edges * 2 endpoints * 3 coordinates = 24 floats (not 6 edges / 36 floats).
+    expect(edgePositions).toHaveLength(24);
+
+    // Match Three.js EdgesGeometry edge count on the same split-vertex geometry.
+    const geometry = polyhedronGeometryFromAtoms(
+      {
+        centerAtomIndex: 0,
+        faces: [
+          [0, 1, 2],
+          [3, 4, 5],
+        ],
+        hullAtomIndices: [0, 1, 2, 3, 4, 5],
+        visibilityDependencies: [],
+        visibilityDependencyGroups: [],
+      },
+      [
+        atom("A-0", [0, 0, 0]),
+        atom("A-1", [1, 0, 0]),
+        atom("A-2", [1, 1, 0]),
+        atom("A-3", [0, 0, 0]),
+        atom("A-4", [1, 1, 0]),
+        atom("A-5", [0, 1, 0]),
+      ],
+    )!;
+    const referenceEdges = new EdgesGeometry(geometry);
+    expect(edgePositions.length / 3).toBe(referenceEdges.getAttribute("position").count);
+    referenceEdges.dispose();
+    geometry.dispose();
   });
 
   test("normalizes orientation gizmo axes without orthogonalizing the cell", () => {

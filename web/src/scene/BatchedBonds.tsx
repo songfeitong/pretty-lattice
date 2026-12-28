@@ -285,8 +285,12 @@ export function createBondBatchBuild({
     return null;
   }
 
+  const openEnded = colorMode === "bicolor";
   const instanceCount = colorMode === "bicolor" ? items.length * 2 : items.length;
-  const { indexCount, vertexCount } = unitCylinderGeometryBudget(segments);
+  const { indexCount, vertexCount } = unitCylinderGeometryBudget(
+    segments,
+    openEnded,
+  );
 
   return {
     capacityKey: bondBatchCapacityKey({
@@ -313,7 +317,10 @@ export function initializeBatchedBondMesh(
   mesh: BatchedMesh,
   batch: BondBatchBuild,
 ): number[] {
-  const geometry = prepareBatchGeometry(unitBondCylinderGeometry(batch.radialSegments));
+  const openEnded = batch.mode === "bicolor";
+  const geometry = prepareBatchGeometry(
+    unitBondCylinderGeometry(batch.radialSegments, openEnded),
+  );
   const geometryId = mesh.addGeometry(geometry);
   geometry.dispose();
 
@@ -469,27 +476,36 @@ function prepareBatchGeometry<TGeometry extends BufferGeometry>(
   return geometry;
 }
 
-function unitBondCylinderGeometry(radialSegments: number): CylinderGeometry {
-  return new CylinderGeometry(1, 1, 1, radialSegments);
+export function unitBondCylinderGeometry(
+  radialSegments: number,
+  openEnded: boolean,
+): CylinderGeometry {
+  // Bicolor half-bonds omit end-caps so translucent bonds do not double-blend
+  // coincident internal cap disks at the bond midpoint.
+  return new CylinderGeometry(1, 1, 1, radialSegments, 1, openEnded);
 }
 
 const unitCylinderBudgetCache = new Map<
-  number,
+  string,
   { indexCount: number; vertexCount: number }
 >();
 
-function unitCylinderGeometryBudget(radialSegments: number) {
-  const cached = unitCylinderBudgetCache.get(radialSegments);
+function unitCylinderGeometryBudget(
+  radialSegments: number,
+  openEnded: boolean,
+) {
+  const cacheKey = `${radialSegments}:${openEnded ? "open" : "closed"}`;
+  const cached = unitCylinderBudgetCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const geometry = unitBondCylinderGeometry(radialSegments);
+  const geometry = unitBondCylinderGeometry(radialSegments, openEnded);
   const vertexCount = geometry.getAttribute("position").count;
   const indexCount = geometry.getIndex()?.count ?? vertexCount;
   geometry.dispose();
   const budget = { indexCount, vertexCount };
-  unitCylinderBudgetCache.set(radialSegments, budget);
+  unitCylinderBudgetCache.set(cacheKey, budget);
   return budget;
 }
 
@@ -503,7 +519,7 @@ export function bondBatchCapacityKey({
   radialSegments: number;
 }): string {
   const instanceCount = colorMode === "bicolor" ? itemCount * 2 : itemCount;
-  return `bonds:${instanceCount}:${radialSegments}`;
+  return `bonds:${colorMode}:${instanceCount}:${radialSegments}`;
 }
 
 export function bondBatchPopulationKey({
