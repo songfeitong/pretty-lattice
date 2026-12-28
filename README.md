@@ -73,11 +73,35 @@ uvx --from pretty-lattice prl
 Useful launch options:
 
 ```shell
-prl --no-open     # start the server without opening a browser
-prl -p 0          # choose any available port automatically
+prl SrTiO3.cif                   # open a structure directly in the GUI
+prl SrTiO3.cif --spec fig.json   # open a structure with a FigureSpec recipe
+prl --no-open                    # start the server without opening a browser
+prl -p 0                         # choose any available port automatically
 ```
 
-`prl gui` is kept as a compatibility alias for the same GUI launcher.
+`prl gui` is the explicit subcommand for the same GUI launcher.
+
+### CLI & Headless Rendering (Script & Agent Friendly)
+
+Pretty Lattice also provides a headless CLI that shares the exact same Three.js rendering and export pipeline as the GUI:
+
+```shell
+# Inspect a crystal structure (formula, symmetry, bond families, polyhedra)
+prl inspect SrTiO3.cif --json
+
+# Render a publication figure headlessly (PNG, JPG, PDF, or ZIP)
+prl render SrTiO3.cif \
+  --view 1,1,0 --preset modern-matte \
+  --polyhedra --legend --axes --combined \
+  --bg white --width 2400 --fit \
+  --write-spec fig.json -o fig.png
+
+# Re-render from a saved recipe, or print the FigureSpec v1 JSON Schema
+prl render SrTiO3.cif --spec fig.json -o fig.pdf
+prl schema
+```
+
+For AI coding/research agents, see [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md).
 
 ## Examples
 

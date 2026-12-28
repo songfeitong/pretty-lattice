@@ -74,11 +74,35 @@ uvx --from pretty-lattice prl
 常用启动选项：
 
 ```shell
-prl --no-open     # 只启动服务，不自动打开浏览器
-prl -p 0          # 自动选择可用端口
+prl SrTiO3.cif                   # 直接带结构文件打开 GUI
+prl SrTiO3.cif --spec fig.json   # 带结构和 FigureSpec 配方打开 GUI
+prl --no-open                    # 只启动服务，不自动打开浏览器
+prl -p 0                         # 自动选择可用端口
 ```
 
-`prl gui` 会保留为兼容入口，效果和 `prl` 相同。
+`prl gui` 是同一 GUI 启动器的显式子命令。
+
+### 命令行与无头出图（适合脚本与 AI Agent）
+
+Pretty Lattice 同时提供无头 CLI，底层 100% 复用与浏览器 GUI 相同的 Three.js 渲染与导出管线：
+
+```shell
+# 快速查看晶体信息（化学式、空间群、晶格参数、键族与多面体）
+prl inspect SrTiO3.cif --json
+
+# 无头渲染论文图（支持 PNG、JPG、PDF 或多组件 ZIP）
+prl render SrTiO3.cif \
+  --view 1,1,0 --preset modern-matte \
+  --polyhedra --legend --axes --combined \
+  --bg white --width 2400 --fit \
+  --write-spec fig.json -o fig.png
+
+# 复用配方重新渲染，或查看完整 FigureSpec v1 JSON Schema
+prl render SrTiO3.cif --spec fig.json -o fig.pdf
+prl schema
+```
+
+供 AI Agent 使用的技能说明见 [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md)。
 
 ## 示例
 

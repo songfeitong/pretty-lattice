@@ -1,0 +1,110 @@
+---
+name: pretty-lattice
+description: Inspect crystal structures and render publication-ready crystal figures (PNG, JPG, PDF, ZIP) headlessly with Pretty Lattice (`prl`), or launch the interactive GUI preloaded with a structure and FigureSpec recipe. Use whenever asked to visualize CIF/POSCAR/crystal structures, generate multi-angle paper figures, or iterate on crystal figure styling.
+---
+
+# Pretty Lattice (`prl`) — Agent Crystal Figure Workflow
+
+Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline shared identically between the interactive GUI and headless CLI. Input structure files are treated as read-only.
+
+## Recommended Multimodal Loop
+
+1. **Inspect the crystal first** (fast, Python-only, no browser):
+   ```bash
+   prl inspect structure.cif --json
+   ```
+   Read `structure` (formula, elements, sizeTier), `lattice`, `symmetry`, `connectivity.bondFamilies`, `polyhedra`, `views.suggestions`, `source.sha256`, and `capabilities` (available presets & color schemes).
+   - For large structures (`>= 1024` atoms, `connectivity.status == "deferred"`), pass `--connectivity` if you need bond families or polyhedra.
+   - To target specific atoms or bonds, pass `--sites` and/or `--bonds`.
+
+2. **Check the schema if authoring a detailed `FigureSpec` JSON**:
+   ```bash
+   prl schema
+   ```
+
+3. **Render a figure headlessly**:
+   - Quick flags (great for a first draft):
+     ```bash
+     prl render structure.cif \
+       --view 1,1,0 --roll 0 \
+       --preset modern-matte --color-scheme vesta-soft \
+       --polyhedra --legend --axes --combined \
+       --bg white --width 2400 --fit \
+       --write-spec fig1.json --json \
+       -o fig1.png
+     ```
+   - Or drive from a `FigureSpec v1` JSON file (partial specs merge cleanly onto defaults):
+     ```bash
+     prl render structure.cif --spec fig1.json --json -o fig1.png
+     ```
+
+4. **Visually inspect the rendered PNG** with your image-reading tool:
+   - Check orientation clarity (are layers/channels/octahedra clearly visible or occluded?).
+   - Check contrast, background (`white` vs `transparent` vs `black`), polyhedra opacity, legend readability, and cropping.
+   - Refine `fig1.json` (or CLI flags) and re-render until publication-ready.
+
+5. **Hand off to the human for interactive fine-tuning (when helpful)**:
+   ```bash
+   prl structure.cif --spec fig1.json
+   ```
+   Opens the exact resolved figure in the local browser GUI with full interactive controls.
+
+## Key CLI Reference
+
+- **Camera views** (mutually exclusive):
+  - `--standard` (default): Naumann/VESTA-style standard crystallographic view.
+  - `--view u,v,w`: look along direct lattice vector `[u v w]` (outward toward viewer).
+  - `--plane h,k,l`: look normal to crystallographic plane `(h k l)` (uses reciprocal lattice — critical for monoclinic/triclinic cells).
+  - `--roll DEG`: in-plane rotation in degrees.
+- **Presets & schemes**:
+  - `--preset`: `modern-matte` (default), `classic-matte`, `glossy`, `metallic`, `2-5d`, `2d`.
+  - `--color-scheme`: `vesta-soft` (default), `vesta`, `jmol-soft`, `jmol`.
+  - `--algorithm`: `crystal-nn`, `minimum-distance`, `cut-off-dict`.
+- **Output formats & rules**:
+  - `-o fig.png` / `fig.jpg` / `fig.pdf` infers format from extension.
+  - Multi-component outputs (`--legend`, `--axes`) default to `--combined` (single composite figure). For separate files, pass `--no-combined -o panels.zip` (optional `--format pdf|png|jpg`).
+  - JPG defaults to `white` background; `--bg transparent` with JPG is rejected.
+  - `--width` / `--height`: `64..6000` px; `--supersampling`: `1 | 2 | 4`; `--quality`: `low | medium | high | xhigh`; `--fit`: lock aspect ratio to projected structure bounds.
+  - `--write-spec PATH`: saves the fully resolved canonical `FigureSpec v1` JSON (including `source.sha256`) for 100% reproducible re-renders and GUI handoff.
+  - `--strict`: fail instead of warning if a spec references missing elements/sites/bonds or a different `source.sha256`.
+  - `--backend auto|gpu|software`: defaults to `auto` (GPU with automatic SwiftShader fallback).
+
+## Minimal `FigureSpec v1` Example
+
+```json
+{
+  "version": 1,
+  "camera": { "view": [1, 1, 0], "roll": 15 },
+  "bonding": {
+    "algorithm": "crystal-nn",
+    "cutoffs": { "Ti|O": { "min": 1.5, "max": 2.3 } }
+  },
+  "display": {
+    "visibility": { "polyhedra": true, "bonds": true, "unitCell": true },
+    "opacity": { "polyhedra": 45 }
+  },
+  "style": {
+    "materialPreset": "modern-matte",
+    "colorScheme": "vesta-soft",
+    "elementColors": { "Ti": "#4F8CC9" },
+    "elements": { "Sr": { "opacity": 70 } },
+    "bondFamilies": { "Ti|O": { "radius": 0.08 } }
+  },
+  "lighting": { "strength": 1.05 },
+  "export": {
+    "width": 2400,
+    "height": 2000,
+    "background": "white",
+    "supersampling": 2,
+    "meshQuality": "high",
+    "combineComponents": true,
+    "components": { "structure": true, "legend": true, "crystalAxes": true }
+  }
+}
+```
+
+## Tips for Publication Figures
+
+- **Batch consistency across doped/relaxed variants**: design one clean `style` + `camera` + `export` spec (without `source.sha256` or site-specific `atoms`/`bonds`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically.
+- **Avoid overwriting inputs**: `-o` and `--write-spec` refuse to overwrite the input structure or `--spec` file.
+- **Fast iteration**: render drafts at `--width 1200 --supersampling 1 --quality medium`, then switch to `--width 2400 --supersampling 2 --quality high` (or PDF) for the final figure.
