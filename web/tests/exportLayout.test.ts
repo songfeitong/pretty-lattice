@@ -1,29 +1,80 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { OrthographicCamera, Quaternion } from "three";
 
+import type { SceneSpec } from "../src/api/scene";
 import {
   combinedLayerBounds,
   offsetTextItems,
+  renderCombinedExportRaster,
 } from "../src/export/combinedExportRaster";
+import {
+  clearPdfFontCache,
+  encodeRasterTextPdf,
+} from "../src/export/pdfTextExport";
+import {
+  assertExportCanvasSize,
+  exportAccessoryReferenceSize,
+} from "../src/export/rasterCanvas";
+import {
+  DEFAULT_STRUCTURE_LINE_WIDTH,
+  EXPORT_RENDER_DIMENSION_MAX,
+  createDefaultComponentOpacity,
+  createDefaultComponentVisibility,
+  createDefaultExportSettings,
+  createDefaultStyle,
+  setElementOverrideProperty,
+  visibleSceneForComponents,
+} from "../src/model";
+import { legendExportStyle } from "../src/export/legendExport";
+import { crystalAxisExportSize } from "../src/export/crystalAxesExport";
+import {
+  ORIENTATION_GIZMO_LABEL_FONT_SIZE,
+  ORIENTATION_GIZMO_LABEL_SCALE,
+  ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE,
+  ORIENTATION_GIZMO_SCALE,
+  ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
+  computeOrientationGizmoAxes,
+} from "../src/scene/orientationGizmoMath";
+import { createCameraPoseSnapshot } from "../src/scene/cameraPose";
+import {
+  computeCrystalAxesRenderCanvasSize,
+  crystalAxisLabelFontSizePx,
+  crystalAxisTextItems,
+} from "../src/scene/exportRenderer";
+
+// Minimal 1x1 transparent PNG bytes for PDF embedding tests.
+const ONE_BY_ONE_PNG_BYTES = Uint8Array.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+  0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+afterEach(() => {
+  clearPdfFontCache();
+});
 
 describe("combined export layout", () => {
   test("expands output bounds around accessory layers", () => {
     const bounds = combinedLayerBounds(
       [
         {
-          image: rasterImage(200, 160),
-          textItems: [],
+          height: 160,
+          width: 200,
           x: 0,
           y: 0,
         },
         {
-          image: rasterImage(48, 48),
-          textItems: [],
+          height: 48,
+          width: 48,
           x: -64,
           y: 120,
         },
         {
-          image: rasterImage(100, 24),
-          textItems: [],
+          height: 24,
+          width: 100,
           x: 50,
           y: 180,
         },
@@ -69,12 +120,388 @@ describe("combined export layout", () => {
       },
     ]);
   });
+
+  test("unifies standalone and combined accessory reference sizing via geometric mean", () => {
+    const settings = {
+      ...createDefaultExportSettings(),
+      height: 1200,
+      width: 2400,
+    };
+    const bounds = { height: 1200, width: 2400 };
+    const referenceSize = exportAccessoryReferenceSize(bounds);
+
+    expect(referenceSize).toBeCloseTo(Math.sqrt(1200 * 2400));
+    expect(crystalAxisExportSize(settings, referenceSize)).toBe(
+      Math.round(referenceSize),
+    );
+    expect(legendExportStyle(settings, referenceSize).fontSize).toBe(
+      Math.round(referenceSize * 0.045),
+    );
+  });
+
+  test("rejects oversized composite export canvases via assertExportCanvasSize", () => {
+    expect(() =>
+      assertExportCanvasSize(
+        EXPORT_RENDER_DIMENSION_MAX + 1,
+        1024,
+        "combined",
+      ),
+    ).toThrow(/combined export is too large/i);
+  });
+
+  test("composites lossless intermediate canvases with single final JPG encode and excludes hidden elements from legend", async () => {
+    const drawnTextLabels: string[] = [];
+    const encodedMimeTypes: string[] = [];
+    const drawnSources: unknown[] = [];
+
+    const stubContext = {
+      arc: () => {},
+      beginPath: () => {},
+      clearRect: () => {},
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      drawImage: (source: unknown) => {
+        drawnSources.push(source);
+      },
+      fill: () => {},
+      fillRect: () => {},
+      fillStyle: "",
+      fillText: (text: string) => {
+        drawnTextLabels.push(text);
+      },
+      font: "",
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+      lineWidth: 1,
+      measureText: (text: string) => ({ width: text.length * 12 }),
+      restore: () => {},
+      save: () => {},
+      scale: () => {},
+      stroke: () => {},
+      strokeStyle: "",
+      textBaseline: "middle",
+    } as unknown as CanvasRenderingContext2D;
+
+    const getContextSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "getContext",
+    ).mockReturnValue(stubContext);
+    const toBlobSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "toBlob",
+    ).mockImplementation((callback, type) => {
+      encodedMimeTypes.push(type ?? "image/png");
+      callback(new Blob(["encoded"], { type: type ?? "image/png" }));
+    });
+    const originalCreateImageBitmap = globalThis.createImageBitmap;
+    const createImageBitmapCalls: unknown[] = [];
+    globalThis.createImageBitmap = (async (source: unknown) => {
+      createImageBitmapCalls.push(source);
+      return { close: () => {} } as unknown as ImageBitmap;
+    }) as typeof createImageBitmap;
+
+    try {
+      const fullScene = twoElementScene();
+      const baseStyle = createDefaultStyle();
+      const style = {
+        ...baseStyle,
+        objectStyles: setElementOverrideProperty(
+          baseStyle.objectStyles,
+          "Cl",
+          "visible",
+          false,
+        ),
+      };
+      const visibility = createDefaultComponentVisibility(fullScene);
+      const visibleScene = visibleSceneForComponents(
+        fullScene,
+        visibility,
+        style.objectStyles,
+      );
+      const structureCanvas = document.createElement("canvas");
+      structureCanvas.width = 400;
+      structureCanvas.height = 300;
+      const axesCanvas = document.createElement("canvas");
+      axesCanvas.width = 80;
+      axesCanvas.height = 80;
+
+      const requestedAxesSizes: number[] = [];
+      const result = await renderCombinedExportRaster({
+        cameraPose: createCameraPoseSnapshot(new Quaternion()),
+        componentOpacity: createDefaultComponentOpacity(),
+        componentVisibility: visibility,
+        lightStrength: 1,
+        renderers: {
+          renderCrystalAxesCanvas: async (options) => {
+            requestedAxesSizes.push(options.size);
+            return {
+              canvas: axesCanvas,
+              height: 80,
+              width: 80,
+            };
+          },
+          renderStructureCanvas: async () => ({
+            canvas: structureCanvas,
+            contentBounds: {
+              height: 200,
+              maxX: 300,
+              maxY: 250,
+              minX: 100,
+              minY: 50,
+              width: 200,
+            },
+            height: 300,
+            width: 400,
+          }),
+        },
+        scene: fullScene,
+        settings: {
+          ...createDefaultExportSettings(),
+          background: "white",
+          combineComponents: true,
+          components: {
+            crystalAxes: true,
+            legend: true,
+            structure: true,
+          },
+          format: "jpg",
+          height: 300,
+          supersampling: 1,
+          width: 400,
+        },
+        showCrystalAxisLabels: true,
+        style,
+        structureLineWidth: DEFAULT_STRUCTURE_LINE_WIDTH,
+        unitCellLineStyle: "solid",
+        visibleScene,
+      });
+
+      // Zero ImageBitmap decode roundtrips and exactly one final JPEG encode.
+      expect(createImageBitmapCalls).toHaveLength(0);
+      expect(encodedMimeTypes).toEqual(["image/jpeg"]);
+      expect(result.blob.type).toBe("image/jpeg");
+      // Structure & axes canvases drawn directly onto the composite canvas.
+      expect(drawnSources).toContain(structureCanvas);
+      expect(drawnSources).toContain(axesCanvas);
+      // Hidden Cl element is excluded from exported legend entries.
+      expect(drawnTextLabels).toEqual(["Na"]);
+      // Accessory sizing matches exportAccessoryReferenceSize(contentBounds).
+      expect(requestedAxesSizes).toEqual([
+        Math.round(exportAccessoryReferenceSize({ height: 200, width: 200 })),
+      ]);
+    } finally {
+      globalThis.createImageBitmap = originalCreateImageBitmap;
+      getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+    }
+  });
 });
 
-function rasterImage(width: number, height: number) {
+function twoElementScene(): SceneSpec {
   return {
-    blob: new Blob(["image"]),
-    height,
-    width,
+    atoms: [
+      {
+        element: "Na",
+        fractionalPosition: [0, 0, 0],
+        id: "Na-0",
+        imageOffset: [0, 0, 0],
+        imageReasons: [],
+        isPeriodicImage: false,
+        position: [0, 0, 0],
+        siteId: "Na-0",
+        siteIndex: 0,
+        visibilityDependencies: [],
+        visibilityDependencyGroups: [],
+      },
+      {
+        element: "Cl",
+        fractionalPosition: [0.5, 0.5, 0.5],
+        id: "Cl-1",
+        imageOffset: [0, 0, 0],
+        imageReasons: [],
+        isPeriodicImage: false,
+        position: [2, 2, 2],
+        siteId: "Cl-1",
+        siteIndex: 1,
+        visibilityDependencies: [],
+        visibilityDependencyGroups: [],
+      },
+    ],
+    bondFamilies: [],
+    bonds: [],
+    cell: {
+      vectors: [
+        [4, 0, 0],
+        [0, 4, 0],
+        [0, 0, 4],
+      ],
+    },
+    polyhedra: [],
+    summary: {
+      atomCount: 2,
+      cell: {
+        a: "4.00",
+        alpha: "90.00",
+        b: "4.00",
+        beta: "90.00",
+        c: "4.00",
+        gamma: "90.00",
+      },
+      formula: "NaCl",
+      symmetry: {
+        available: false,
+        crystalSystem: null,
+        latticeSystem: null,
+        pointGroup: null,
+        pointGroupSchoenflies: null,
+        spaceGroup: null,
+        spaceGroupNumber: null,
+      },
+    },
   };
 }
+
+describe("crystal axes PDF label sizing and canvas budgeting", () => {
+  test("scales PDF axis label font size proportionally with export size and matches 3D sprite scale", () => {
+    const size1000 = crystalAxisLabelFontSizePx(1000, 1);
+    const size2000 = crystalAxisLabelFontSizePx(2000, 1);
+    const size2000Ss2 = crystalAxisLabelFontSizePx(2000, 2);
+
+    const expectedAt2000 =
+      ORIENTATION_GIZMO_LABEL_SCALE *
+      ORIENTATION_GIZMO_SCALE *
+      (ORIENTATION_GIZMO_LABEL_FONT_SIZE / ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE) *
+      ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL *
+      2000;
+
+    expect(size2000).toBeCloseTo(expectedAt2000);
+    expect(size2000).toBeCloseTo(size1000 * 2);
+    expect(size2000Ss2 / 2).toBeCloseTo(size2000);
+
+    const axes = computeOrientationGizmoAxes([
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]);
+    const cameraPose = createCameraPoseSnapshot(new Quaternion());
+    const renderCanvasSize = computeCrystalAxesRenderCanvasSize({
+      axes,
+      cameraPose,
+      includeProjectedTextItems: true,
+      showLabels: false,
+      size: 1000,
+      supersampling: 2,
+    });
+    const camera = new OrthographicCamera(
+      -renderCanvasSize / 2,
+      renderCanvasSize / 2,
+      renderCanvasSize / 2,
+      -renderCanvasSize / 2,
+      0.1,
+      20,
+    );
+    camera.position.set(0, 0, 5);
+    camera.zoom = 1000 * 2 * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+
+    const items = crystalAxisTextItems({
+      axes,
+      cameraPose,
+      crop: { sourceX: 0, sourceY: 0 },
+      referenceSize: 1000,
+      renderCanvasSize,
+      rootState: { camera },
+      supersampling: 2,
+    });
+
+    expect(items).toHaveLength(3);
+    expect(items[0]!.size / 2).toBeCloseTo(size1000);
+  });
+
+  test("sizes the crystal axes offscreen canvas tightly around the analytical gizmo radius", () => {
+    const axes = computeOrientationGizmoAxes([
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]);
+    const cameraPose = createCameraPoseSnapshot(new Quaternion());
+    const naiveFullRenderSize = 2000 * 4;
+    const tightRenderSize = computeCrystalAxesRenderCanvasSize({
+      axes,
+      cameraPose,
+      includeProjectedTextItems: false,
+      showLabels: true,
+      size: 2000,
+      supersampling: 4,
+    });
+
+    expect(tightRenderSize).toBeLessThan(naiveFullRenderSize * 0.6);
+    expect(tightRenderSize).toBeGreaterThan(2000);
+  });
+});
+
+describe("PDF text export", () => {
+  test("encodes raster-only PDFs without fetching fonts and honors strictFonts when font loading fails", async () => {
+    const pngBlob = new Blob([ONE_BY_ONE_PNG_BYTES], { type: "image/png" });
+    const fetchSpy = spyOn(globalThis, "fetch").mockRejectedValue(
+      new Error("network blocked"),
+    );
+
+    try {
+      const rasterOnlyPdf = await encodeRasterTextPdf({
+        blob: pngBlob,
+        height: 10,
+        width: 10,
+      });
+      expect(rasterOnlyPdf.type).toBe("application/pdf");
+      expect(rasterOnlyPdf.size).toBeGreaterThan(0);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Default (strictFonts = false) falls back to Helvetica when Geist cannot be fetched.
+      const fallbackPdf = await encodeRasterTextPdf(
+        {
+          blob: pngBlob,
+          height: 100,
+          textItems: [
+            {
+              fontStyle: "normal",
+              fontWeight: 400,
+              label: "Na",
+              size: 16,
+              x: 10,
+              y: 20,
+            },
+          ],
+          width: 100,
+        },
+        { background: "white", halo: false },
+      );
+      expect(fallbackPdf.type).toBe("application/pdf");
+      expect(fallbackPdf.size).toBeGreaterThan(0);
+
+      // strictFonts = true throws instead of silently falling back.
+      await expect(
+        encodeRasterTextPdf(
+          {
+            blob: pngBlob,
+            height: 100,
+            textItems: [
+              {
+                fontStyle: "normal",
+                fontWeight: 400,
+                label: "Na",
+                size: 16,
+                x: 10,
+                y: 20,
+              },
+            ],
+            width: 100,
+          },
+          { background: "white", halo: false, strictFonts: true },
+        ),
+      ).rejects.toThrow(/network blocked|Failed to/i);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+});

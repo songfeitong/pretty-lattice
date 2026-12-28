@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { BatchedMesh, Color, Matrix4, OrthographicCamera, Quaternion, Vector3 } from "three";
+import {
+  BatchedMesh,
+  Color,
+  DirectionalLight,
+  Matrix4,
+  Object3D,
+  OrthographicCamera,
+  Quaternion,
+  Vector3,
+} from "three";
 
 import type { AtomSpec, BondSpec, SceneSpec } from "../src/api/scene";
 import {
@@ -68,8 +77,10 @@ import {
 } from "../src/scene/crystalCamera";
 import {
   computeStructureExportAspectRatio,
+  computeStructureProjectedBounds,
   type StructureExportFramePlan,
 } from "../src/scene/exportFrame";
+import { syncCameraHeadlight } from "../src/scene/CameraHeadlight";
 import { structureLineWidthScale } from "../src/scene/exportRenderer";
 import { exportFogColor } from "../src/scene/ExportSceneContent";
 import {
@@ -908,6 +919,88 @@ describe("computeSceneLayout", () => {
         style: transparentOneHopStyle,
       }),
     ).toBeCloseTo(2.25);
+  });
+
+  test("includes atoms and bonds with positive per-object overrides in export framing when global sliders are zero", () => {
+    const baseStyle = createDefaultStyle();
+    const cameraPose = createCameraPoseSnapshot(new Quaternion());
+    const scene: SceneSpec = {
+      ...sceneWithOffCenterAtoms(),
+      atoms: [
+        atom("Si-0", [0, 0, 0]),
+        atom("Si-1", [6, 0, 0]),
+      ],
+      bonds: [bond("bond-0", 0, 1)],
+    };
+
+    const atomOverrideStyle = {
+      ...baseStyle,
+      atomRadius: 0,
+      objectStyles: setAtomOverrideProperty(
+        setAtomOverrideProperty(baseStyle.objectStyles, "Si-1", "opacity", 100),
+        "Si-1",
+        "radius",
+        1.25,
+      ),
+    };
+    const atomOverrideBounds = computeStructureProjectedBounds({
+      cameraPose,
+      componentOpacity: { atoms: 0, bonds: 0, polyhedra: 0, unitCell: 0 },
+      scene,
+      showAtoms: true,
+      showUnitCell: false,
+      style: atomOverrideStyle,
+    });
+    expect(atomOverrideBounds).not.toBeNull();
+    expect(atomOverrideBounds?.width).toBeCloseTo(2.5);
+    expect(atomOverrideBounds?.height).toBeCloseTo(2.5);
+
+    const bondOverrideStyle = {
+      ...baseStyle,
+      bondThickness: 0,
+      objectStyles: setBondOverrideProperty(
+        setBondOverrideProperty(baseStyle.objectStyles, "bond-0", "opacity", 100),
+        "bond-0",
+        "radius",
+        0.5,
+      ),
+    };
+    const bondOverrideBounds = computeStructureProjectedBounds({
+      cameraPose,
+      componentOpacity: { atoms: 0, bonds: 0, polyhedra: 0, unitCell: 0 },
+      scene,
+      showAtoms: false,
+      showUnitCell: false,
+      style: bondOverrideStyle,
+    });
+    expect(bondOverrideBounds).not.toBeNull();
+    expect(bondOverrideBounds?.width).toBeCloseTo(7);
+    expect(bondOverrideBounds?.height).toBeCloseTo(1);
+  });
+
+  test("synchronizes CameraHeadlight relative to camera quaternion and explicit target", () => {
+    const light = new DirectionalLight();
+    const targetObject = new Object3D();
+    const camera = new OrthographicCamera();
+    camera.position.set(1, 2, 13);
+    camera.quaternion.identity();
+
+    syncCameraHeadlight(
+      light,
+      targetObject,
+      camera,
+      new Vector3(0.5, 0.25, 0),
+      new Vector3(1, 2, 3),
+    );
+
+    expectVectorClose(
+      [targetObject.position.x, targetObject.position.y, targetObject.position.z],
+      [1, 2, 3],
+    );
+    expectVectorClose(
+      [light.position.x, light.position.y, light.position.z],
+      [1 + 5, 2 + 2.5, 13],
+    );
   });
 
   test("builds polyhedron geometry from returned hull atoms and faces", () => {

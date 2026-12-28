@@ -1,10 +1,13 @@
 import type { MaterialPresetLight, MaterialPresetProps } from "../model/materialPresets";
 import { CameraHeadlight } from "./CameraHeadlight";
+import type { VectorTuple } from "./viewMath";
 
 export function MaterialPresetLights({
+  headlightTarget,
   intensityScale = 1,
   lighting,
 }: {
+  headlightTarget?: VectorTuple;
   intensityScale?: number;
   lighting: MaterialPresetLight[];
 }) {
@@ -12,6 +15,7 @@ export function MaterialPresetLights({
     <>
       {lighting.map((light, index) => (
         <MaterialPresetLightRenderer
+          headlightTarget={headlightTarget}
           key={`${index}:${light.type}:${JSON.stringify(light.props)}`}
           intensityScale={intensityScale}
           light={light}
@@ -22,9 +26,11 @@ export function MaterialPresetLights({
 }
 
 function MaterialPresetLightRenderer({
+  headlightTarget,
   intensityScale,
   light,
 }: {
+  headlightTarget?: VectorTuple;
   intensityScale: number;
   light: MaterialPresetLight;
 }) {
@@ -55,6 +61,7 @@ function MaterialPresetLightRenderer({
       intensity={expectOptionalNumber(intensity, `${light.type}.props.intensity`)}
       intensityScale={intensityScale}
       offset={expectOptionalVectorTuple(offset, `${light.type}.props.offset`)}
+      target={headlightTarget}
     />
   );
 }

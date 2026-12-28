@@ -31,6 +31,20 @@ export function assertExportCanvasSize(width: number, height: number, label: str
   }
 }
 
+export async function awaitDocumentFontsReady(): Promise<void> {
+  if (typeof document === "undefined" || !document.fonts?.ready) {
+    return;
+  }
+  await document.fonts.ready;
+}
+
+export function exportAccessoryReferenceSize(dimensions: {
+  height: number;
+  width: number;
+}): number {
+  return Math.sqrt(Math.max(1, dimensions.width) * Math.max(1, dimensions.height));
+}
+
 export function rasterFormatForExportFormat(format: ExportFormat): RasterExportFileFormat {
   return format === "jpg" ? "jpg" : "png";
 }
@@ -80,11 +94,23 @@ export function hexColorToRgbComponents(color: string): [number, number, number]
 export function canvasToRasterBlob(
   canvas: HTMLCanvasElement,
   format: RasterExportFileFormat,
+  backgroundColor: string | null = null,
 ): Promise<Blob> {
-  return format === "jpg" ? canvasToJpgBlob(canvas) : canvasToPngBlob(canvas);
+  const outputCanvas = canvasWithRasterBackground(canvas, format, backgroundColor);
+  return format === "jpg"
+    ? encodeCanvasAsJpg(outputCanvas)
+    : canvasToPngBlob(outputCanvas);
 }
 
-export function downsampleCanvas(sourceCanvas: HTMLCanvasElement, width: number, height: number) {
+export function copyCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  return downsampleCanvas(sourceCanvas, sourceCanvas.width, sourceCanvas.height);
+}
+
+export function downsampleCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
   const outputCanvas = document.createElement("canvas");
   outputCanvas.width = width;
   outputCanvas.height = height;
@@ -112,21 +138,32 @@ export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-function canvasToJpgBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+function canvasWithRasterBackground(
+  canvas: HTMLCanvasElement,
+  format: RasterExportFileFormat,
+  backgroundColor: string | null,
+): HTMLCanvasElement {
+  if (backgroundColor === null && format === "png") {
+    return canvas;
+  }
+
   const outputCanvas = document.createElement("canvas");
   outputCanvas.width = canvas.width;
   outputCanvas.height = canvas.height;
   const context = outputCanvas.getContext("2d");
   if (!context) {
-    throw new Error("Could not prepare the exported JPG image.");
+    throw new Error("Could not prepare the raster export background.");
   }
 
-  context.fillStyle = EXPORT_BACKGROUND_COLORS.white;
+  context.fillStyle = backgroundColor ?? EXPORT_BACKGROUND_COLORS.white;
   context.fillRect(0, 0, outputCanvas.width, outputCanvas.height);
   context.drawImage(canvas, 0, 0);
+  return outputCanvas;
+}
 
+function encodeCanvasAsJpg(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    outputCanvas.toBlob(
+    canvas.toBlob(
       (blob) => {
         if (!blob) {
           reject(new Error("Could not encode the exported JPG image."));

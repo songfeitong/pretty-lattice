@@ -1,9 +1,9 @@
-import { createCameraPoseSnapshot } from "../scene/cameraPose";
 import {
   validateExportSettings,
   visibleSceneForComponents,
 } from "../model";
-import { encodeRasterPdf } from "./pdfTextExport";
+import type { RasterExportBounds } from "../scene/exportRenderer";
+import { encodeRasterTextPdf } from "./pdfTextExport";
 import { renderExportRaster } from "./structureRasterExport";
 import type {
   CreateFigureExportOptions,
@@ -11,19 +11,25 @@ import type {
 } from "./types";
 import { exportFileStem } from "./fileNames";
 
-export async function createStructureExportFile({
+export interface StructureExportResult {
+  contentBounds?: RasterExportBounds;
+  file: FigureExportFile;
+}
+
+export async function createStructureExportResult({
   bondVisibilityOverrides,
-  cameraOrientationRef,
+  cameraPose,
   componentOpacity,
   componentVisibility,
   fileName,
   lightStrength,
   scene,
   settings,
+  strictFonts,
   style,
   structureLineWidth,
   unitCellLineStyle,
-}: CreateFigureExportOptions): Promise<FigureExportFile> {
+}: CreateFigureExportOptions): Promise<StructureExportResult> {
   const validation = validateExportSettings(settings);
   if (!validation.valid) {
     throw new Error("Export settings are invalid.");
@@ -39,7 +45,6 @@ export async function createStructureExportFile({
     throw new Error("No structure is available to export.");
   }
 
-  const cameraPose = createCameraPoseSnapshot(cameraOrientationRef.current);
   const rasterImage = await renderExportRaster({
     cameraPose,
     componentOpacity,
@@ -54,15 +59,32 @@ export async function createStructureExportFile({
 
   if (settings.format === "pdf") {
     return {
-      blob: await encodeRasterPdf(rasterImage),
-      fileName: `${exportFileStem(fileName)}.pdf`,
-      format: "pdf",
+      contentBounds: rasterImage.contentBounds,
+      file: {
+        blob: await encodeRasterTextPdf(rasterImage, {
+          background: settings.background,
+          halo: false,
+          strictFonts,
+        }),
+        fileName: `${exportFileStem(fileName)}.pdf`,
+        format: "pdf",
+      },
     };
   }
 
   return {
-    blob: rasterImage.blob,
-    fileName: `${exportFileStem(fileName)}.${settings.format}`,
-    format: settings.format,
+    contentBounds: rasterImage.contentBounds,
+    file: {
+      blob: rasterImage.blob,
+      fileName: `${exportFileStem(fileName)}.${settings.format}`,
+      format: settings.format,
+    },
   };
+}
+
+export async function createStructureExportFile(
+  options: CreateFigureExportOptions,
+): Promise<FigureExportFile> {
+  const result = await createStructureExportResult(options);
+  return result.file;
 }

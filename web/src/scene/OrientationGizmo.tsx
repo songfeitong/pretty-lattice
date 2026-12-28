@@ -26,38 +26,43 @@ import type { CameraOrientationRef } from "./LatticeScene";
 import type { CameraPoseSnapshot } from "./cameraPose";
 import { CameraHeadlight } from "./CameraHeadlight";
 import {
+  ORIENTATION_GIZMO_BASE_CAMERA_ZOOM,
+  ORIENTATION_GIZMO_CAMERA_POSITION,
+  ORIENTATION_GIZMO_CONE_LENGTH,
+  ORIENTATION_GIZMO_CONE_RADIUS,
+  ORIENTATION_GIZMO_LABEL_DISTANCE,
+  ORIENTATION_GIZMO_LABEL_FONT_SIZE,
+  ORIENTATION_GIZMO_LABEL_SCALE,
+  ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE,
+  ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS,
+  ORIENTATION_GIZMO_SCALE,
+  ORIENTATION_GIZMO_SHAFT_LENGTH,
+  ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
   computeOrientationGizmoAxes,
   type OrientationGizmoAxisLabel,
   type OrientationGizmoAxisSpec,
+} from "./orientationGizmoMath";
+export {
+  ORIENTATION_GIZMO_CAMERA_POSITION,
+  ORIENTATION_GIZMO_LABEL_DISTANCE,
+  ORIENTATION_GIZMO_SCALE,
+  ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
 } from "./orientationGizmoMath";
 import { pickOrientationGizmoAxis } from "./orientationGizmoHitTesting";
 import { PREVIEW_AMBIENT_LIGHT_INTENSITY } from "./renderAppearance";
 import { INTERACTIVE_RENDERER_PARAMETERS } from "./rendererParameters";
 import type { VectorTuple } from "./viewMath";
 
-export const ORIENTATION_GIZMO_CAMERA_POSITION: VectorTuple = [0, 0, 5];
-const BASE_CAMERA_ZOOM = 53;
-const BASE_INNER_CANVAS_SIZE = 588;
-export const ORIENTATION_GIZMO_CONE_LENGTH = 0.24;
-export const ORIENTATION_GIZMO_CONE_RADIUS = 0.13;
-export const ORIENTATION_GIZMO_SCALE = 1.36;
+const BASE_CAMERA_ZOOM = ORIENTATION_GIZMO_BASE_CAMERA_ZOOM;
 const GIZMO_CANVAS_SCALE = 2.4;
 const AXIS_HIT_RADIUS_PX = 18;
-export const ORIENTATION_GIZMO_LABEL_DISTANCE = 1.3;
 const LABEL_HIT_RADIUS_PX = 24;
-export const ORIENTATION_GIZMO_LABEL_SCALE = 0.38;
 const LABEL_FILL_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabel;
 const LABEL_HALO_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabelHalo;
 const LABEL_HOVER_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabelHover;
-export const ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE = 256;
-export const ORIENTATION_GIZMO_LABEL_FONT_SIZE = 152;
 const LABEL_OUTLINE_WIDTH = 16.5;
 const LABEL_VERTICAL_NUDGE = 1;
-export const ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS = 0.13;
-export const ORIENTATION_GIZMO_SHAFT_LENGTH = 0.82;
 const SHAFT_RADIUS = 0.055;
-export const ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL =
-  BASE_CAMERA_ZOOM / BASE_INNER_CANVAS_SIZE;
 const Y_AXIS = new Vector3(0, 1, 0);
 
 export function OrientationGizmo({

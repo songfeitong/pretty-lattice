@@ -143,7 +143,7 @@ export function useFigureExportController({
       const settingsForExport = prepareExportSettings();
       const exportFiles = await createFigureExportFiles({
         bondVisibilityOverrides,
-        cameraOrientationRef,
+        cameraPose: createCameraPoseSnapshot(cameraOrientationRef.current),
         componentOpacity,
         componentVisibility,
         fileName: selectedFileName,

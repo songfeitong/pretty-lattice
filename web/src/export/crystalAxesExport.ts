@@ -1,6 +1,9 @@
 import type { SceneSpec } from "../api/scene";
 import type { CameraPoseSnapshot } from "../scene/cameraPose";
-import type { RasterExportImage } from "../scene/exportRenderer";
+import type {
+  RasterExportCanvas,
+  RasterExportImage,
+} from "../scene/exportRenderer";
 import type {
   ExportBackground,
   ExportFormat,
@@ -26,6 +29,7 @@ export async function createCrystalAxesExportFile({
   scene,
   showCrystalAxisLabels,
   size,
+  strictFonts,
   supersampling,
 }: {
   background: ExportBackground;
@@ -35,6 +39,7 @@ export async function createCrystalAxesExportFile({
   scene: SceneSpec;
   showCrystalAxisLabels: boolean;
   size: number;
+  strictFonts?: boolean;
   supersampling: ExportSupersampling;
 }): Promise<FigureExportFile> {
   const rasterImage = await renderCrystalAxesForExport({
@@ -49,7 +54,11 @@ export async function createCrystalAxesExportFile({
 
   if (format === "pdf") {
     return {
-      blob: await encodeRasterTextPdf(rasterImage, { background, halo: false }),
+      blob: await encodeRasterTextPdf(rasterImage, {
+        background,
+        halo: false,
+        strictFonts,
+      }),
       fileName,
       format,
     };
@@ -60,6 +69,38 @@ export async function createCrystalAxesExportFile({
     fileName,
     format,
   };
+}
+
+export async function renderCrystalAxesCanvasForExport({
+  background,
+  cameraPose,
+  format,
+  scene,
+  showCrystalAxisLabels,
+  size,
+  supersampling,
+}: {
+  background: ExportBackground;
+  cameraPose: CameraPoseSnapshot;
+  format: ExportFormat;
+  scene: SceneSpec;
+  showCrystalAxisLabels: boolean;
+  size: number;
+  supersampling: ExportSupersampling;
+}): Promise<RasterExportCanvas> {
+  const { renderCrystalAxesRasterCanvas } = await import("../scene/exportRenderer");
+  return renderCrystalAxesRasterCanvas({
+    cameraPose,
+    cellVectors: scene.cell.vectors,
+    includeLabelTextItems: format === "pdf" && showCrystalAxisLabels,
+    labelColor: exportTextColor(background),
+    labelHaloColor: CRYSTAL_AXIS_LABEL_HALO_COLOR,
+    showLabelHalo:
+      format !== "pdf" && background !== "black" && showCrystalAxisLabels,
+    showLabels: format !== "pdf" && showCrystalAxisLabels,
+    size,
+    supersampling,
+  });
 }
 
 export async function renderCrystalAxesForExport({
@@ -88,7 +129,8 @@ export async function renderCrystalAxesForExport({
     includeLabelTextItems: format === "pdf" && showCrystalAxisLabels,
     labelColor: exportTextColor(background),
     labelHaloColor: CRYSTAL_AXIS_LABEL_HALO_COLOR,
-    showLabelHalo: format !== "pdf" && background !== "black" && showCrystalAxisLabels,
+    showLabelHalo:
+      format !== "pdf" && background !== "black" && showCrystalAxisLabels,
     showLabels: format !== "pdf" && showCrystalAxisLabels,
     size,
     supersampling,
@@ -96,7 +138,7 @@ export async function renderCrystalAxesForExport({
 }
 
 export function crystalAxisExportSize(
-  settings: ExportSettingsState,
+  _settings: ExportSettingsState,
   referenceSize: number,
 ): number {
   return Math.round(referenceSize * CRYSTAL_AXIS_EXPORT_SIZE_RATIO);

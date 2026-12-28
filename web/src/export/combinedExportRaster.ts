@@ -2,6 +2,7 @@ import type { SceneSpec } from "../api/scene";
 import type { CameraPoseSnapshot } from "../scene/cameraPose";
 import type {
   RasterExportBounds,
+  RasterExportCanvas,
   RasterExportImage,
   RasterExportTextItem,
 } from "../scene/exportRenderer";
@@ -15,13 +16,15 @@ import type {
 } from "../model";
 import {
   baseColorSchemeForStyle,
+  deriveElementLegendEntries,
   elementColorOverridesForStyle,
 } from "../model";
-import { deriveElementLegendEntries } from "../app/elementLegend";
 import {
+  assertExportCanvasSize,
   canvasToPngBlob,
   canvasToRasterBlob,
-  exportTextColor,
+  exportAccessoryReferenceSize,
+  exportBackgroundColor,
   fillCanvasBackground,
   rasterFormatForExportFormat,
 } from "./rasterCanvas";
@@ -29,19 +32,25 @@ import {
   legendExportStyle,
   renderLegendCanvas,
 } from "./legendExport";
-import { renderExportRaster } from "./structureRasterExport";
+import { renderExportCanvas } from "./structureRasterExport";
 import {
-  CRYSTAL_AXIS_LABEL_HALO_COLOR,
   crystalAxisExportSize,
+  renderCrystalAxesCanvasForExport,
 } from "./crystalAxesExport";
 
 const EXPORT_ACCESSORY_PADDING_RATIO = 0.08;
 
-interface CombinedExportRasterOptions {
+export interface CombinedExportLayerRenderers {
+  renderCrystalAxesCanvas?: typeof renderCrystalAxesCanvasForExport;
+  renderStructureCanvas?: typeof renderExportCanvas;
+}
+
+export interface CombinedExportRasterOptions {
   cameraPose: CameraPoseSnapshot;
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;
   lightStrength: number;
+  renderers?: CombinedExportLayerRenderers;
   scene: SceneSpec;
   settings: ExportSettingsState;
   showCrystalAxisLabels: boolean;
@@ -51,9 +60,18 @@ interface CombinedExportRasterOptions {
   visibleScene: SceneSpec | null;
 }
 
-interface CombinedExportLayer {
-  image: RasterExportImage;
+export interface CombinedExportLayer {
+  canvas: HTMLCanvasElement;
+  height: number;
   textItems: RasterExportTextItem[];
+  width: number;
+  x: number;
+  y: number;
+}
+
+export interface CombinedLayerRect {
+  height: number;
+  width: number;
   x: number;
   y: number;
 }
@@ -63,6 +81,7 @@ export async function renderCombinedExportRaster({
   componentOpacity,
   componentVisibility,
   lightStrength,
+  renderers,
   scene,
   settings,
   showCrystalAxisLabels,
@@ -71,15 +90,21 @@ export async function renderCombinedExportRaster({
   unitCellLineStyle,
   visibleScene,
 }: CombinedExportRasterOptions): Promise<RasterExportImage> {
+  const renderStructureLayer = renderers?.renderStructureCanvas ?? renderExportCanvas;
+  const renderCrystalAxesLayer =
+    renderers?.renderCrystalAxesCanvas ?? renderCrystalAxesCanvasForExport;
   const layers: CombinedExportLayer[] = [];
-  let structureBounds: RasterExportBounds = fullLayerBounds(settings.width, settings.height);
+  let structureBounds: RasterExportBounds = fullLayerBounds(
+    settings.width,
+    settings.height,
+  );
 
   if (settings.components.structure) {
     if (!visibleScene) {
       throw new Error("No structure is available to export.");
     }
 
-    const structureImage = await renderExportRaster({
+    const structureCanvas: RasterExportCanvas = await renderStructureLayer({
       cameraPose,
       componentOpacity,
       componentVisibility,
@@ -90,24 +115,32 @@ export async function renderCombinedExportRaster({
       unitCellLineStyle,
       visibleScene,
     });
-    structureBounds = structureImage.contentBounds ?? structureBounds;
+    structureBounds = structureCanvas.contentBounds ?? structureBounds;
     layers.push({
-      image: structureImage,
+      canvas: structureCanvas.canvas,
+      height: structureCanvas.height,
       textItems: [],
+      width: structureCanvas.width,
       x: 0,
       y: 0,
     });
   }
 
-  const accessoryReferenceSize = exportAccessoryReferenceSizeFromBounds(structureBounds);
-  const accessoryPadding = Math.round(accessoryReferenceSize * EXPORT_ACCESSORY_PADDING_RATIO);
+  const accessoryReferenceSize = exportAccessoryReferenceSize(structureBounds);
+  const accessoryPadding = Math.round(
+    accessoryReferenceSize * EXPORT_ACCESSORY_PADDING_RATIO,
+  );
 
   if (settings.components.legend) {
     const colorScheme = baseColorSchemeForStyle(style);
     const elementColorOverrides = elementColorOverridesForStyle(scene.atoms, style);
-    const renderedLegend = renderLegendCanvas({
+    const renderedLegend = await renderLegendCanvas({
       background: "transparent",
-      entries: deriveElementLegendEntries(scene, colorScheme, elementColorOverrides),
+      entries: deriveElementLegendEntries(
+        visibleScene,
+        colorScheme,
+        elementColorOverrides,
+      ),
       includeText: settings.format !== "pdf",
       layout: settings.legendLayout,
       style: legendExportStyle(settings, accessoryReferenceSize),
@@ -122,50 +155,44 @@ export async function renderCombinedExportRaster({
       accessoryPadding,
     );
     layers.push({
-      image: {
-        blob: await canvasToPngBlob(renderedLegend.canvas),
-        height: renderedLegend.canvas.height,
-        width: renderedLegend.canvas.width,
-      },
+      canvas: renderedLegend.canvas,
+      height: renderedLegend.canvas.height,
       textItems: settings.format === "pdf" ? renderedLegend.textItems : [],
+      width: renderedLegend.canvas.width,
       x: position.x,
       y: position.y,
     });
   }
 
   if (settings.components.crystalAxes) {
-    const { renderCrystalAxesRasterImage } = await import("../scene/exportRenderer");
-    const crystalAxesImage = await renderCrystalAxesRasterImage({
-      backgroundColor: null,
+    const crystalAxesCanvas = await renderCrystalAxesLayer({
+      background: settings.background,
       cameraPose,
-      cellVectors: scene.cell.vectors,
-      imageFormat: "png",
-      includeLabelTextItems: settings.format === "pdf" && showCrystalAxisLabels,
-      labelColor: exportTextColor(settings.background),
-      labelHaloColor: CRYSTAL_AXIS_LABEL_HALO_COLOR,
-      showLabelHalo:
-        settings.format !== "pdf" &&
-        settings.background !== "black" &&
-        showCrystalAxisLabels,
-      showLabels: settings.format !== "pdf" && showCrystalAxisLabels,
+      format: settings.format,
+      scene,
+      showCrystalAxisLabels,
       size: crystalAxisExportSize(settings, accessoryReferenceSize),
       supersampling: settings.supersampling,
     });
     const position = combinedCrystalAxesPosition(
       structureBounds,
-      crystalAxesImage.width,
-      crystalAxesImage.height,
+      crystalAxesCanvas.width,
+      crystalAxesCanvas.height,
       accessoryPadding,
     );
     layers.push({
-      image: crystalAxesImage,
-      textItems: settings.format === "pdf" ? crystalAxesImage.textItems ?? [] : [],
+      canvas: crystalAxesCanvas.canvas,
+      height: crystalAxesCanvas.height,
+      textItems:
+        settings.format === "pdf" ? (crystalAxesCanvas.textItems ?? []) : [],
+      width: crystalAxesCanvas.width,
       x: position.x,
       y: position.y,
     });
   }
 
   const outputBounds = combinedLayerBounds(layers, settings.width, settings.height);
+  assertExportCanvasSize(outputBounds.width, outputBounds.height, "combined");
   const canvas = document.createElement("canvas");
   canvas.width = outputBounds.width;
   canvas.height = outputBounds.height;
@@ -174,31 +201,38 @@ export async function renderCombinedExportRaster({
     throw new Error("Could not prepare the combined export canvas.");
   }
 
-  fillCanvasBackground(context, outputBounds.width, outputBounds.height, settings.background);
+  fillCanvasBackground(
+    context,
+    outputBounds.width,
+    outputBounds.height,
+    settings.background,
+  );
   const textItems: RasterExportTextItem[] = [];
   const shiftX = -outputBounds.minX;
   const shiftY = -outputBounds.minY;
   for (const layer of layers) {
     const x = layer.x + shiftX;
     const y = layer.y + shiftY;
-    await drawRasterExportImage(context, layer.image, x, y);
+    context.drawImage(layer.canvas, x, y, layer.width, layer.height);
     textItems.push(...offsetTextItems(layer.textItems, x, y));
   }
 
   const blob =
     settings.format === "pdf"
       ? await canvasToPngBlob(canvas)
-      : await canvasToRasterBlob(canvas, rasterFormatForExportFormat(settings.format));
+      : await canvasToRasterBlob(
+          canvas,
+          rasterFormatForExportFormat(settings.format),
+          settings.format === "jpg"
+            ? exportBackgroundColor(settings.background)
+            : null,
+        );
   return {
     blob,
     height: outputBounds.height,
     textItems,
     width: outputBounds.width,
   };
-}
-
-function exportAccessoryReferenceSizeFromBounds(bounds: RasterExportBounds): number {
-  return Math.sqrt(bounds.width * bounds.height);
 }
 
 function combinedLegendPosition(
@@ -247,14 +281,14 @@ function fullLayerBounds(width: number, height: number): RasterExportBounds {
 }
 
 export function combinedLayerBounds(
-  layers: CombinedExportLayer[],
+  layers: CombinedLayerRect[],
   baseWidth: number,
   baseHeight: number,
 ) {
   const bounds = layers.reduce(
     (current, layer) => ({
-      maxX: Math.max(current.maxX, layer.x + layer.image.width),
-      maxY: Math.max(current.maxY, layer.y + layer.image.height),
+      maxX: Math.max(current.maxX, layer.x + layer.width),
+      maxY: Math.max(current.maxY, layer.y + layer.height),
       minX: Math.min(current.minX, layer.x),
       minY: Math.min(current.minY, layer.y),
     }),
@@ -289,18 +323,4 @@ export function offsetTextItems(
     x: item.x + offsetX,
     y: item.y + offsetY,
   }));
-}
-
-async function drawRasterExportImage(
-  context: CanvasRenderingContext2D,
-  image: RasterExportImage,
-  x: number,
-  y: number,
-) {
-  const bitmap = await createImageBitmap(image.blob);
-  try {
-    context.drawImage(bitmap, x, y, image.width, image.height);
-  } finally {
-    bitmap.close();
-  }
 }

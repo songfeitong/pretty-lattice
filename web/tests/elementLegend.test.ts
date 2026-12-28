@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { SceneSpec } from "../src/api/scene";
-import { deriveElementLegendEntries } from "../src/app/elementLegend";
+import { deriveElementLegendEntries } from "../src/model/elementLegend";
 
 describe("deriveElementLegendEntries", () => {
   test("keeps unique elements in first-seen order", () => {

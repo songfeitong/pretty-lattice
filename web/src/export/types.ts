@@ -1,5 +1,5 @@
 import type { SceneSpec } from "../api/scene";
-import type { CameraOrientationRef } from "../scene/LatticeScene";
+import type { CameraPoseSnapshot } from "../scene/cameraPose";
 import type {
   ComponentOpacityState,
   ComponentVisibilityState,
@@ -13,7 +13,7 @@ import type {
 
 export interface CreateFigureExportOptions {
   bondVisibilityOverrides: BondVisibilityOverrides;
-  cameraOrientationRef: CameraOrientationRef;
+  cameraPose: CameraPoseSnapshot;
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;
   fileName: string | null;
@@ -21,6 +21,7 @@ export interface CreateFigureExportOptions {
   scene: SceneSpec;
   settings: ExportSettingsState;
   showCrystalAxisLabels: boolean;
+  strictFonts?: boolean;
   style: StyleState;
   structureLineWidth: StructureLineWidthState;
   unitCellLineStyle: UnitCellLineStyle;

@@ -1,15 +1,17 @@
 import type {
+  ElementLegendEntry,
   ExportBackground,
   ExportFormat,
   ExportSettingsState,
 } from "../model";
 import type { RasterExportTextItem } from "../scene/exportRenderer";
-import type { ElementLegendEntry } from "../app/elementLegend";
 import {
   assertExportCanvasSize,
+  awaitDocumentFontsReady,
   canvasToPngBlob,
   canvasToRasterBlob,
   downsampleCanvas,
+  exportBackgroundColor,
   exportTextColor,
   fillCanvasBackground,
   rasterFormatForExportFormat,
@@ -37,6 +39,7 @@ export async function createLegendExportFile({
   fileName,
   format,
   layout,
+  strictFonts,
   style,
   supersampling,
 }: {
@@ -45,10 +48,11 @@ export async function createLegendExportFile({
   fileName: string;
   format: ExportFormat;
   layout: "horizontal" | "vertical";
+  strictFonts?: boolean;
   style: LegendExportStyle;
   supersampling: number;
 }): Promise<FigureExportFile> {
-  const renderedLegend = renderLegendCanvas({
+  const renderedLegend = await renderLegendCanvas({
     background,
     entries,
     includeText: format !== "pdf",
@@ -66,7 +70,7 @@ export async function createLegendExportFile({
           textItems: renderedLegend.textItems,
           width: renderedLegend.canvas.width,
         },
-        { background, halo: false },
+        { background, halo: false, strictFonts },
       ),
       fileName,
       format,
@@ -74,13 +78,17 @@ export async function createLegendExportFile({
   }
 
   return {
-    blob: await canvasToRasterBlob(renderedLegend.canvas, rasterFormatForExportFormat(format)),
+    blob: await canvasToRasterBlob(
+      renderedLegend.canvas,
+      rasterFormatForExportFormat(format),
+      exportBackgroundColor(background),
+    ),
     fileName,
     format,
   };
 }
 
-export function renderLegendCanvas({
+export async function renderLegendCanvas({
   background,
   entries,
   includeText,
@@ -96,7 +104,9 @@ export function renderLegendCanvas({
   style: LegendExportStyle;
   supersampling: number;
   textBackground?: ExportBackground;
-}): { canvas: HTMLCanvasElement; textItems: RasterExportTextItem[] } {
+}): Promise<{ canvas: HTMLCanvasElement; textItems: RasterExportTextItem[] }> {
+  await awaitDocumentFontsReady();
+
   const metrics = measureLegend(entries, layout, style);
   const outputWidth = Math.max(1, metrics.width);
   const outputHeight = Math.max(1, metrics.height);
@@ -138,7 +148,10 @@ export function renderLegendCanvas({
   }
 
   return {
-    canvas: supersampling === 1 ? canvas : downsampleCanvas(canvas, outputWidth, outputHeight),
+    canvas:
+      supersampling === 1
+        ? canvas
+        : downsampleCanvas(canvas, outputWidth, outputHeight),
     textItems,
   };
 }

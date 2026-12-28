@@ -7,9 +7,10 @@ import {
   resolveAtomOpacityForStyle,
   resolveAtomRadiusForStyle,
   resolveBondOpacityForStyle,
-  resolveBondRadiusForStyle,
 } from "../model/objectStyles";
+import { resolveEffectiveBondRadius } from "./BondRenderItems";
 import type { CameraPoseSnapshot } from "./cameraPose";
+import { isRenderableItem } from "./renderItemPolicy";
 import {
   BOND_RADIUS,
   cellCorners,
@@ -156,59 +157,62 @@ export function computeStructureProjectedBounds({
   );
   const bounds = createBoundsAccumulator();
 
-  if (showUnitCell && componentOpacity.unitCell > 0) {
+  if (showUnitCell && isRenderableItem({ opacity: componentOpacity.unitCell })) {
     for (const corner of cellCorners(scene.cell.vectors)) {
       bounds.includePoint(projector.projectPoint(corner));
     }
   }
 
-  if (showAtoms && componentOpacity.atoms > 0 && style.atomRadius > 0) {
+  if (showAtoms) {
     for (const atom of scene.atoms) {
-      if (
+      const opacity =
         resolveAtomOpacityForStyle(
           atom,
           style.objectStyles,
           componentOpacity.atoms,
-        ) === 0
-      ) {
+        ) / 100;
+      if (!isRenderableItem({ opacity })) {
         continue;
       }
-      bounds.includePoint(
-        projector.projectPoint(atom.position),
-        resolveAtomRadiusForStyle(atom, style),
-      );
+      const radius = resolveAtomRadiusForStyle(atom, style);
+      if (!Number.isFinite(radius) || radius <= 0) {
+        continue;
+      }
+      bounds.includePoint(projector.projectPoint(atom.position), radius);
     }
   }
 
-  if (componentOpacity.bonds > 0 && style.bondThickness > 0) {
-    const baseRadius = BOND_RADIUS * (style.bondThickness / 100);
-    for (const bond of scene.bonds) {
-      if (
-        resolveBondOpacityForStyle(
-          bond,
-          style.objectStyles,
-          componentOpacity.bonds,
-        ) === 0
-      ) {
-        continue;
-      }
-      const startAtom = scene.atoms[bond.startAtomIndex];
-      const endAtom = scene.atoms[bond.endAtomIndex];
-      if (!startAtom || !endAtom) {
-        continue;
-      }
-
-      const radius = resolveBondRadiusForStyle(
+  const baseBondRadius = BOND_RADIUS * (style.bondThickness / 100);
+  for (const bond of scene.bonds) {
+    const opacity =
+      resolveBondOpacityForStyle(
         bond,
         style.objectStyles,
-        baseRadius,
-      );
-      bounds.includePoint(projector.projectPoint(startAtom.position), radius);
-      bounds.includePoint(projector.projectPoint(endAtom.position), radius);
+        componentOpacity.bonds,
+      ) / 100;
+    if (!isRenderableItem({ opacity })) {
+      continue;
     }
+    const radius = resolveEffectiveBondRadius(
+      bond,
+      style.objectStyles,
+      baseBondRadius,
+    );
+    if (!Number.isFinite(radius) || radius <= 0) {
+      continue;
+    }
+
+    const startAtom = scene.atoms[bond.startAtomIndex];
+    const endAtom = scene.atoms[bond.endAtomIndex];
+    if (!startAtom || !endAtom) {
+      continue;
+    }
+
+    bounds.includePoint(projector.projectPoint(startAtom.position), radius);
+    bounds.includePoint(projector.projectPoint(endAtom.position), radius);
   }
 
-  if (componentOpacity.polyhedra > 0) {
+  if (isRenderableItem({ opacity: componentOpacity.polyhedra })) {
     for (const polyhedron of scene.polyhedra) {
       if (polyhedron.faces.length === 0) {
         continue;

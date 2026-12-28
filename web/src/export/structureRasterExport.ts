@@ -1,6 +1,9 @@
 import type { SceneSpec } from "../api/scene";
 import type { CameraPoseSnapshot } from "../scene/cameraPose";
-import type { RasterExportImage } from "../scene/exportRenderer";
+import type {
+  RasterExportCanvas,
+  RasterExportImage,
+} from "../scene/exportRenderer";
 import type {
   ComponentOpacityState,
   ComponentVisibilityState,
@@ -16,17 +19,7 @@ import {
 
 const DARK_BACKGROUND_UNIT_CELL_LINE_COLOR = "#bbbbbb";
 
-export async function renderExportRaster({
-  cameraPose,
-  componentOpacity,
-  componentVisibility,
-  lightStrength,
-  settings,
-  style,
-  structureLineWidth,
-  unitCellLineStyle,
-  visibleScene,
-}: {
+export interface RenderExportStructureOptions {
   cameraPose: CameraPoseSnapshot;
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;
@@ -36,15 +29,26 @@ export async function renderExportRaster({
   structureLineWidth: StructureLineWidthState;
   unitCellLineStyle: UnitCellLineStyle;
   visibleScene: SceneSpec;
-}): Promise<RasterExportImage> {
-  const { renderStructureRasterImage } = await import("../scene/exportRenderer");
+}
 
-  return renderStructureRasterImage({
+export async function renderExportCanvas({
+  cameraPose,
+  componentOpacity,
+  componentVisibility,
+  lightStrength,
+  settings,
+  style,
+  structureLineWidth,
+  unitCellLineStyle,
+  visibleScene,
+}: RenderExportStructureOptions): Promise<RasterExportCanvas> {
+  const { renderStructureRasterCanvas } = await import("../scene/exportRenderer");
+
+  return renderStructureRasterCanvas({
     backgroundColor: exportBackgroundColor(settings.background),
     cameraPose,
     componentOpacity,
     height: settings.height,
-    imageFormat: rasterFormatForExportFormat(settings.format),
     lightStrength,
     meshQuality: settings.meshQuality,
     scene: visibleScene,
@@ -57,5 +61,33 @@ export async function renderExportRaster({
       settings.background === "black" ? DARK_BACKGROUND_UNIT_CELL_LINE_COLOR : undefined,
     unitCellLineStyle,
     width: settings.width,
+  });
+}
+
+export async function renderExportRaster(
+  options: RenderExportStructureOptions,
+): Promise<RasterExportImage> {
+  const { renderStructureRasterImage } = await import("../scene/exportRenderer");
+
+  return renderStructureRasterImage({
+    backgroundColor: exportBackgroundColor(options.settings.background),
+    cameraPose: options.cameraPose,
+    componentOpacity: options.componentOpacity,
+    height: options.settings.height,
+    imageFormat: rasterFormatForExportFormat(options.settings.format),
+    lightStrength: options.lightStrength,
+    meshQuality: options.settings.meshQuality,
+    scene: options.visibleScene,
+    showAtoms: options.componentVisibility.atoms,
+    showUnitCell: options.componentVisibility.unitCell,
+    style: options.style,
+    structureLineWidth: options.structureLineWidth,
+    supersampling: options.settings.supersampling,
+    unitCellLineColor:
+      options.settings.background === "black"
+        ? DARK_BACKGROUND_UNIT_CELL_LINE_COLOR
+        : undefined,
+    unitCellLineStyle: options.unitCellLineStyle,
+    width: options.settings.width,
   });
 }

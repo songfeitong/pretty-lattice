@@ -1,4 +1,3 @@
-import { createCameraPoseSnapshot } from "../scene/cameraPose";
 import { visibleSceneForComponents } from "../model";
 import { encodeRasterTextPdf } from "./pdfTextExport";
 import { renderCombinedExportRaster } from "./combinedExportRaster";
@@ -10,7 +9,7 @@ import { exportFileStem } from "./fileNames";
 
 export async function createCombinedExportFile({
   bondVisibilityOverrides,
-  cameraOrientationRef,
+  cameraPose,
   componentOpacity,
   componentVisibility,
   fileName,
@@ -18,6 +17,7 @@ export async function createCombinedExportFile({
   scene,
   settings,
   showCrystalAxisLabels,
+  strictFonts,
   style,
   structureLineWidth,
   unitCellLineStyle,
@@ -28,7 +28,6 @@ export async function createCombinedExportFile({
     style.objectStyles,
     bondVisibilityOverrides,
   );
-  const cameraPose = createCameraPoseSnapshot(cameraOrientationRef.current);
   const rasterImage = await renderCombinedExportRaster({
     cameraPose,
     componentOpacity,
@@ -48,6 +47,7 @@ export async function createCombinedExportFile({
       blob: await encodeRasterTextPdf(rasterImage, {
         background: settings.background,
         halo: false,
+        strictFonts,
       }),
       fileName: `${exportFileStem(fileName)}.pdf`,
       format: "pdf",

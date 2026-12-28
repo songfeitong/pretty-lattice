@@ -1,8 +1,15 @@
-import { createRoot, type RootState } from "@react-three/fiber";
-import { useLayoutEffect } from "react";
-import { Quaternion, Vector3 } from "three";
+import { createRoot, type ReconcilerRoot, type RootState } from "@react-three/fiber";
+import { type ReactNode, useLayoutEffect } from "react";
+import { OrthographicCamera, Quaternion, Vector3 } from "three";
 
 import type { SceneSpec } from "../api/scene";
+import {
+  assertExportCanvasSize,
+  awaitDocumentFontsReady,
+  canvasToRasterBlob,
+  copyCanvas,
+  downsampleCanvas,
+} from "../export/rasterCanvas";
 import type {
   ComponentOpacityState,
   ExportMeshQuality,
@@ -11,34 +18,53 @@ import type {
   StructureLineWidthState,
   UnitCellLineStyle,
 } from "../model";
-import type { CameraPoseSnapshot } from "./cameraPose";
 import {
-  EXPORT_SCENE_MESH_DETAIL_PRESETS,
-} from "./StructureSceneObjects";
+  applyCameraPoseSnapshot,
+  type CameraPoseSnapshot,
+} from "./cameraPose";
+import { EXPORT_SCENE_MESH_DETAIL_PRESETS } from "./StructureSceneObjects";
 import { ExportSceneContent } from "./ExportSceneContent";
 import { CameraHeadlight } from "./CameraHeadlight";
 import { MaterialPresetLights } from "./MaterialPresetLights";
 import { computeSceneLayout } from "./sceneLayout";
-import { computeStructureExportFramePlan, type StructureExportFramePlan } from "./exportFrame";
+import {
+  applyOrthographicExportFrame,
+  computeStructureExportFramePlan,
+  type StructureExportFramePlan,
+} from "./exportFrame";
 import {
   resolveStructureMaterialFamiliesForStyle,
   resolveStructureMaterialFamilyForStyle,
 } from "./materialPresetResolver";
+import { PREVIEW_AMBIENT_LIGHT_INTENSITY } from "./renderAppearance";
 import { EXPORT_RENDERER_PARAMETERS } from "./rendererParameters";
+import { StaticOrientationGizmoScene } from "./OrientationGizmo";
 import {
   ORIENTATION_GIZMO_CAMERA_POSITION,
+  ORIENTATION_GIZMO_CONE_LENGTH,
+  ORIENTATION_GIZMO_CONE_RADIUS,
   ORIENTATION_GIZMO_LABEL_DISTANCE,
+  ORIENTATION_GIZMO_LABEL_FONT_SIZE,
+  ORIENTATION_GIZMO_LABEL_SCALE,
+  ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE,
+  ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS,
   ORIENTATION_GIZMO_SCALE,
+  ORIENTATION_GIZMO_SHAFT_LENGTH,
   ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
-  StaticOrientationGizmoScene,
-} from "./OrientationGizmo";
-import {
   computeOrientationGizmoAxes,
   type OrientationGizmoAxisSpec,
 } from "./orientationGizmoMath";
 
 export const STRUCTURE_LINE_WIDTH_REFERENCE_RATIO = 0.001;
 export const STRUCTURE_LINE_WIDTH_MIN_PIXELS = 1;
+
+export interface RasterExportCanvas {
+  canvas: HTMLCanvasElement;
+  contentBounds?: RasterExportBounds;
+  height: number;
+  textItems?: RasterExportTextItem[];
+  width: number;
+}
 
 export interface RasterExportImage {
   blob: Blob;
@@ -68,12 +94,11 @@ export interface RasterExportTextItem {
   y: number;
 }
 
-export interface RenderStructureRasterOptions {
+export interface RenderStructureCanvasOptions {
   backgroundColor: string | null;
   cameraPose: CameraPoseSnapshot;
   componentOpacity: ComponentOpacityState;
   height: number;
-  imageFormat: RasterExportImageFormat;
   lightStrength: number;
   meshQuality: ExportMeshQuality;
   scene: SceneSpec;
@@ -87,12 +112,14 @@ export interface RenderStructureRasterOptions {
   width: number;
 }
 
-export interface RenderCrystalAxesRasterOptions {
-  backgroundColor: string | null;
+export interface RenderStructureRasterOptions extends RenderStructureCanvasOptions {
+  imageFormat: RasterExportImageFormat;
+}
+
+export interface RenderCrystalAxesCanvasOptions {
   cameraPose: CameraPoseSnapshot;
   cellVectors: SceneSpec["cell"]["vectors"];
   cropPaddingRatio?: number;
-  imageFormat: RasterExportImageFormat;
   includeLabelTextItems?: boolean;
   labelColor?: string;
   labelHaloColor?: string;
@@ -102,12 +129,101 @@ export interface RenderCrystalAxesRasterOptions {
   supersampling: ExportSupersampling;
 }
 
-export async function renderStructureRasterImage({
+export interface RenderCrystalAxesRasterOptions extends RenderCrystalAxesCanvasOptions {
+  backgroundColor: string | null;
+  imageFormat: RasterExportImageFormat;
+}
+
+interface PooledOffscreenExportRenderer {
+  canvas: HTMLCanvasElement;
+  onContextLost: () => void;
+  root: ReconcilerRoot<HTMLCanvasElement>;
+  rootState: RootState | null;
+}
+
+let pooledOffscreenRenderer: PooledOffscreenExportRenderer | null = null;
+let offscreenRenderQueue: Promise<void> = Promise.resolve();
+let offscreenRenderNonce = 0;
+
+function enqueueOffscreenRender<T>(task: () => Promise<T>): Promise<T> {
+  const result = offscreenRenderQueue.then(task, task);
+  offscreenRenderQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+function getOrCreatePooledOffscreenRenderer(): PooledOffscreenExportRenderer {
+  if (pooledOffscreenRenderer) {
+    return pooledOffscreenRenderer;
+  }
+
+  const canvas = document.createElement("canvas");
+  const root = createRoot(canvas);
+  const pooled: PooledOffscreenExportRenderer = {
+    canvas,
+    onContextLost: () => {
+      if (pooledOffscreenRenderer === pooled) {
+        pooledOffscreenRenderer = null;
+      }
+    },
+    root,
+    rootState: null,
+  };
+  canvas.addEventListener("webglcontextlost", pooled.onContextLost);
+  pooledOffscreenRenderer = pooled;
+  return pooled;
+}
+
+async function renderIntoPooledRoot(
+  pooled: PooledOffscreenExportRenderer,
+  element: ReactNode,
+): Promise<RootState> {
+  const nonce = ++offscreenRenderNonce;
+  let resolveReady: (() => void) | null = null;
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve;
+  });
+
+  const store = pooled.root.render(
+    <>
+      {element}
+      <RenderReady key={nonce} onReady={() => resolveReady?.()} />
+    </>,
+  );
+
+  await ready;
+  return pooled.rootState ?? store.getState();
+}
+
+export async function disposeOffscreenExportRenderer(): Promise<void> {
+  await enqueueOffscreenRender(async () => {
+    const pooled = pooledOffscreenRenderer;
+    pooledOffscreenRenderer = null;
+    if (!pooled) {
+      return;
+    }
+
+    pooled.canvas.removeEventListener("webglcontextlost", pooled.onContextLost);
+    const gl = pooled.rootState?.gl;
+    try {
+      pooled.root.unmount();
+    } finally {
+      // R3F delays forceContextLoss via setTimeout(500) and skips gl.dispose(),
+      // so explicitly release WebGL resources synchronously here.
+      gl?.renderLists?.dispose?.();
+      gl?.dispose?.();
+      gl?.forceContextLoss?.();
+    }
+  });
+}
+
+export async function renderStructureRasterCanvas({
   backgroundColor,
   cameraPose,
   componentOpacity,
   height,
-  imageFormat,
   lightStrength,
   meshQuality,
   scene,
@@ -119,22 +235,10 @@ export async function renderStructureRasterImage({
   unitCellLineColor,
   unitCellLineStyle,
   width,
-}: RenderStructureRasterOptions): Promise<RasterExportImage> {
+}: RenderStructureCanvasOptions): Promise<RasterExportCanvas> {
   const renderWidth = width * supersampling;
   const renderHeight = height * supersampling;
-  const canvas = document.createElement("canvas");
-  canvas.width = renderWidth;
-  canvas.height = renderHeight;
-  canvas.style.cssText = [
-    "position: fixed",
-    "left: -10000px",
-    "top: -10000px",
-    `width: ${renderWidth}px`,
-    `height: ${renderHeight}px`,
-    "pointer-events: none",
-  ].join(";");
-  canvas.setAttribute("aria-hidden", "true");
-  document.body.appendChild(canvas);
+  assertExportCanvasSize(renderWidth, renderHeight, "structure");
 
   const layout = computeSceneLayout(scene, style.atomRadiusModel);
   const materialFamily = resolveStructureMaterialFamilyForStyle(style);
@@ -161,15 +265,11 @@ export async function renderStructureRasterImage({
     supersampling,
     structureLineWidth.unitCell,
   );
-  const root = createRoot(canvas);
-  let rootState: RootState | null = null;
-  let resolveMounted: (() => void) | null = null;
-  const mounted = new Promise<void>((resolve) => {
-    resolveMounted = resolve;
-  });
 
-  try {
-    await root.configure({
+  return enqueueOffscreenRender(async () => {
+    const pooled = getOrCreatePooledOffscreenRenderer();
+
+    await pooled.root.configure({
       camera: {
         far: Math.max(1000, layout.standardPose.distance + layout.span * 8),
         near: 0.01,
@@ -180,8 +280,7 @@ export async function renderStructureRasterImage({
       frameloop: "never",
       gl: EXPORT_RENDERER_PARAMETERS,
       onCreated: (state) => {
-        rootState = state;
-        state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
+        pooled.rootState = state;
       },
       orthographic: true,
       size: {
@@ -192,51 +291,84 @@ export async function renderStructureRasterImage({
       },
     });
 
-    const store = root.render(
-      <>
-        <MaterialPresetLights
-          intensityScale={lightStrength}
-          lighting={materialFamily.lighting}
-        />
-        <ExportSceneContent
-          backgroundColor={backgroundColor}
-          cameraPose={cameraPose}
-          componentOpacity={componentOpacity}
-          exportFramePlan={exportFramePlan}
-          layout={layout}
-          materialFamilies={materialFamilies}
-          meshDetail={meshDetail}
-          polyhedronEdgeLineWidthScale={polyhedronEdgeLineWidthScale}
-          scene={scene}
-          showAtoms={showAtoms}
-          showUnitCell={showUnitCell}
-          style={style}
-          unitCellLineColor={unitCellLineColor}
-          unitCellLineStyle={unitCellLineStyle}
-          unitCellLineWidthScale={unitCellLineWidthScale}
-        />
-        <RenderReady onReady={() => resolveMounted?.()} />
-      </>,
-    );
+    try {
+      const state = await renderIntoPooledRoot(
+        pooled,
+        <>
+          <ExportSceneContent
+            backgroundColor={backgroundColor}
+            cameraPose={cameraPose}
+            componentOpacity={componentOpacity}
+            exportFramePlan={exportFramePlan}
+            layout={layout}
+            materialFamilies={materialFamilies}
+            meshDetail={meshDetail}
+            polyhedronEdgeLineWidthScale={polyhedronEdgeLineWidthScale}
+            scene={scene}
+            showAtoms={showAtoms}
+            showUnitCell={showUnitCell}
+            style={style}
+            unitCellLineColor={unitCellLineColor}
+            unitCellLineStyle={unitCellLineStyle}
+            unitCellLineWidthScale={unitCellLineWidthScale}
+          />
+          <MaterialPresetLights
+            headlightTarget={cameraPose.target}
+            intensityScale={lightStrength}
+            lighting={materialFamily.lighting}
+          />
+        </>,
+      );
 
-    await mounted;
-    const state = rootState ?? store.getState();
-    state.advance(performance.now(), true);
-    state.advance(performance.now() + 16, true);
+      state.gl.setPixelRatio(1);
+      state.gl.setSize(renderWidth, renderHeight, false);
+      state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
+      applyCameraPoseSnapshot(
+        state.camera,
+        cameraPose,
+        layout.standardPose.distance,
+        layout.span,
+      );
+      if (state.camera instanceof OrthographicCamera) {
+        applyOrthographicExportFrame(state.camera, exportFramePlan);
+      }
+      state.camera.updateMatrixWorld(true);
+      state.scene.updateMatrixWorld(true);
 
-    const outputCanvas =
-      supersampling === 1 ? canvas : downsampleCanvas(canvas, width, height);
-    const blob = await canvasToRasterBlob(outputCanvas, imageFormat, backgroundColor);
-    return {
-      blob,
-      contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
-      height,
-      width,
-    };
-  } finally {
-    root.unmount();
-    canvas.remove();
-  }
+      state.advance(performance.now(), true);
+
+      const outputCanvas =
+        supersampling === 1
+          ? copyCanvas(pooled.canvas)
+          : downsampleCanvas(pooled.canvas, width, height);
+
+      return {
+        canvas: outputCanvas,
+        contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
+        height,
+        width,
+      };
+    } finally {
+      await renderIntoPooledRoot(pooled, null);
+    }
+  });
+}
+
+export async function renderStructureRasterImage(
+  options: RenderStructureRasterOptions,
+): Promise<RasterExportImage> {
+  const rendered = await renderStructureRasterCanvas(options);
+  const blob = await canvasToRasterBlob(
+    rendered.canvas,
+    options.imageFormat,
+    options.backgroundColor,
+  );
+  return {
+    blob,
+    contentBounds: rendered.contentBounds,
+    height: rendered.height,
+    width: rendered.width,
+  };
 }
 
 export function structureLineWidthScale(
@@ -255,7 +387,7 @@ export function structureLineWidthScale(
   return finalLineWidth * baseLineWidth * Math.max(1, supersampling);
 }
 
-function structureFrameContentBounds(
+export function structureFrameContentBounds(
   framePlan: StructureExportFramePlan,
   supersampling: number,
 ): RasterExportBounds | undefined {
@@ -265,9 +397,11 @@ function structureFrameContentBounds(
   }
 
   const minX =
-    ((bounds.minX - framePlan.centerX) * framePlan.zoom + framePlan.width / 2) / supersampling;
+    ((bounds.minX - framePlan.centerX) * framePlan.zoom + framePlan.width / 2) /
+    supersampling;
   const maxX =
-    ((bounds.maxX - framePlan.centerX) * framePlan.zoom + framePlan.width / 2) / supersampling;
+    ((bounds.maxX - framePlan.centerX) * framePlan.zoom + framePlan.width / 2) /
+    supersampling;
   const minY =
     (framePlan.height / 2 - (bounds.maxY - framePlan.centerY) * framePlan.zoom) /
     supersampling;
@@ -297,12 +431,81 @@ function structureFrameReferenceSize(
   return Math.sqrt(bounds.width * bounds.height);
 }
 
-export async function renderCrystalAxesRasterImage({
-  backgroundColor,
+export function crystalAxisLabelFontSizePx(
+  referenceSize: number,
+  supersampling = 1,
+): number {
+  // Matches the exact 3D sprite glyph scale in OrientationGizmo.tsx:
+  // sprite world height = LABEL_SCALE * ORIENTATION_GIZMO_SCALE,
+  // rendered at zoom = referenceSize * supersampling * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
+  // with glyph size = LABEL_FONT_SIZE / LABEL_TEXTURE_SIZE of the sprite quad.
+  return (
+    ORIENTATION_GIZMO_LABEL_SCALE *
+    ORIENTATION_GIZMO_SCALE *
+    (ORIENTATION_GIZMO_LABEL_FONT_SIZE / ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE) *
+    ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL *
+    referenceSize *
+    supersampling
+  );
+}
+
+export function computeCrystalAxesRenderCanvasSize({
+  axes,
+  cameraPose,
+  cropPaddingRatio = 0.04,
+  includeProjectedTextItems,
+  showLabels,
+  size,
+  supersampling,
+}: {
+  axes: OrientationGizmoAxisSpec[];
+  cameraPose: CameraPoseSnapshot;
+  cropPaddingRatio?: number;
+  includeProjectedTextItems: boolean;
+  showLabels: boolean;
+  size: number;
+  supersampling: ExportSupersampling;
+}): number {
+  const inverseRotation = new Quaternion(...cameraPose.quaternion).normalize().invert();
+  const arrowTipDistance =
+    (ORIENTATION_GIZMO_SHAFT_LENGTH + ORIENTATION_GIZMO_CONE_LENGTH) *
+    ORIENTATION_GIZMO_SCALE;
+  const arrowTipPadding = ORIENTATION_GIZMO_CONE_RADIUS * ORIENTATION_GIZMO_SCALE;
+  const labelDistance = ORIENTATION_GIZMO_LABEL_DISTANCE * ORIENTATION_GIZMO_SCALE;
+  const labelPadding = ORIENTATION_GIZMO_LABEL_SCALE * 0.65 * ORIENTATION_GIZMO_SCALE;
+  let maxWorldExtent = ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS * ORIENTATION_GIZMO_SCALE;
+
+  const rotatedDirection = new Vector3();
+  for (const axis of axes) {
+    rotatedDirection.set(...axis.direction).applyQuaternion(inverseRotation);
+    const absX = Math.abs(rotatedDirection.x);
+    const absY = Math.abs(rotatedDirection.y);
+
+    maxWorldExtent = Math.max(
+      maxWorldExtent,
+      absX * arrowTipDistance + arrowTipPadding,
+      absY * arrowTipDistance + arrowTipPadding,
+    );
+
+    if (showLabels || includeProjectedTextItems) {
+      maxWorldExtent = Math.max(
+        maxWorldExtent,
+        absX * labelDistance + labelPadding,
+        absY * labelDistance + labelPadding,
+      );
+    }
+  }
+
+  const zoom = size * supersampling * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
+  const marginMultiplier = 1 + Math.max(0.1, cropPaddingRatio * 2);
+  const halfCanvasPx = Math.ceil(maxWorldExtent * zoom * marginMultiplier) + 8 * supersampling;
+  return Math.max(16, halfCanvasPx * 2);
+}
+
+export async function renderCrystalAxesRasterCanvas({
   cameraPose,
   cellVectors,
   cropPaddingRatio = 0.04,
-  imageFormat,
   includeLabelTextItems,
   labelColor,
   labelHaloColor,
@@ -310,116 +513,153 @@ export async function renderCrystalAxesRasterImage({
   showLabels = true,
   size,
   supersampling,
-}: RenderCrystalAxesRasterOptions): Promise<RasterExportImage> {
+}: RenderCrystalAxesCanvasOptions): Promise<RasterExportCanvas> {
   const includeProjectedTextItems = includeLabelTextItems ?? !showLabels;
-  const renderSize = size * supersampling;
-  const canvas = document.createElement("canvas");
-  canvas.width = renderSize;
-  canvas.height = renderSize;
-  canvas.style.cssText = [
-    "position: fixed",
-    "left: -10000px",
-    "top: -10000px",
-    `width: ${renderSize}px`,
-    `height: ${renderSize}px`,
-    "pointer-events: none",
-  ].join(";");
-  canvas.setAttribute("aria-hidden", "true");
-  document.body.appendChild(canvas);
-
   const axes = computeOrientationGizmoAxes(cellVectors);
-  const root = createRoot(canvas);
-  let rootState: RootState | null = null;
-  let resolveMounted: (() => void) | null = null;
-  const mounted = new Promise<void>((resolve) => {
-    resolveMounted = resolve;
+  const renderCanvasSize = computeCrystalAxesRenderCanvasSize({
+    axes,
+    cameraPose,
+    cropPaddingRatio,
+    includeProjectedTextItems,
+    showLabels,
+    size,
+    supersampling,
   });
+  assertExportCanvasSize(renderCanvasSize, renderCanvasSize, "crystal axes");
 
-  try {
-    await root.configure({
+  if (showLabels) {
+    await awaitDocumentFontsReady();
+  }
+
+  const cameraZoom = size * supersampling * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
+
+  return enqueueOffscreenRender(async () => {
+    const pooled = getOrCreatePooledOffscreenRenderer();
+
+    await pooled.root.configure({
       camera: {
         far: 20,
         near: 0.1,
         position: ORIENTATION_GIZMO_CAMERA_POSITION,
-        zoom: renderSize * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
+        zoom: cameraZoom,
       },
       dpr: 1,
       frameloop: "never",
-      gl: {
-        ...EXPORT_RENDERER_PARAMETERS,
-        alpha: true,
-      },
+      gl: EXPORT_RENDERER_PARAMETERS,
       onCreated: (state) => {
-        rootState = state;
+        pooled.rootState = state;
       },
       orthographic: true,
       size: {
-        height: renderSize,
+        height: renderCanvasSize,
         left: 0,
         top: 0,
-        width: renderSize,
+        width: renderCanvasSize,
       },
     });
 
-    const store = root.render(
-      <>
-        <ambientLight intensity={0.68} />
-        <CameraHeadlight />
-        <StaticOrientationGizmoScene
-          axes={axes}
-          cameraPose={cameraPose}
-          labelColor={labelColor}
-          labelHaloColor={labelHaloColor}
-          showLabelHalo={showLabelHalo}
-          showLabels={showLabels}
-        />
-        <RenderReady onReady={() => resolveMounted?.()} />
-      </>,
-    );
+    try {
+      const state = await renderIntoPooledRoot(
+        pooled,
+        <>
+          <ambientLight intensity={PREVIEW_AMBIENT_LIGHT_INTENSITY} />
+          <StaticOrientationGizmoScene
+            axes={axes}
+            cameraPose={cameraPose}
+            labelColor={labelColor}
+            labelHaloColor={labelHaloColor}
+            showLabelHalo={showLabelHalo}
+            showLabels={showLabels}
+          />
+          <CameraHeadlight />
+        </>,
+      );
 
-    await mounted;
-    const state = rootState ?? store.getState();
-    state.advance(performance.now(), true);
-    state.advance(performance.now() + 16, true);
+      state.scene.fog = null;
+      state.gl.setPixelRatio(1);
+      state.gl.setSize(renderCanvasSize, renderCanvasSize, false);
+      state.gl.setClearColor("#000000", 0);
+      state.camera.position.set(...ORIENTATION_GIZMO_CAMERA_POSITION);
+      state.camera.up.set(0, 1, 0);
+      state.camera.lookAt(0, 0, 0);
+      if (state.camera instanceof OrthographicCamera) {
+        state.camera.left = -renderCanvasSize / 2;
+        state.camera.right = renderCanvasSize / 2;
+        state.camera.top = renderCanvasSize / 2;
+        state.camera.bottom = -renderCanvasSize / 2;
+        state.camera.zoom = cameraZoom;
+        state.camera.near = 0.1;
+        state.camera.far = 20;
+        state.camera.updateProjectionMatrix();
+      }
+      state.camera.updateMatrixWorld(true);
+      state.scene.updateMatrixWorld(true);
 
-    const projectedTextItems = crystalAxisTextItems({
-      axes,
-      cameraPose,
-      crop: {
-        sourceX: 0,
-        sourceY: 0,
-      },
-      renderSize,
-      rootState: state,
-      supersampling,
-    });
-    const cropped = cropTransparentCanvas(
-      canvas,
-      cropPaddingRatio,
-      includeProjectedTextItems ? textBounds(projectedTextItems) : [],
-    );
-    const textItems = includeProjectedTextItems
-      ? projectedTextItems.map((item) => ({
-          ...item,
-          size: item.size / supersampling,
-          x: (item.x - cropped.crop.sourceX) / supersampling,
-          y: (item.y - cropped.crop.sourceY) / supersampling,
-        }))
-      : undefined;
-    const outputCanvas =
-      supersampling === 1
-        ? cropped.canvas
-        : downsampleCanvas(
-            cropped.canvas,
-            Math.max(1, Math.round(cropped.canvas.width / supersampling)),
-            Math.max(1, Math.round(cropped.canvas.height / supersampling)),
-          );
-    const blob = await canvasToRasterBlob(outputCanvas, imageFormat, backgroundColor);
-    return { blob, height: outputCanvas.height, textItems, width: outputCanvas.width };
-  } finally {
-    root.unmount();
-    canvas.remove();
-  }
+      state.advance(performance.now(), true);
+
+      const projectedTextItems = crystalAxisTextItems({
+        axes,
+        cameraPose,
+        crop: {
+          sourceX: 0,
+          sourceY: 0,
+        },
+        referenceSize: size,
+        renderCanvasSize,
+        rootState: state,
+        supersampling,
+      });
+      const cropped = cropTransparentCanvas(
+        pooled.canvas,
+        cropPaddingRatio,
+        includeProjectedTextItems ? textBounds(projectedTextItems) : [],
+      );
+      const textItems = includeProjectedTextItems
+        ? projectedTextItems.map((item) => ({
+            ...item,
+            size: item.size / supersampling,
+            x: (item.x - cropped.crop.sourceX) / supersampling,
+            y: (item.y - cropped.crop.sourceY) / supersampling,
+          }))
+        : undefined;
+      const outputCanvas =
+        supersampling === 1
+          ? cropped.canvas === pooled.canvas
+            ? copyCanvas(pooled.canvas)
+            : cropped.canvas
+          : downsampleCanvas(
+              cropped.canvas,
+              Math.max(1, Math.round(cropped.canvas.width / supersampling)),
+              Math.max(1, Math.round(cropped.canvas.height / supersampling)),
+            );
+
+      return {
+        canvas: outputCanvas,
+        height: outputCanvas.height,
+        textItems,
+        width: outputCanvas.width,
+      };
+    } finally {
+      await renderIntoPooledRoot(pooled, null);
+    }
+  });
+}
+
+export async function renderCrystalAxesRasterImage(
+  options: RenderCrystalAxesRasterOptions,
+): Promise<RasterExportImage> {
+  const rendered = await renderCrystalAxesRasterCanvas(options);
+  const blob = await canvasToRasterBlob(
+    rendered.canvas,
+    options.imageFormat,
+    options.backgroundColor,
+  );
+  return {
+    blob,
+    height: rendered.height,
+    textItems: rendered.textItems,
+    width: rendered.width,
+  };
 }
 
 function RenderReady({ onReady }: { onReady: () => void }) {
@@ -428,21 +668,6 @@ function RenderReady({ onReady }: { onReady: () => void }) {
   }, [onReady]);
 
   return null;
-}
-
-function downsampleCanvas(sourceCanvas: HTMLCanvasElement, width: number, height: number) {
-  const outputCanvas = document.createElement("canvas");
-  outputCanvas.width = width;
-  outputCanvas.height = height;
-  const context = outputCanvas.getContext("2d");
-  if (!context) {
-    throw new Error("Could not prepare the export downsampling canvas.");
-  }
-
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = "high";
-  context.drawImage(sourceCanvas, 0, 0, width, height);
-  return outputCanvas;
 }
 
 function cropTransparentCanvas(
@@ -460,7 +685,12 @@ function cropTransparentCanvas(
 
   sourceContext.drawImage(sourceCanvas, 0, 0);
 
-  const image = sourceContext.getImageData(0, 0, readableCanvas.width, readableCanvas.height);
+  const image = sourceContext.getImageData(
+    0,
+    0,
+    readableCanvas.width,
+    readableCanvas.height,
+  );
   const bounds = mergeBounds([
     alphaBounds(image.data, readableCanvas.width, readableCanvas.height),
     ...extraBounds,
@@ -552,22 +782,25 @@ function mergeBounds(
   }));
 }
 
-function crystalAxisTextItems({
+export function crystalAxisTextItems({
   axes,
   cameraPose,
   crop,
-  renderSize,
+  referenceSize,
+  renderCanvasSize,
   rootState,
   supersampling,
 }: {
   axes: OrientationGizmoAxisSpec[];
   cameraPose: CameraPoseSnapshot;
   crop: { sourceX: number; sourceY: number };
-  renderSize: number;
-  rootState: RootState;
+  referenceSize: number;
+  renderCanvasSize: number;
+  rootState: Pick<RootState, "camera">;
   supersampling: number;
 }): RasterExportTextItem[] {
   const inverseRotation = new Quaternion(...cameraPose.quaternion).invert();
+  const labelFontSize = crystalAxisLabelFontSizePx(referenceSize, supersampling);
 
   return axes.map((axis) => {
     const worldPosition = new Vector3(...axis.direction)
@@ -578,9 +811,9 @@ function crystalAxisTextItems({
       fontStyle: "italic",
       fontWeight: 500,
       label: axis.label,
-      size: 56 * supersampling,
-      x: ((projected.x + 1) / 2) * renderSize - crop.sourceX,
-      y: ((1 - projected.y) / 2) * renderSize - crop.sourceY,
+      size: labelFontSize,
+      x: ((projected.x + 1) / 2) * renderCanvasSize - crop.sourceX,
+      y: ((1 - projected.y) / 2) * renderCanvasSize - crop.sourceY,
     };
   });
 }
@@ -613,52 +846,4 @@ function alphaBounds(data: Uint8ClampedArray, width: number, height: number) {
         minY,
       }
     : null;
-}
-
-function canvasToRasterBlob(
-  canvas: HTMLCanvasElement,
-  imageFormat: RasterExportImageFormat,
-  backgroundColor: string | null,
-): Promise<Blob> {
-  const outputCanvas = canvasWithRasterBackground(canvas, imageFormat, backgroundColor);
-  const mimeType = imageFormat === "jpg" ? "image/jpeg" : "image/png";
-  const quality = imageFormat === "jpg" ? 0.95 : undefined;
-
-  return new Promise((resolve, reject) => {
-    outputCanvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          reject(new Error(`Could not encode the exported ${imageFormat.toUpperCase()} image.`));
-          return;
-        }
-
-        resolve(blob);
-      },
-      mimeType,
-      quality,
-    );
-  });
-}
-
-function canvasWithRasterBackground(
-  canvas: HTMLCanvasElement,
-  imageFormat: RasterExportImageFormat,
-  backgroundColor: string | null,
-) {
-  if (backgroundColor === null && imageFormat === "png") {
-    return canvas;
-  }
-
-  const outputCanvas = document.createElement("canvas");
-  outputCanvas.width = canvas.width;
-  outputCanvas.height = canvas.height;
-  const context = outputCanvas.getContext("2d");
-  if (!context) {
-    throw new Error("Could not prepare the raster export background.");
-  }
-
-  context.fillStyle = backgroundColor ?? "#ffffff";
-  context.fillRect(0, 0, outputCanvas.width, outputCanvas.height);
-  context.drawImage(canvas, 0, 0);
-  return outputCanvas;
 }

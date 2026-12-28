@@ -2,6 +2,7 @@ export * from "./appearance";
 export * from "./bondObjects";
 export * from "./crystalCameraState";
 export * from "./displayState";
+export * from "./elementLegend";
 export * from "./exportSettings";
 export * from "./layout";
 export * from "./objectStyles";
