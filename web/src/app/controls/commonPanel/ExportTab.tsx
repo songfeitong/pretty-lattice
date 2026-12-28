@@ -646,7 +646,7 @@ function ExportSupersamplingControl({
 }) {
   const { t } = useTranslation();
   return (
-    <label className="ml-auto grid min-w-0 justify-items-end gap-1">
+    <div className="ml-auto grid min-w-0 justify-items-end gap-1">
       <span className={cn("truncate px-0.5 leading-none text-muted-foreground", COMMON_PANEL_FIELD_LABEL_TEXT_CLASS)}>
         {t("exportPanel.supersampling")}
       </span>
@@ -671,7 +671,7 @@ function ExportSupersamplingControl({
           ))}
         </TabsList>
       </Tabs>
-    </label>
+    </div>
   );
 }
 
@@ -684,7 +684,7 @@ function ExportMeshQualityControl({
 }) {
   const { t } = useTranslation();
   return (
-    <label className="mt-0.5 grid min-w-0 gap-1 px-1.5">
+    <div className="mt-0.5 grid min-w-0 gap-1 px-1.5">
       <span className={cn("truncate px-0.5 leading-none text-muted-foreground", COMMON_PANEL_FIELD_LABEL_TEXT_CLASS)}>
         {t("exportPanel.meshQuality")}
       </span>
@@ -712,6 +712,6 @@ function ExportMeshQualityControl({
           })}
         </TabsList>
       </Tabs>
-    </label>
+    </div>
   );
 }

@@ -114,10 +114,18 @@ function createFakeR3fRootFactory(options?: {
     let onCreatedCallback: ((state: RootState) => void) | undefined;
 
     return {
-      configure: async (config) => {
+      ready: Object.assign(Promise.resolve(), {
+        status: "fulfilled" as const,
+        value: undefined,
+      }),
+      configure: (config) => {
         record.configureCalls += 1;
         onCreatedCallback = config?.onCreated;
-        return {} as ReconcilerRoot<HTMLCanvasElement>;
+        const root = {} as ReconcilerRoot<HTMLCanvasElement>;
+        return Object.assign(Promise.resolve(root), {
+          status: "fulfilled" as const,
+          value: root,
+        }) as ReturnType<ReconcilerRoot<HTMLCanvasElement>["configure"]>;
       },
       render: (element: ReactNode) => {
         onCreatedCallback?.(rootState);
