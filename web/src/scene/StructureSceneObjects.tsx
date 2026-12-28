@@ -1,6 +1,6 @@
-import { useThree } from "@react-three/fiber";
-import { memo, useCallback, useLayoutEffect, useMemo } from "react";
-import { Fog } from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
+import { Fog, Quaternion, Vector3 } from "three";
 
 import type { SceneSpec } from "../api/scene";
 import type {
@@ -20,7 +20,11 @@ import {
   type SelectionActivation,
 } from "../selection/selectionActivationPreference";
 import type { ResolvedStructureMaterialFamilies } from "./materialPresetResolver";
-import type { SceneLayout } from "./sceneLayout";
+import {
+  centeredDepthFadingPoints,
+  computeDepthFadingRangeFromPoints,
+  type SceneLayout,
+} from "./sceneLayout";
 import type { VectorTuple } from "./viewMath";
 import { BatchedAtoms } from "./BatchedAtoms";
 import { BatchedBonds } from "./BatchedBonds";
@@ -45,6 +49,8 @@ export const BOND_COLOR = DEFAULT_BOND_COLOR;
 export const BOND_TUBE_RADIAL_SEGMENTS = 24;
 export const SCENE_FOG_COLOR = PREVIEW_THEME_COLORS.light.fog;
 const FOG_FRONT_PADDING_RATIO = 0.4;
+const CAMERA_LOCAL_OUTWARD = new Vector3(0, 0, 1);
+const FOG_CAMERA_CHANGE_EPSILON = 1e-5;
 
 export const PREVIEW_SCENE_MESH_DETAIL: SceneMeshDetail = {
   bondRadialSegments: 16,
@@ -133,7 +139,7 @@ export function PreviewSceneContent({
 }) {
   return (
     <>
-      <SceneFog color={fogColor} layout={layout} style={style} />
+      <SceneFog color={fogColor} layout={layout} sceneSpec={scene} style={style} />
       <MemoizedStructureSceneObjects
         componentOpacity={componentOpacity}
         groupPosition={layout.groupPosition}
@@ -167,42 +173,112 @@ export function PreviewSceneContent({
 }
 
 export function SceneFog({
+  cameraDistance,
+  cameraOutward,
   color = SCENE_FOG_COLOR,
   layout,
+  sceneSpec,
   style,
 }: {
+  cameraDistance?: number;
+  cameraOutward?: VectorTuple;
   color?: string;
   layout: SceneLayout;
+  sceneSpec?: SceneSpec;
   style: StyleState;
 }) {
-  const { invalidate, scene } = useThree();
-  const fog = useMemo(
+  const { camera, invalidate, scene } = useThree();
+  const centeredPoints = useMemo(
     () =>
-      style.fogEnabled
-        ? createSceneFog(
-            layout.standardPose.distance,
-            layout.span,
-            layout.depthFadingBackOffset,
-            layout.depthFadingFrontOffset,
-            style.fogAmount,
-            style.fogStart,
-            color,
-          )
+      sceneSpec
+        ? centeredDepthFadingPoints(sceneSpec, layout.groupPosition)
         : null,
+    [layout.groupPosition, sceneSpec],
+  );
+  const lastCameraQuaternionRef = useRef(new Quaternion(NaN, NaN, NaN, NaN));
+  const lastCameraDistanceRef = useRef(NaN);
+  const scratchOutwardRef = useRef(new Vector3());
+
+  const fogEnabled =
+    style.fogEnabled && Number.isFinite(style.fogAmount) && style.fogAmount > 0;
+  const fog = useMemo(
+    () => (fogEnabled ? new Fog(color, 0.01, 1000) : null),
+    [color, fogEnabled],
+  );
+
+  const syncFogRange = useCallback(
+    (force: boolean) => {
+      if (!fog) {
+        return;
+      }
+
+      const resolvedDistance =
+        cameraDistance !== undefined
+          ? cameraDistance
+          : camera.position.length() > 1e-6
+            ? camera.position.length()
+            : layout.standardPose.distance;
+
+      if (!force && !cameraOutward) {
+        const quatDelta = lastCameraQuaternionRef.current.angleTo(camera.quaternion);
+        const distDelta = Math.abs(lastCameraDistanceRef.current - resolvedDistance);
+        if (
+          quatDelta < FOG_CAMERA_CHANGE_EPSILON &&
+          distDelta < FOG_CAMERA_CHANGE_EPSILON
+        ) {
+          return;
+        }
+      }
+
+      lastCameraQuaternionRef.current.copy(camera.quaternion);
+      lastCameraDistanceRef.current = resolvedDistance;
+
+      const outward = cameraOutward
+        ? scratchOutwardRef.current.set(...cameraOutward).normalize()
+        : scratchOutwardRef.current
+            .copy(CAMERA_LOCAL_OUTWARD)
+            .applyQuaternion(camera.quaternion)
+            .normalize();
+
+      const depthRange = centeredPoints
+        ? computeDepthFadingRangeFromPoints(centeredPoints, outward, layout.span)
+        : {
+            backOffset: layout.depthFadingBackOffset,
+            frontOffset: layout.depthFadingFrontOffset,
+          };
+      const fogRange = computeSceneFogRange(
+        resolvedDistance,
+        layout.span,
+        depthRange.backOffset,
+        depthRange.frontOffset,
+        style.fogAmount,
+        style.fogStart,
+      );
+      if (!fogRange) {
+        return;
+      }
+
+      fog.near = fogRange.near;
+      fog.far = fogRange.far;
+    },
     [
-      color,
-      layout.span,
+      camera,
+      cameraDistance,
+      cameraOutward,
+      centeredPoints,
+      fog,
       layout.depthFadingBackOffset,
       layout.depthFadingFrontOffset,
+      layout.span,
       layout.standardPose.distance,
       style.fogAmount,
-      style.fogEnabled,
       style.fogStart,
     ],
   );
 
   useLayoutEffect(() => {
     const previousFog = scene.fog;
+    syncFogRange(true);
     scene.fog = fog;
     invalidate();
 
@@ -212,20 +288,27 @@ export function SceneFog({
         invalidate();
       }
     };
-  }, [fog, invalidate, scene]);
+  }, [fog, invalidate, scene, syncFogRange]);
+
+  useFrame(() => {
+    if (!fog || cameraOutward) {
+      return;
+    }
+
+    syncFogRange(false);
+  });
 
   return null;
 }
 
-export function createSceneFog(
+export function computeSceneFogRange(
   cameraDistance: number,
   span: number,
   backOffset: number,
   frontOffset: number,
   amount: number,
   start: number,
-  color = SCENE_FOG_COLOR,
-): Fog | null {
+): { far: number; near: number } | null {
   const safeAmount = Number.isFinite(amount) ? amount : 0;
   const safeStart = Number.isFinite(start) ? start : 0;
   const normalizedAmount = Math.min(1, Math.max(0, safeAmount / 100));
@@ -255,7 +338,31 @@ export function createSceneFog(
   const back = safeCameraDistance + safeBackOffset;
   const far = near + (back - near) / normalizedAmount;
 
-  return new Fog(color, near, far);
+  return { far, near };
+}
+
+export function createSceneFog(
+  cameraDistance: number,
+  span: number,
+  backOffset: number,
+  frontOffset: number,
+  amount: number,
+  start: number,
+  color = SCENE_FOG_COLOR,
+): Fog | null {
+  const range = computeSceneFogRange(
+    cameraDistance,
+    span,
+    backOffset,
+    frontOffset,
+    amount,
+    start,
+  );
+  if (!range) {
+    return null;
+  }
+
+  return new Fog(color, range.near, range.far);
 }
 
 function lerp(start: number, end: number, amount: number): number {
@@ -387,7 +494,6 @@ export function StructureSceneObjects({
             pulseBondId={pulseBondId}
             pulseToken={pulseBondToken}
             selectionHighlightColor={selectionHighlightColor}
-            thicknessScale={style.bondThickness / 100}
           />
         ) : null}
         {showAtoms ? (

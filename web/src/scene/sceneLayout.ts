@@ -49,10 +49,18 @@ export function computeSceneLayout(
     cameraState ?? createDefaultCrystalCameraState(scene.cell.vectors),
     structureLayout.span,
   );
+  const depthFadingRange = computeDepthFadingRange(
+    scene,
+    structureLayout.groupPosition,
+    cameraPose.outward,
+    structureLayout.span,
+  );
 
   return {
     ...structureLayout,
     cameraPose,
+    depthFadingBackOffset: depthFadingRange.backOffset,
+    depthFadingFrontOffset: depthFadingRange.frontOffset,
   };
 }
 
@@ -76,7 +84,7 @@ export function computeSceneStructureLayout(
   const depthFadingRange = computeDepthFadingRange(
     scene,
     groupPosition,
-    standardPose,
+    standardPose.outward,
     span,
   );
 
@@ -94,25 +102,62 @@ export function computeSceneStructureLayout(
   };
 }
 
-function computeDepthFadingRange(
+export function centeredDepthFadingPoints(
   scene: SceneSpec,
   groupPosition: VectorTuple,
-  standardPose: Pick<StandardCameraPose, "outward">,
+): Float32Array {
+  const [offsetX, offsetY, offsetZ] = groupPosition;
+  if (scene.atoms.length > 0) {
+    const points = new Float32Array(scene.atoms.length * 3);
+    for (let index = 0; index < scene.atoms.length; index += 1) {
+      const [x, y, z] = scene.atoms[index]!.position;
+      const base = index * 3;
+      points[base] = x + offsetX;
+      points[base + 1] = y + offsetY;
+      points[base + 2] = z + offsetZ;
+    }
+    return points;
+  }
+
+  const corners = cellCorners(scene.cell.vectors);
+  const points = new Float32Array(corners.length * 3);
+  for (let index = 0; index < corners.length; index += 1) {
+    const corner = corners[index]!;
+    const base = index * 3;
+    points[base] = corner.x + offsetX;
+    points[base + 1] = corner.y + offsetY;
+    points[base + 2] = corner.z + offsetZ;
+  }
+  return points;
+}
+
+export function computeDepthFadingRangeFromPoints(
+  centeredPoints: Float32Array,
+  outward: VectorTuple | Vector3,
   span: number,
 ): { backOffset: number; frontOffset: number } {
-  const outward = new Vector3(...standardPose.outward).normalize();
-  const offset = new Vector3(...groupPosition);
-  const points =
-    scene.atoms.length > 0
-      ? scene.atoms.map((atom) => new Vector3(...atom.position))
-      : cellCorners(scene.cell.vectors);
+  const rawX = Array.isArray(outward) ? outward[0] : outward.x;
+  const rawY = Array.isArray(outward) ? outward[1] : outward.y;
+  const rawZ = Array.isArray(outward) ? outward[2] : outward.z;
+  const length = Math.hypot(rawX, rawY, rawZ);
+  const ox = length > 1e-12 ? rawX / length : 0;
+  const oy = length > 1e-12 ? rawY / length : 0;
+  const oz = length > 1e-12 ? rawZ / length : 1;
+
   let nearestFrontProjection = 0;
   let nearestBackProjection = 0;
 
-  for (const point of points) {
-    const projected = point.clone().add(offset).dot(outward);
-    nearestFrontProjection = Math.max(nearestFrontProjection, projected);
-    nearestBackProjection = Math.min(nearestBackProjection, projected);
+  for (let index = 0; index < centeredPoints.length; index += 3) {
+    const projected =
+      centeredPoints[index]! * ox +
+      centeredPoints[index + 1]! * oy +
+      centeredPoints[index + 2]! * oz;
+    if (projected > nearestFrontProjection) {
+      nearestFrontProjection = projected;
+    }
+    if (projected < nearestBackProjection) {
+      nearestBackProjection = projected;
+    }
   }
 
   const minimumOffset = 0.01 * Math.max(1, span);
@@ -121,6 +166,19 @@ function computeDepthFadingRange(
     backOffset: Math.max(minimumOffset, -nearestBackProjection),
     frontOffset: -nearestFrontProjection,
   };
+}
+
+export function computeDepthFadingRange(
+  scene: SceneSpec,
+  groupPosition: VectorTuple,
+  outward: VectorTuple | Vector3,
+  span: number,
+): { backOffset: number; frontOffset: number } {
+  return computeDepthFadingRangeFromPoints(
+    centeredDepthFadingPoints(scene, groupPosition),
+    outward,
+    span,
+  );
 }
 
 function computeProjectedCameraFitBounds(

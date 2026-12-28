@@ -24,7 +24,7 @@ import {
   resolveStructureMaterialFamiliesForStyle,
   resolveStructureMaterialFamilyForStyle,
 } from "./materialPresetResolver";
-import { DEFAULT_RENDERER_PARAMETERS } from "./rendererParameters";
+import { EXPORT_RENDERER_PARAMETERS } from "./rendererParameters";
 import {
   ORIENTATION_GIZMO_CAMERA_POSITION,
   ORIENTATION_GIZMO_LABEL_DISTANCE,
@@ -178,7 +178,7 @@ export async function renderStructureRasterImage({
       },
       dpr: 1,
       frameloop: "never",
-      gl: DEFAULT_RENDERER_PARAMETERS,
+      gl: EXPORT_RENDERER_PARAMETERS,
       onCreated: (state) => {
         rootState = state;
         state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
@@ -346,7 +346,7 @@ export async function renderCrystalAxesRasterImage({
       dpr: 1,
       frameloop: "never",
       gl: {
-        ...DEFAULT_RENDERER_PARAMETERS,
+        ...EXPORT_RENDERER_PARAMETERS,
         alpha: true,
       },
       onCreated: (state) => {

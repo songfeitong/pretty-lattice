@@ -39,7 +39,7 @@ import {
   PreviewSceneContent,
 } from "./StructureSceneObjects";
 import { computeSceneStructureLayout, type SceneLayout } from "./sceneLayout";
-import { DEFAULT_RENDERER_PARAMETERS } from "./rendererParameters";
+import { INTERACTIVE_RENDERER_PARAMETERS } from "./rendererParameters";
 import type { VectorTuple } from "./viewMath";
 
 export type { PreviewSafeArea } from "../model/layout";
@@ -69,10 +69,7 @@ export {
   type SceneLayout,
   type SceneStructureLayout,
 } from "./sceneLayout";
-export {
-  polyhedronGeometryFromAtoms,
-  twoToneBondCylinderGeometry,
-} from "./structureGeometry";
+export { polyhedronGeometryFromAtoms } from "./structureGeometry";
 
 export interface CameraOrientationRef {
   current: Quaternion;
@@ -232,7 +229,7 @@ export function LatticeScene({
       orthographic
       camera={cameraProps}
       frameloop="demand"
-      gl={DEFAULT_RENDERER_PARAMETERS}
+      gl={INTERACTIVE_RENDERER_PARAMETERS}
       data-testid="lattice-canvas"
     >
       <DemandFrameInvalidator />

@@ -1,5 +1,5 @@
-import { useLayoutEffect } from "react";
-import { OrthographicCamera } from "three";
+import { useLayoutEffect, useMemo } from "react";
+import { OrthographicCamera, Quaternion, Vector3 } from "three";
 import { useThree } from "@react-three/fiber";
 
 import type { SceneSpec } from "../api/scene";
@@ -15,6 +15,7 @@ import type { SceneLayout } from "./sceneLayout";
 import type { SceneMeshDetail } from "./StructureSceneObjects";
 import { MemoizedStructureSceneObjects, SceneFog } from "./StructureSceneObjects";
 import { applyOrthographicExportFrame, type StructureExportFramePlan } from "./exportFrame";
+import type { VectorTuple } from "./viewMath";
 
 export function ExportSceneContent({
   backgroundColor,
@@ -50,6 +51,13 @@ export function ExportSceneContent({
   unitCellLineWidthScale?: number;
 }) {
   const { camera } = useThree();
+  const cameraDistance = Math.max(4, layout.standardPose.distance);
+  const cameraOutward = useMemo<VectorTuple>(() => {
+    const outward = new Vector3(0, 0, 1)
+      .applyQuaternion(new Quaternion(...cameraPose.quaternion).normalize())
+      .normalize();
+    return [outward.x, outward.y, outward.z];
+  }, [cameraPose]);
 
   useLayoutEffect(() => {
     applyCameraPoseSnapshot(camera, cameraPose, layout.standardPose.distance, layout.span);
@@ -65,7 +73,16 @@ export function ExportSceneContent({
 
   return (
     <>
-      {fogColor ? <SceneFog color={fogColor} layout={layout} style={style} /> : null}
+      {fogColor ? (
+        <SceneFog
+          cameraDistance={cameraDistance}
+          cameraOutward={cameraOutward}
+          color={fogColor}
+          layout={layout}
+          sceneSpec={scene}
+          style={style}
+        />
+      ) : null}
       <MemoizedStructureSceneObjects
         componentOpacity={componentOpacity}
         groupPosition={layout.groupPosition}

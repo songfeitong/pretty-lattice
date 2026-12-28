@@ -2,11 +2,10 @@ import { useThree } from "@react-three/fiber";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   BatchedMesh,
-  BufferGeometry,
   Color,
   DoubleSide,
-  EdgesGeometry,
   Matrix4,
+  Vector3,
 } from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
@@ -24,7 +23,10 @@ import { resolveAtomAppearance } from "../model";
 import { StructureMaterial } from "./StructureMaterial";
 import type { ResolvedStructureMaterialFamily } from "./materialPresetResolver";
 import { STRUCTURE_RENDER_ORDER } from "./renderOrder";
-import { polyhedronGeometryFromAtoms } from "./structureGeometry";
+import {
+  polyhedronGeometryFromMeshData,
+  polyhedronMeshDataFromAtoms,
+} from "./structureGeometry";
 
 export const POLYHEDRON_SURFACE_OPACITY = 0.5;
 export const POLYHEDRON_EDGE_COLOR = "#cfd6e2";
@@ -32,6 +34,8 @@ export const POLYHEDRON_EDGE_LINE_WIDTH_PIXELS = 1;
 export const POLYHEDRON_EDGE_OPACITY = 0.6;
 const POLYHEDRON_EDGE_OPACITY_RATIO =
   POLYHEDRON_EDGE_OPACITY / POLYHEDRON_SURFACE_OPACITY;
+// Matches Three.js EdgesGeometry default 1-degree dihedral threshold.
+const POLYHEDRON_EDGE_THRESHOLD_DOT = Math.cos(Math.PI / 180);
 
 export interface PolyhedronSurfaceBatchBuild {
   edgePositions: number[];
@@ -44,9 +48,10 @@ export interface PolyhedronSurfaceBatchBuild {
 
 export interface PolyhedronSurfaceRenderItem {
   color: Color;
-  geometry: BufferGeometry;
+  indices: number[];
   polyhedron: PolyhedronSpec;
   polyhedronIndex: number;
+  positions: number[];
 }
 
 export function BatchedPolyhedra({
@@ -107,12 +112,6 @@ export function BatchedPolyhedra({
     invalidate();
   }, [batch, invalidate]);
 
-  useEffect(() => {
-    return () => {
-      disposePolyhedronSurfaceBatchBuild(batch);
-    };
-  }, [batch]);
-
   if (!batch) {
     return null;
   }
@@ -140,6 +139,7 @@ export function BatchedPolyhedra({
       ) : null}
       {batch.edgePositions.length > 0 ? (
         <PolyhedronEdges
+          fog={style.fogEnabled}
           positions={batch.edgePositions}
           lineWidthScale={lineWidthScale}
           opacity={opacity}
@@ -180,7 +180,14 @@ export function createPolyhedronSurfaceBatchBuild({
       return;
     }
 
-    edgePositions.push(...polyhedronEdgePositions(polyhedron, atoms));
+    const fullMeshData = polyhedronMeshDataFromAtoms(polyhedron, atoms);
+    if (!fullMeshData) {
+      return;
+    }
+
+    edgePositions.push(
+      ...extractPolyhedronEdgePositions(fullMeshData.positions, fullMeshData.indices),
+    );
 
     const surfacePolyhedron = uniqueSurfacePolyhedron(
       polyhedron,
@@ -191,18 +198,14 @@ export function createPolyhedronSurfaceBatchBuild({
       return;
     }
 
-    const geometry = prepareBatchGeometry(
-      polyhedronGeometryFromAtoms(surfacePolyhedron, atoms),
-    );
-    if (!geometry) {
+    const surfaceMeshData = polyhedronMeshDataFromAtoms(surfacePolyhedron, atoms);
+    if (!surfaceMeshData) {
       return;
     }
 
-    const position = geometry.getAttribute("position");
-    const vertexCount = position?.count ?? 0;
-    const indexCount = geometry.getIndex()?.count ?? vertexCount;
+    const vertexCount = surfaceMeshData.positions.length / 3;
+    const indexCount = surfaceMeshData.indices.length;
     if (vertexCount <= 0 || indexCount <= 0) {
-      geometry.dispose();
       return;
     }
 
@@ -215,9 +218,10 @@ export function createPolyhedronSurfaceBatchBuild({
           style,
         }).color,
       ),
-      geometry,
+      indices: surfaceMeshData.indices,
       polyhedron,
       polyhedronIndex,
+      positions: surfaceMeshData.positions,
     });
     maxIndexCount += indexCount;
     maxVertexCount += vertexCount;
@@ -337,15 +341,7 @@ function polyhedronSurfaceFaceKey(
   return vertexKeys.sort().join("|");
 }
 
-export function disposePolyhedronSurfaceBatchBuild(
-  batch: PolyhedronSurfaceBatchBuild | null,
-) {
-  for (const item of batch?.items ?? []) {
-    item.geometry.dispose();
-  }
-}
-
-function populateBatchedPolyhedraSurfaces(
+export function populateBatchedPolyhedraSurfaces(
   mesh: BatchedMesh,
   batch: PolyhedronSurfaceBatchBuild,
 ) {
@@ -354,20 +350,27 @@ function populateBatchedPolyhedraSurfaces(
   mesh.sortObjects = true;
 
   for (const item of batch.items) {
-    const geometryId = mesh.addGeometry(item.geometry);
+    const geometry = polyhedronGeometryFromMeshData({
+      indices: item.indices,
+      positions: item.positions,
+    });
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    const geometryId = mesh.addGeometry(geometry);
+    geometry.dispose();
     const batchId = mesh.addInstance(geometryId);
     mesh.setMatrixAt(batchId, identity);
     mesh.setColorAt(batchId, item.color);
   }
-
-  disposePolyhedronSurfaceBatchBuild(batch);
 }
 
 function PolyhedronEdges({
+  fog,
   lineWidthScale,
   opacity,
   positions,
 }: {
+  fog: boolean;
   lineWidthScale: number;
   opacity: number;
   positions: number[];
@@ -384,7 +387,7 @@ function PolyhedronEdges({
       alphaToCoverage: true,
       color: POLYHEDRON_EDGE_COLOR,
       depthWrite: false,
-      fog: false,
+      fog,
       linewidth: POLYHEDRON_EDGE_LINE_WIDTH_PIXELS * lineWidthScale,
       opacity: Math.min(1, opacity * POLYHEDRON_EDGE_OPACITY_RATIO),
       side: DoubleSide,
@@ -395,7 +398,7 @@ function PolyhedronEdges({
     const line = new LineSegments2(lineGeometry, material);
     line.renderOrder = STRUCTURE_RENDER_ORDER.polyhedronEdge;
     return line;
-  }, [lineWidthScale, opacity, positions]);
+  }, [fog, lineWidthScale, opacity, positions]);
 
   useEffect(() => {
     return () => {
@@ -411,32 +414,81 @@ function PolyhedronEdges({
   return <primitive object={edgeLine} />;
 }
 
-function polyhedronEdgePositions(
-  polyhedron: PolyhedronSpec,
-  atoms: AtomSpec[],
+function extractPolyhedronEdgePositions(
+  positions: readonly number[],
+  indices: readonly number[],
 ): number[] {
-  const geometry = polyhedronGeometryFromAtoms(polyhedron, atoms);
-  if (!geometry) {
-    return [];
+  const edgeNormals = new Map<
+    string,
+    { a: number; b: number; normals: Vector3[] }
+  >();
+  const v0 = new Vector3();
+  const v1 = new Vector3();
+  const v2 = new Vector3();
+  const edge1 = new Vector3();
+  const edge2 = new Vector3();
+
+  for (let offset = 0; offset + 2 < indices.length; offset += 3) {
+    const i0 = indices[offset]!;
+    const i1 = indices[offset + 1]!;
+    const i2 = indices[offset + 2]!;
+    v0.set(positions[i0 * 3]!, positions[i0 * 3 + 1]!, positions[i0 * 3 + 2]!);
+    v1.set(positions[i1 * 3]!, positions[i1 * 3 + 1]!, positions[i1 * 3 + 2]!);
+    v2.set(positions[i2 * 3]!, positions[i2 * 3 + 1]!, positions[i2 * 3 + 2]!);
+    edge1.subVectors(v1, v0);
+    edge2.subVectors(v2, v0);
+    const normal = new Vector3().crossVectors(edge1, edge2);
+    if (normal.lengthSq() <= 1e-20) {
+      continue;
+    }
+    normal.normalize();
+
+    const triEdges: readonly [number, number][] = [
+      [i0, i1],
+      [i1, i2],
+      [i2, i0],
+    ];
+    for (const [start, end] of triEdges) {
+      const a = Math.min(start, end);
+      const b = Math.max(start, end);
+      const key = `${a}:${b}`;
+      const existing = edgeNormals.get(key);
+      if (existing) {
+        existing.normals.push(normal);
+      } else {
+        edgeNormals.set(key, { a, b, normals: [normal] });
+      }
+    }
   }
 
-  const edgeGeometry = new EdgesGeometry(geometry);
-  const positions = Array.from(edgeGeometry.getAttribute("position").array);
-  edgeGeometry.dispose();
-  geometry.dispose();
-  return positions;
-}
+  const edgePositions: number[] = [];
+  for (const { a, b, normals } of edgeNormals.values()) {
+    let keep = normals.length === 1;
+    if (!keep) {
+      for (let i = 0; i < normals.length && !keep; i += 1) {
+        for (let j = i + 1; j < normals.length; j += 1) {
+          if (normals[i]!.dot(normals[j]!) <= POLYHEDRON_EDGE_THRESHOLD_DOT) {
+            keep = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!keep) {
+      continue;
+    }
 
-function prepareBatchGeometry(
-  geometry: BufferGeometry | null,
-): BufferGeometry | null {
-  if (!geometry) {
-    return null;
+    edgePositions.push(
+      positions[a * 3]!,
+      positions[a * 3 + 1]!,
+      positions[a * 3 + 2]!,
+      positions[b * 3]!,
+      positions[b * 3 + 1]!,
+      positions[b * 3 + 2]!,
+    );
   }
 
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
+  return edgePositions;
 }
 
 function polyhedronSurfaceBatchKey(items: PolyhedronSurfaceRenderItem[]): string {
@@ -444,38 +496,16 @@ function polyhedronSurfaceBatchKey(items: PolyhedronSurfaceRenderItem[]): string
   for (const item of items) {
     hash = hashNumber(hash, item.polyhedronIndex);
     hash = hashString(item.color.getHexString(), hash);
-    hash = hashGeometryAttribute(item.geometry, "position", hash);
-    hash = hashIndexAttribute(item.geometry, hash);
+    hash = hashNumberArray(item.positions, hash);
+    hash = hashNumberArray(item.indices, hash);
   }
   return `polyhedra:${items.length}:${hash.toString(36)}`;
 }
 
-function hashGeometryAttribute(
-  geometry: BufferGeometry,
-  name: string,
-  initialHash: number,
-): number {
-  const attribute = geometry.getAttribute(name);
-  let hash = hashNumber(initialHash, attribute.itemSize);
-  hash = hashNumber(hash, attribute.count);
-  for (let index = 0; index < attribute.array.length; index += 1) {
-    hash = hashNumber(hash, attribute.array[index] ?? 0);
-  }
-  return hash;
-}
-
-function hashIndexAttribute(
-  geometry: BufferGeometry,
-  initialHash: number,
-): number {
-  const index = geometry.getIndex();
-  if (!index) {
-    return hashNumber(initialHash, 0);
-  }
-
-  let hash = hashNumber(initialHash, index.count);
-  for (let arrayIndex = 0; arrayIndex < index.array.length; arrayIndex += 1) {
-    hash = hashNumber(hash, index.array[arrayIndex] ?? 0);
+function hashNumberArray(values: readonly number[], initialHash: number): number {
+  let hash = hashNumber(initialHash, values.length);
+  for (let index = 0; index < values.length; index += 1) {
+    hash = hashNumber(hash, values[index] ?? 0);
   }
   return hash;
 }

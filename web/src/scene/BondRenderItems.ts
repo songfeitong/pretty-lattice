@@ -9,6 +9,7 @@ import {
 } from "../model/colorSchemes";
 import type {
   BondColorMode,
+  ObjectStyleState,
   StyleState,
 } from "../model";
 import { resolveAtomAppearance } from "../model";
@@ -29,6 +30,22 @@ export interface BondRenderItem {
   radius: number;
   startAtomIndex: number;
   startColor: string;
+}
+
+export function resolveEffectiveBondRadius(
+  bond: BondSpec,
+  objectStyles: ObjectStyleState,
+  baseRadius: number,
+): number {
+  const hasRadiusOverride =
+    objectStyles.bondOverrides[bond.id]?.radius !== undefined ||
+    objectStyles.bondFamilyOverrides[bond.familyKey]?.radius !== undefined;
+
+  if (!hasRadiusOverride && (!Number.isFinite(baseRadius) || baseRadius <= 0)) {
+    return 0;
+  }
+
+  return resolveBondRadiusForStyle(bond, objectStyles, baseRadius);
 }
 
 export function createBondRenderItems({
@@ -68,6 +85,18 @@ export function createBondRenderItems({
     if (length <= 0) {
       continue;
     }
+
+    const opacity =
+      resolveBondOpacityForStyle(bond, style.objectStyles, bondOpacity) / 100;
+    if (!isRenderableItem({ opacity })) {
+      continue;
+    }
+
+    const radius = resolveEffectiveBondRadius(bond, style.objectStyles, bondRadius);
+    if (!Number.isFinite(radius) || radius <= 0) {
+      continue;
+    }
+
     const startColor =
       colorMode === "bicolor"
         ? resolveAtomAppearance({
@@ -87,12 +116,6 @@ export function createBondRenderItems({
           }).color
         : bondColor;
 
-    const opacity =
-      resolveBondOpacityForStyle(bond, style.objectStyles, bondOpacity) / 100;
-    if (!isRenderableItem({ opacity })) {
-      continue;
-    }
-
     items.push({
       bond,
       center: start.clone().add(end).multiplyScalar(0.5),
@@ -105,11 +128,7 @@ export function createBondRenderItems({
         BOND_UP_AXIS,
         direction.clone().normalize(),
       ),
-      radius: resolveBondRadiusForStyle(
-        bond,
-        style.objectStyles,
-        bondRadius,
-      ),
+      radius,
       startAtomIndex: bond.startAtomIndex,
       startColor,
     });

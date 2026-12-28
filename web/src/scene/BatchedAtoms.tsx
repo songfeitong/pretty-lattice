@@ -55,14 +55,21 @@ import {
   setBatchedInstanceRgba,
 } from "./batchedInstanceRgba";
 
-interface AtomBatchBuild {
+export interface AtomBatchBuild {
+  capacityKey: string;
+  contentKey: string;
   itemCount: number;
   items: AtomRenderItem[];
-  key: string;
   maxIndexCount: number;
   maxVertexCount: number;
   sphereHeightSegments: number;
   sphereWidthSegments: number;
+}
+
+interface InitializedAtomBatchMesh {
+  batchIds: number[];
+  capacityKey: string;
+  mesh: BatchedMesh;
 }
 
 export function BatchedAtoms({
@@ -104,8 +111,8 @@ export function BatchedAtoms({
   const pickRegistryRef = useRef<BatchPickRegistry<AtomRenderItem>>(
     createBatchPickRegistry<AtomRenderItem>(),
   );
-  const populatedBatchMeshRef = useRef<BatchedMesh | null>(null);
-  const populatedBatchKeyRef = useRef<string | null>(null);
+  const initializedMeshRef = useRef<InitializedAtomBatchMesh | null>(null);
+  const appliedContentKeyRef = useRef<string | null>(null);
   const invalidate = useThree((state) => state.invalidate);
   const atomRenderItems = useMemo(
     () =>
@@ -151,25 +158,34 @@ export function BatchedAtoms({
     const mesh = meshRef.current;
     if (!mesh || !batch) {
       pickRegistryRef.current = createBatchPickRegistry<AtomRenderItem>();
-      populatedBatchMeshRef.current = null;
-      populatedBatchKeyRef.current = null;
+      initializedMeshRef.current = null;
+      appliedContentKeyRef.current = null;
       return;
     }
 
+    let initialized = initializedMeshRef.current;
     if (
-      populatedBatchMeshRef.current === mesh &&
-      populatedBatchKeyRef.current === batch.key
+      !initialized ||
+      initialized.mesh !== mesh ||
+      initialized.capacityKey !== batch.capacityKey
     ) {
+      initialized = {
+        batchIds: initializeBatchedAtomMesh(mesh, batch),
+        capacityKey: batch.capacityKey,
+        mesh,
+      };
+      initializedMeshRef.current = initialized;
+      appliedContentKeyRef.current = null;
+    }
+
+    if (appliedContentKeyRef.current === batch.contentKey) {
       return;
     }
 
     const pickRegistry = createBatchPickRegistry<AtomRenderItem>();
-    populateBatchedAtomMesh(mesh, batch, pickRegistry);
+    updateBatchedAtomMeshInstances(mesh, batch, initialized.batchIds, pickRegistry);
     pickRegistryRef.current = pickRegistry;
-    populatedBatchMeshRef.current = mesh;
-    populatedBatchKeyRef.current = batch.key;
-    mesh.computeBoundingBox();
-    mesh.computeBoundingSphere();
+    appliedContentKeyRef.current = batch.contentKey;
     invalidate();
   }, [batch, invalidate]);
 
@@ -249,7 +265,7 @@ export function BatchedAtoms({
   return (
     <>
       <batchedMesh
-        key={batch.key}
+        key={batch.capacityKey}
         ref={meshRef}
         args={[batch.itemCount, batch.maxVertexCount, batch.maxIndexCount]}
         onClick={handleClick}
@@ -297,7 +313,7 @@ export function BatchedAtoms({
   );
 }
 
-function createAtomBatchBuild({
+export function createAtomBatchBuild({
   items,
   sphereHeightSegments,
   sphereWidthSegments,
@@ -312,54 +328,74 @@ function createAtomBatchBuild({
 
   const widthSegments = Math.max(3, Math.floor(sphereWidthSegments));
   const heightSegments = Math.max(2, Math.floor(sphereHeightSegments));
-  const geometry = atomSphereGeometry(widthSegments, heightSegments);
-  const maxVertexCount = geometry.getAttribute("position").count;
-  const maxIndexCount = geometry.getIndex()?.count ?? maxVertexCount;
-  geometry.dispose();
+  const { indexCount, vertexCount } = atomSphereGeometryBudget(
+    widthSegments,
+    heightSegments,
+  );
 
   return {
-    itemCount: items.length,
-    items,
-    key: atomBatchKey({
+    capacityKey: atomBatchCapacityKey({
+      itemCount: items.length,
+      sphereHeightSegments: heightSegments,
+      sphereWidthSegments: widthSegments,
+    }),
+    contentKey: atomBatchContentKey({
       items,
       sphereHeightSegments: heightSegments,
       sphereWidthSegments: widthSegments,
     }),
-    maxIndexCount,
-    maxVertexCount,
+    itemCount: items.length,
+    items,
+    maxIndexCount: indexCount,
+    maxVertexCount: vertexCount,
     sphereHeightSegments: heightSegments,
     sphereWidthSegments: widthSegments,
   };
 }
 
-function populateBatchedAtomMesh(
+export function initializeBatchedAtomMesh(
   mesh: BatchedMesh,
   batch: AtomBatchBuild,
+): number[] {
+  const geometry = prepareBatchGeometry(
+    atomSphereGeometry(batch.sphereWidthSegments, batch.sphereHeightSegments),
+  );
+  const geometryId = mesh.addGeometry(geometry);
+  geometry.dispose();
+
+  mesh.perObjectFrustumCulled = true;
+  mesh.sortObjects = true;
+
+  const batchIds: number[] = [];
+  for (let index = 0; index < batch.itemCount; index += 1) {
+    batchIds.push(mesh.addInstance(geometryId));
+  }
+  return batchIds;
+}
+
+export function updateBatchedAtomMeshInstances(
+  mesh: BatchedMesh,
+  batch: AtomBatchBuild,
+  batchIds: readonly number[],
   pickRegistry: BatchPickRegistry<AtomRenderItem>,
 ) {
   const matrix = new Matrix4();
   const position = new Vector3();
   const scale = new Vector3();
   const quaternion = new Quaternion();
-  const geometry = prepareBatchGeometry(
-    atomSphereGeometry(batch.sphereWidthSegments, batch.sphereHeightSegments),
-  );
-  const geometryId = mesh.addGeometry(geometry);
 
-  mesh.perObjectFrustumCulled = true;
-  mesh.sortObjects = true;
-
-  for (const item of batch.items) {
-    const batchId = mesh.addInstance(geometryId);
+  batch.items.forEach((item, index) => {
+    const batchId = batchIds[index]!;
     position.fromArray(item.position);
     scale.setScalar(item.radius);
     matrix.compose(position, quaternion, scale);
     mesh.setMatrixAt(batchId, matrix);
     setBatchedInstanceRgba(mesh, batchId, item.baseColor, item.opacity);
     registerBatchPickItem(pickRegistry, batchId, item);
-  }
+  });
 
-  geometry.dispose();
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
 }
 
 function itemForAtomId(
@@ -591,6 +627,30 @@ function atomSphereGeometry(
   return new SphereGeometry(1, widthSegments, heightSegments);
 }
 
+const atomSphereBudgetCache = new Map<
+  string,
+  { indexCount: number; vertexCount: number }
+>();
+
+function atomSphereGeometryBudget(
+  widthSegments: number,
+  heightSegments: number,
+) {
+  const key = `${widthSegments}:${heightSegments}`;
+  const cached = atomSphereBudgetCache.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const geometry = atomSphereGeometry(widthSegments, heightSegments);
+  const vertexCount = geometry.getAttribute("position").count;
+  const indexCount = geometry.getIndex()?.count ?? vertexCount;
+  geometry.dispose();
+  const budget = { indexCount, vertexCount };
+  atomSphereBudgetCache.set(key, budget);
+  return budget;
+}
+
 function prepareBatchGeometry<TGeometry extends BufferGeometry>(
   geometry: TGeometry,
 ): TGeometry {
@@ -599,7 +659,19 @@ function prepareBatchGeometry<TGeometry extends BufferGeometry>(
   return geometry;
 }
 
-function atomBatchKey({
+export function atomBatchCapacityKey({
+  itemCount,
+  sphereHeightSegments,
+  sphereWidthSegments,
+}: {
+  itemCount: number;
+  sphereHeightSegments: number;
+  sphereWidthSegments: number;
+}): string {
+  return `atoms:${itemCount}:${sphereWidthSegments}:${sphereHeightSegments}`;
+}
+
+export function atomBatchContentKey({
   items,
   sphereHeightSegments,
   sphereWidthSegments,

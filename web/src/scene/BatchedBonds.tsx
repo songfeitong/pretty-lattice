@@ -17,11 +17,8 @@ import {
 } from "three";
 
 import type { BondColorMode } from "../model";
-import { DEFAULT_BOND_COLOR } from "../model";
 import type { SelectionActivation } from "../selection/selectionActivationPreference";
-import { BOND_RADIUS } from "./sceneGeometry";
 import { STRUCTURE_RENDER_ORDER } from "./renderOrder";
-import { twoToneBondCylinderGeometry } from "./structureGeometry";
 import type { SceneMeshDetail } from "./StructureSceneObjects";
 import { StructureMaterial } from "./StructureMaterial";
 import type { ResolvedStructureMaterialFamily } from "./materialPresetResolver";
@@ -48,15 +45,25 @@ import {
   setBatchedInstanceRgba,
 } from "./batchedInstanceRgba";
 
-interface BondBatchBuild {
+export interface BondBatchBuild {
+  capacityKey: string;
+  contentKey: string;
+  instanceCount: number;
   itemCount: number;
   items: BondRenderItem[];
-  key: string;
   maxIndexCount: number;
   maxVertexCount: number;
   mode: BondColorMode;
   radialSegments: number;
 }
+
+interface InitializedBondBatchMesh {
+  batchIds: number[];
+  capacityKey: string;
+  mesh: BatchedMesh;
+}
+
+const BOND_UNIT_AXIS = new Vector3(0, 1, 0);
 
 export function BatchedBonds({
   bondRenderItems,
@@ -72,7 +79,6 @@ export function BatchedBonds({
   pulseBondId,
   pulseToken,
   selectionHighlightColor = SELECTION_HIGHLIGHT_COLOR,
-  thicknessScale,
 }: {
   bondRenderItems: BondRenderItem[];
   colorMode: BondColorMode;
@@ -87,14 +93,14 @@ export function BatchedBonds({
   pulseBondId: string | null;
   pulseToken: number;
   selectionHighlightColor?: string;
-  thicknessScale: number;
+  thicknessScale?: number;
 }) {
   const meshRef = useRef<BatchedMesh | null>(null);
   const pickRegistryRef = useRef<BatchPickRegistry<BondRenderItem>>(
     createBatchPickRegistry<BondRenderItem>(),
   );
-  const populatedBatchMeshRef = useRef<BatchedMesh | null>(null);
-  const populatedBatchKeyRef = useRef<string | null>(null);
+  const initializedMeshRef = useRef<InitializedBondBatchMesh | null>(null);
+  const appliedContentKeyRef = useRef<string | null>(null);
   const invalidate = useThree((state) => state.invalidate);
   const batch = useMemo(
     () =>
@@ -102,9 +108,8 @@ export function BatchedBonds({
         bondRenderItems,
         colorMode,
         radialSegments: meshDetail.bondRadialSegments,
-        radius: BOND_RADIUS * thicknessScale,
       }),
-    [bondRenderItems, colorMode, meshDetail.bondRadialSegments, thicknessScale],
+    [bondRenderItems, colorMode, meshDetail.bondRadialSegments],
   );
   const itemById = useMemo(
     () => new Map(bondRenderItems.map((item) => [item.id, item])),
@@ -123,25 +128,34 @@ export function BatchedBonds({
     const mesh = meshRef.current;
     if (!mesh || !batch) {
       pickRegistryRef.current = createBatchPickRegistry<BondRenderItem>();
-      populatedBatchMeshRef.current = null;
-      populatedBatchKeyRef.current = null;
+      initializedMeshRef.current = null;
+      appliedContentKeyRef.current = null;
       return;
     }
 
+    let initialized = initializedMeshRef.current;
     if (
-      populatedBatchMeshRef.current === mesh &&
-      populatedBatchKeyRef.current === batch.key
+      !initialized ||
+      initialized.mesh !== mesh ||
+      initialized.capacityKey !== batch.capacityKey
     ) {
+      initialized = {
+        batchIds: initializeBatchedBondMesh(mesh, batch),
+        capacityKey: batch.capacityKey,
+        mesh,
+      };
+      initializedMeshRef.current = initialized;
+      appliedContentKeyRef.current = null;
+    }
+
+    if (appliedContentKeyRef.current === batch.contentKey) {
       return;
     }
 
     const pickRegistry = createBatchPickRegistry<BondRenderItem>();
-    populateBatchedBondMesh(mesh, batch, pickRegistry);
+    updateBatchedBondMeshInstances(mesh, batch, initialized.batchIds, pickRegistry);
     pickRegistryRef.current = pickRegistry;
-    populatedBatchMeshRef.current = mesh;
-    populatedBatchKeyRef.current = batch.key;
-    mesh.computeBoundingBox();
-    mesh.computeBoundingSphere();
+    appliedContentKeyRef.current = batch.contentKey;
     invalidate();
   }, [batch, invalidate]);
 
@@ -215,27 +229,24 @@ export function BatchedBonds({
   }
 
   const isTransparent = batch.items.some((item) => item.opacity < 1);
-  const usesVertexColors = batch.mode === "bicolor";
-  const unicolorBondColor = batch.items[0]?.startColor ?? DEFAULT_BOND_COLOR;
 
   return (
     <>
       <batchedMesh
-        key={batch.key}
+        key={batch.capacityKey}
         ref={meshRef}
-        args={[batch.itemCount, batch.maxVertexCount, batch.maxIndexCount]}
+        args={[batch.instanceCount, batch.maxVertexCount, batch.maxIndexCount]}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         renderOrder={STRUCTURE_RENDER_ORDER.bondMesh}
       >
         <StructureMaterial
-          color={usesVertexColors ? undefined : unicolorBondColor}
+          color="#ffffff"
           depthWrite={!isTransparent}
           materialFamily={materialFamily}
           onBeforeCompile={enableBatchedInstanceRgba}
           opacity={1}
           transparent={isTransparent}
-          vertexColors={usesVertexColors}
           customProgramCacheKey={batchedInstanceRgbaProgramCacheKey}
         />
       </batchedMesh>
@@ -256,97 +267,119 @@ export function BatchedBonds({
   );
 }
 
-function createBondBatchBuild({
+export function createBondBatchBuild({
   bondRenderItems,
   colorMode,
   radialSegments,
-  radius,
 }: {
   bondRenderItems: BondRenderItem[];
   colorMode: BondColorMode;
   radialSegments: number;
-  radius: number;
 }): BondBatchBuild | null {
   const segments = Math.max(3, Math.floor(radialSegments));
-  const items = bondRenderItems;
+  const items = bondRenderItems.filter(
+    (item) => Number.isFinite(item.radius) && item.radius > 0,
+  );
 
-  if (items.length === 0 || radius <= 0) {
+  if (items.length === 0) {
     return null;
   }
 
-  if (colorMode === "bicolor") {
-    const vertexCount = items.length * twoToneBondVertexCount(segments);
-    const indexCount = items.length * twoToneBondIndexCount(segments);
-    return {
-      itemCount: items.length,
-      items,
-      key: bondBatchPopulationKey({
-        colorMode,
-        items,
-        radialSegments: segments,
-        radius,
-      }),
-      maxIndexCount: indexCount,
-      maxVertexCount: vertexCount,
-      mode: colorMode,
-      radialSegments: segments,
-    };
-  }
-
-  const geometry = unicolorBondGeometry(1, segments);
-  const maxVertexCount = geometry.getAttribute("position").count;
-  const maxIndexCount = geometry.getIndex()?.count ?? maxVertexCount;
-  geometry.dispose();
+  const instanceCount = colorMode === "bicolor" ? items.length * 2 : items.length;
+  const { indexCount, vertexCount } = unitCylinderGeometryBudget(segments);
 
   return {
-    itemCount: items.length,
-    items,
-    key: bondBatchPopulationKey({
+    capacityKey: bondBatchCapacityKey({
+      colorMode,
+      itemCount: items.length,
+      radialSegments: segments,
+    }),
+    contentKey: bondBatchPopulationKey({
       colorMode,
       items,
       radialSegments: segments,
-      radius,
     }),
-    maxIndexCount,
-    maxVertexCount,
+    instanceCount,
+    itemCount: items.length,
+    items,
+    maxIndexCount: indexCount,
+    maxVertexCount: vertexCount,
     mode: colorMode,
     radialSegments: segments,
   };
 }
 
-function populateBatchedBondMesh(
+export function initializeBatchedBondMesh(
   mesh: BatchedMesh,
   batch: BondBatchBuild,
-  pickRegistry: BatchPickRegistry<BondRenderItem>,
-) {
-  const matrix = new Matrix4();
-  const instanceColor = new Color(0xffffff);
-  const unicolorGeometry =
-    batch.mode === "unicolor"
-      ? unicolorBondGeometry(1, batch.radialSegments)
-      : null;
-  const unicolorGeometryId = unicolorGeometry
-    ? mesh.addGeometry(prepareBatchGeometry(unicolorGeometry))
-    : null;
+): number[] {
+  const geometry = prepareBatchGeometry(unitBondCylinderGeometry(batch.radialSegments));
+  const geometryId = mesh.addGeometry(geometry);
+  geometry.dispose();
 
   mesh.perObjectFrustumCulled = true;
   mesh.sortObjects = true;
 
-  for (const item of batch.items) {
-    const geometryId =
-      unicolorGeometryId ?? addTwoToneBondGeometry(mesh, item, batch);
-    const batchId = mesh.addInstance(geometryId);
-    const scale =
-      batch.mode === "unicolor"
-        ? new Vector3(item.radius, item.length, item.radius)
-        : new Vector3(1, 1, 1);
-    matrix.compose(item.center, item.quaternion, scale);
-    mesh.setMatrixAt(batchId, matrix);
-    setBatchedInstanceRgba(mesh, batchId, instanceColor, item.opacity);
-    registerBatchPickItem(pickRegistry, batchId, item);
+  const batchIds: number[] = [];
+  for (let index = 0; index < batch.instanceCount; index += 1) {
+    batchIds.push(mesh.addInstance(geometryId));
+  }
+  return batchIds;
+}
+
+export function updateBatchedBondMeshInstances(
+  mesh: BatchedMesh,
+  batch: BondBatchBuild,
+  batchIds: readonly number[],
+  pickRegistry: BatchPickRegistry<BondRenderItem>,
+) {
+  const matrix = new Matrix4();
+  const halfPosition = new Vector3();
+  const halfOffset = new Vector3();
+  const scale = new Vector3();
+  const startColor = new Color();
+  const endColor = new Color();
+
+  if (batch.mode === "bicolor") {
+    let instanceIndex = 0;
+    for (const item of batch.items) {
+      const startBatchId = batchIds[instanceIndex++]!;
+      const endBatchId = batchIds[instanceIndex++]!;
+      const halfLength = item.length / 2;
+      halfOffset
+        .copy(BOND_UNIT_AXIS)
+        .applyQuaternion(item.quaternion)
+        .multiplyScalar(item.length / 4);
+      scale.set(item.radius, halfLength, item.radius);
+
+      halfPosition.copy(item.center).sub(halfOffset);
+      matrix.compose(halfPosition, item.quaternion, scale);
+      mesh.setMatrixAt(startBatchId, matrix);
+      startColor.set(item.startColor);
+      setBatchedInstanceRgba(mesh, startBatchId, startColor, item.opacity);
+      registerBatchPickItem(pickRegistry, startBatchId, item);
+
+      halfPosition.copy(item.center).add(halfOffset);
+      matrix.compose(halfPosition, item.quaternion, scale);
+      mesh.setMatrixAt(endBatchId, matrix);
+      endColor.set(item.endColor);
+      setBatchedInstanceRgba(mesh, endBatchId, endColor, item.opacity);
+      registerBatchPickItem(pickRegistry, endBatchId, item);
+    }
+  } else {
+    batch.items.forEach((item, index) => {
+      const batchId = batchIds[index]!;
+      scale.set(item.radius, item.length, item.radius);
+      matrix.compose(item.center, item.quaternion, scale);
+      mesh.setMatrixAt(batchId, matrix);
+      startColor.set(item.startColor);
+      setBatchedInstanceRgba(mesh, batchId, startColor, item.opacity);
+      registerBatchPickItem(pickRegistry, batchId, item);
+    });
   }
 
-  unicolorGeometry?.dispose();
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
 }
 
 function BondHighlightAnimator({
@@ -428,25 +461,6 @@ function BondHighlightAnimator({
 
 function ignoreBondHighlightRaycast() {}
 
-function addTwoToneBondGeometry(
-  mesh: BatchedMesh,
-  item: BondRenderItem,
-  batch: BondBatchBuild,
-): number {
-  const geometry = prepareBatchGeometry(
-    twoToneBondCylinderGeometry({
-      endColor: item.endColor,
-      length: item.length,
-      radialSegments: batch.radialSegments,
-      radius: item.radius,
-      startColor: item.startColor,
-    }),
-  );
-  const geometryId = mesh.addGeometry(geometry);
-  geometry.dispose();
-  return geometryId;
-}
-
 function prepareBatchGeometry<TGeometry extends BufferGeometry>(
   geometry: TGeometry,
 ): TGeometry {
@@ -455,33 +469,54 @@ function prepareBatchGeometry<TGeometry extends BufferGeometry>(
   return geometry;
 }
 
-function unicolorBondGeometry(
-  radius: number,
-  radialSegments: number,
-): CylinderGeometry {
-  return new CylinderGeometry(radius, radius, 1, radialSegments);
+function unitBondCylinderGeometry(radialSegments: number): CylinderGeometry {
+  return new CylinderGeometry(1, 1, 1, radialSegments);
 }
 
-function twoToneBondVertexCount(radialSegments: number): number {
-  return 4 * (radialSegments + 1);
+const unitCylinderBudgetCache = new Map<
+  number,
+  { indexCount: number; vertexCount: number }
+>();
+
+function unitCylinderGeometryBudget(radialSegments: number) {
+  const cached = unitCylinderBudgetCache.get(radialSegments);
+  if (cached) {
+    return cached;
+  }
+
+  const geometry = unitBondCylinderGeometry(radialSegments);
+  const vertexCount = geometry.getAttribute("position").count;
+  const indexCount = geometry.getIndex()?.count ?? vertexCount;
+  geometry.dispose();
+  const budget = { indexCount, vertexCount };
+  unitCylinderBudgetCache.set(radialSegments, budget);
+  return budget;
 }
 
-function twoToneBondIndexCount(radialSegments: number): number {
-  return 12 * radialSegments;
+export function bondBatchCapacityKey({
+  colorMode,
+  itemCount,
+  radialSegments,
+}: {
+  colorMode: BondColorMode;
+  itemCount: number;
+  radialSegments: number;
+}): string {
+  const instanceCount = colorMode === "bicolor" ? itemCount * 2 : itemCount;
+  return `bonds:${instanceCount}:${radialSegments}`;
 }
 
 export function bondBatchPopulationKey({
   colorMode,
   items,
   radialSegments,
-  radius,
 }: {
   colorMode: BondColorMode;
   items: BondRenderItem[];
   radialSegments: number;
-  radius: number;
+  radius?: number;
 }): string {
-  let hash = hashString(`${colorMode}:${radialSegments}:${radius}`);
+  let hash = hashString(`${colorMode}:${radialSegments}`);
   for (const item of items) {
     hash = hashString(
       [

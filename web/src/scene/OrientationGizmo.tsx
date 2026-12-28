@@ -32,29 +32,32 @@ import {
 } from "./orientationGizmoMath";
 import { pickOrientationGizmoAxis } from "./orientationGizmoHitTesting";
 import { PREVIEW_AMBIENT_LIGHT_INTENSITY } from "./renderAppearance";
+import { INTERACTIVE_RENDERER_PARAMETERS } from "./rendererParameters";
 import type { VectorTuple } from "./viewMath";
 
 export const ORIENTATION_GIZMO_CAMERA_POSITION: VectorTuple = [0, 0, 5];
 const BASE_CAMERA_ZOOM = 53;
 const BASE_INNER_CANVAS_SIZE = 588;
-const CONE_LENGTH = 0.24;
-const CONE_RADIUS = 0.13;
+export const ORIENTATION_GIZMO_CONE_LENGTH = 0.24;
+export const ORIENTATION_GIZMO_CONE_RADIUS = 0.13;
 export const ORIENTATION_GIZMO_SCALE = 1.36;
 const GIZMO_CANVAS_SCALE = 2.4;
 const AXIS_HIT_RADIUS_PX = 18;
 export const ORIENTATION_GIZMO_LABEL_DISTANCE = 1.3;
 const LABEL_HIT_RADIUS_PX = 24;
-const LABEL_SCALE = 0.38;
+export const ORIENTATION_GIZMO_LABEL_SCALE = 0.38;
 const LABEL_FILL_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabel;
 const LABEL_HALO_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabelHalo;
 const LABEL_HOVER_COLOR = PREVIEW_THEME_COLORS.light.gizmoLabelHover;
-const LABEL_TEXTURE_SIZE = 1024;
-const LABEL_FONT_SIZE = 608;
-const LABEL_OUTLINE_WIDTH = 66;
-const ORIGIN_SPHERE_RADIUS = 0.13;
-const SHAFT_LENGTH = 0.82;
+export const ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE = 256;
+export const ORIENTATION_GIZMO_LABEL_FONT_SIZE = 152;
+const LABEL_OUTLINE_WIDTH = 16.5;
+const LABEL_VERTICAL_NUDGE = 1;
+export const ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS = 0.13;
+export const ORIENTATION_GIZMO_SHAFT_LENGTH = 0.82;
 const SHAFT_RADIUS = 0.055;
-export const ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL = BASE_CAMERA_ZOOM / BASE_INNER_CANVAS_SIZE;
+export const ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL =
+  BASE_CAMERA_ZOOM / BASE_INNER_CANVAS_SIZE;
 const Y_AXIS = new Vector3(0, 1, 0);
 
 export function OrientationGizmo({
@@ -80,6 +83,7 @@ export function OrientationGizmo({
 }) {
   const previewTheme = PREVIEW_THEME_COLORS[theme];
   const visualCanvasRef = useRef<HTMLDivElement | null>(null);
+  const visualCanvasRectRef = useRef<DOMRect | null>(null);
   const hoveredAxisRef = useRef<OrientationGizmoAxisLabel | null>(null);
   const lastPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -87,11 +91,50 @@ export function OrientationGizmo({
   const axes = useMemo(() => computeOrientationGizmoAxes(cellVectors), [cellVectors]);
   const [hoveredAxis, setHoveredAxis] = useState<OrientationGizmoAxisLabel | null>(null);
 
+  const refreshVisualCanvasRect = useCallback(() => {
+    const element = visualCanvasRef.current;
+    visualCanvasRectRef.current = element ? element.getBoundingClientRect() : null;
+  }, []);
+
+  useEffect(() => {
+    const element = visualCanvasRef.current;
+    if (!element) {
+      visualCanvasRectRef.current = null;
+      return;
+    }
+
+    refreshVisualCanvasRect();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        refreshVisualCanvasRect();
+      });
+      resizeObserver.observe(element);
+    }
+
+    window.addEventListener("resize", refreshVisualCanvasRect, { passive: true });
+    window.addEventListener("scroll", refreshVisualCanvasRect, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", refreshVisualCanvasRect);
+      window.removeEventListener("scroll", refreshVisualCanvasRect, true);
+    };
+  }, [refreshVisualCanvasRect, style]);
+
   const pickAxisFromPointer = useCallback(
     (event: { clientX: number; clientY: number }) => {
-      const rect = visualCanvasRef.current?.getBoundingClientRect();
+      let rect = visualCanvasRectRef.current;
       if (!rect) {
-        return null;
+        const element = visualCanvasRef.current;
+        if (!element) {
+          return null;
+        }
+        rect = element.getBoundingClientRect();
+        visualCanvasRectRef.current = rect;
       }
 
       return pickOrientationGizmoAxis({
@@ -99,13 +142,15 @@ export function OrientationGizmo({
         cameraOrientation: cameraOrientationRef.current,
         config: {
           axisHitRadiusPx: AXIS_HIT_RADIUS_PX,
-          axisStartDistance: ORIGIN_SPHERE_RADIUS * 1.25,
-          axisTipDistance: SHAFT_LENGTH + CONE_LENGTH,
+          axisStartDistance: ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS * 1.25,
+          axisTipDistance:
+            ORIENTATION_GIZMO_SHAFT_LENGTH + ORIENTATION_GIZMO_CONE_LENGTH,
           gizmoScale: ORIENTATION_GIZMO_SCALE,
           labelDistance: ORIENTATION_GIZMO_LABEL_DISTANCE,
           labelHitRadiusPx: LABEL_HIT_RADIUS_PX,
           pixelsPerWorldUnit:
-            Math.min(rect.width, rect.height) * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
+            Math.min(rect.width, rect.height) *
+            ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
         },
         pointer: {
           clientX: event.clientX,
@@ -241,7 +286,7 @@ export function OrientationGizmo({
           }}
           dpr={[1, 2]}
           frameloop="demand"
-          gl={{ antialias: true, alpha: true }}
+          gl={INTERACTIVE_RENDERER_PARAMETERS}
           style={{ pointerEvents: "none" }}
         >
           <ambientLight intensity={PREVIEW_AMBIENT_LIGHT_INTENSITY} />
@@ -307,7 +352,8 @@ function ResponsiveGizmoCamera() {
       return;
     }
 
-    camera.zoom = Math.min(size.width, size.height) * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
+    camera.zoom =
+      Math.min(size.width, size.height) * ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL;
     camera.updateProjectionMatrix();
     invalidate();
   }, [camera, invalidate, size.height, size.width]);
@@ -343,7 +389,9 @@ function OrientationGizmoScene({
       return;
     }
 
-    group.quaternion.copy(nextRotationRef.current.copy(cameraOrientationRef.current).invert());
+    group.quaternion.copy(
+      nextRotationRef.current.copy(cameraOrientationRef.current).invert(),
+    );
   });
 
   return (
@@ -412,11 +460,36 @@ function OrientationGizmoAxes({
   showLabelHalo?: boolean;
   showLabels?: boolean;
 }) {
+  const invalidate = useThree((state) => state.invalidate);
+  const [fontsReadyVersion, setFontsReadyVersion] = useState(0);
+
+  useEffect(() => {
+    if (!showLabels) {
+      return;
+    }
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    if (!fonts?.ready || fonts.status === "loaded") {
+      return;
+    }
+
+    let cancelled = false;
+    void fonts.ready.then(() => {
+      if (!cancelled) {
+        setFontsReadyVersion((version) => version + 1);
+        invalidate();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [invalidate, showLabels]);
+
   return (
     <group scale={ORIENTATION_GIZMO_SCALE}>
       {axes.map((axis) => (
         <AxisArrow
           axis={axis}
+          fontsReadyVersion={fontsReadyVersion}
           hovered={axis.label === hoveredAxis}
           key={axis.label}
           labelColor={labelColor}
@@ -427,7 +500,7 @@ function OrientationGizmoAxes({
         />
       ))}
       <mesh renderOrder={4}>
-        <sphereGeometry args={[ORIGIN_SPHERE_RADIUS, 40, 24]} />
+        <sphereGeometry args={[ORIENTATION_GIZMO_ORIGIN_SPHERE_RADIUS, 40, 24]} />
         <meshLambertMaterial color="#f3f2ee" />
       </mesh>
     </group>
@@ -436,6 +509,7 @@ function OrientationGizmoAxes({
 
 function AxisArrow({
   axis,
+  fontsReadyVersion,
   hovered,
   labelColor,
   labelHaloColor,
@@ -444,6 +518,7 @@ function AxisArrow({
   showLabel,
 }: {
   axis: OrientationGizmoAxisSpec;
+  fontsReadyVersion: number;
   hovered: boolean;
   labelColor: string;
   labelHaloColor: string;
@@ -455,21 +530,35 @@ function AxisArrow({
     () => new Quaternion().setFromUnitVectors(Y_AXIS, new Vector3(...axis.direction)),
     [axis.direction],
   );
-  const materialColor = hovered ? new Color(axis.color).lerp(new Color("#ffffff"), 0.3) : axis.color;
-  const emissiveColor = hovered ? new Color(axis.color).lerp(new Color("#ffffff"), 0.5) : "#000000";
+  const materialColor = hovered
+    ? new Color(axis.color).lerp(new Color("#ffffff"), 0.3)
+    : axis.color;
+  const emissiveColor = hovered
+    ? new Color(axis.color).lerp(new Color("#ffffff"), 0.5)
+    : "#000000";
 
   return (
     <group quaternion={axisRotation}>
-      <mesh position={[0, SHAFT_LENGTH / 2, 0]}>
-        <cylinderGeometry args={[SHAFT_RADIUS, SHAFT_RADIUS, SHAFT_LENGTH, 32]} />
+      <mesh position={[0, ORIENTATION_GIZMO_SHAFT_LENGTH / 2, 0]}>
+        <cylinderGeometry
+          args={[SHAFT_RADIUS, SHAFT_RADIUS, ORIENTATION_GIZMO_SHAFT_LENGTH, 32]}
+        />
         <meshLambertMaterial
           color={materialColor}
           emissive={emissiveColor}
           emissiveIntensity={hovered ? 0.35 : 0}
         />
       </mesh>
-      <mesh position={[0, SHAFT_LENGTH + CONE_LENGTH / 2, 0]}>
-        <coneGeometry args={[CONE_RADIUS, CONE_LENGTH, 40]} />
+      <mesh
+        position={[
+          0,
+          ORIENTATION_GIZMO_SHAFT_LENGTH + ORIENTATION_GIZMO_CONE_LENGTH / 2,
+          0,
+        ]}
+      >
+        <coneGeometry
+          args={[ORIENTATION_GIZMO_CONE_RADIUS, ORIENTATION_GIZMO_CONE_LENGTH, 40]}
+        />
         <meshLambertMaterial
           color={materialColor}
           emissive={emissiveColor}
@@ -478,6 +567,7 @@ function AxisArrow({
       </mesh>
       {showLabel ? (
         <AxisLabel
+          fontsReadyVersion={fontsReadyVersion}
           hovered={hovered}
           label={axis.label}
           labelColor={labelColor}
@@ -492,6 +582,7 @@ function AxisArrow({
 }
 
 function AxisLabel({
+  fontsReadyVersion,
   hovered,
   label,
   labelColor,
@@ -500,6 +591,7 @@ function AxisLabel({
   position,
   showHalo,
 }: {
+  fontsReadyVersion: number;
   hovered: boolean;
   label: string;
   labelColor: string;
@@ -508,8 +600,17 @@ function AxisLabel({
   position: VectorTuple;
   showHalo: boolean;
 }) {
-  const fillTexture = useMemo(() => createLabelAlphaMap(label, "fill"), [label]);
-  const outlineTexture = useMemo(() => createLabelAlphaMap(label, "outline"), [label]);
+  const fillTexture = useMemo(
+    () => createLabelAlphaMap(label, "fill"),
+    // fontsReadyVersion triggers texture regeneration once Geist finishes loading.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fontsReadyVersion, label],
+  );
+  const outlineTexture = useMemo(
+    () => createLabelAlphaMap(label, "outline"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fontsReadyVersion, label],
+  );
   const fillColor = hovered ? labelHoverColor : labelColor;
 
   useEffect(() => () => fillTexture.dispose(), [fillTexture]);
@@ -520,7 +621,7 @@ function AxisLabel({
       {showHalo ? (
         <sprite
           renderOrder={9}
-          scale={[LABEL_SCALE, LABEL_SCALE, 1]}
+          scale={[ORIENTATION_GIZMO_LABEL_SCALE, ORIENTATION_GIZMO_LABEL_SCALE, 1]}
         >
           <spriteMaterial
             alphaMap={outlineTexture}
@@ -534,7 +635,7 @@ function AxisLabel({
       ) : null}
       <sprite
         renderOrder={10}
-        scale={[LABEL_SCALE, LABEL_SCALE, 1]}
+        scale={[ORIENTATION_GIZMO_LABEL_SCALE, ORIENTATION_GIZMO_LABEL_SCALE, 1]}
       >
         <spriteMaterial
           alphaMap={fillTexture}
@@ -553,13 +654,13 @@ function createLabelAlphaMap(label: string, layer: "fill" | "outline") {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
 
-  canvas.width = LABEL_TEXTURE_SIZE;
-  canvas.height = LABEL_TEXTURE_SIZE;
+  canvas.width = ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE;
+  canvas.height = ORIENTATION_GIZMO_LABEL_TEXTURE_SIZE;
 
   if (context) {
     context.fillStyle = "#000000";
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.font = `italic 500 ${LABEL_FONT_SIZE}px Geist, 'Helvetica Neue', Arial, sans-serif`;
+    context.font = `italic 500 ${ORIENTATION_GIZMO_LABEL_FONT_SIZE}px Geist, 'Helvetica Neue', Arial, sans-serif`;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.lineJoin = "round";
@@ -568,7 +669,7 @@ function createLabelAlphaMap(label: string, layer: "fill" | "outline") {
     if (layer === "outline") {
       drawLabelOutline(context, label);
     } else {
-      context.fillText(label, canvas.width / 2, canvas.height / 2 + 4);
+      context.fillText(label, canvas.width / 2, canvas.height / 2 + LABEL_VERTICAL_NUDGE);
     }
   }
 
@@ -583,7 +684,7 @@ function createLabelAlphaMap(label: string, layer: "fill" | "outline") {
 
 function drawLabelOutline(context: CanvasRenderingContext2D, label: string) {
   const centerX = context.canvas.width / 2;
-  const centerY = context.canvas.height / 2 + 4;
+  const centerY = context.canvas.height / 2 + LABEL_VERTICAL_NUDGE;
 
   context.lineWidth = LABEL_OUTLINE_WIDTH;
   context.strokeStyle = "#ffffff";

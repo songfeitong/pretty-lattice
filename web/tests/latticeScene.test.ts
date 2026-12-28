@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OrthographicCamera, Quaternion, Vector3 } from "three";
+import { BatchedMesh, Color, Matrix4, OrthographicCamera, Quaternion, Vector3 } from "three";
 
 import type { AtomSpec, BondSpec, SceneSpec } from "../src/api/scene";
 import {
@@ -26,20 +26,38 @@ import {
   createSceneFog,
   polyhedronGeometryFromAtoms,
   previewSafeAreaForViewport,
-  twoToneBondCylinderGeometry,
 } from "../src/scene/LatticeScene";
+import { computeDepthFadingRange } from "../src/scene/sceneLayout";
+import {
+  EXPORT_RENDERER_PARAMETERS,
+  INTERACTIVE_RENDERER_PARAMETERS,
+} from "../src/scene/rendererParameters";
 import {
   applyCameraPoseSnapshot,
   createCameraPoseSnapshot,
 } from "../src/scene/cameraPose";
 import {
   createPolyhedronSurfaceBatchBuild,
-  disposePolyhedronSurfaceBatchBuild,
+  populateBatchedPolyhedraSurfaces,
 } from "../src/scene/BatchedPolyhedra";
-import { bondBatchPopulationKey } from "../src/scene/BatchedBonds";
+import {
+  atomBatchCapacityKey,
+  atomBatchContentKey,
+  createAtomBatchBuild,
+  initializeBatchedAtomMesh,
+  updateBatchedAtomMeshInstances,
+} from "../src/scene/BatchedAtoms";
+import {
+  bondBatchCapacityKey,
+  bondBatchPopulationKey,
+  createBondBatchBuild,
+  initializeBatchedBondMesh,
+  updateBatchedBondMeshInstances,
+} from "../src/scene/BatchedBonds";
 import { createAtomRenderItems } from "../src/scene/AtomRenderItems";
 import { createBondRenderItems } from "../src/scene/BondRenderItems";
 import {
+  batchIdsForItemId,
   createBatchPickRegistry,
   itemForBatchId,
   registerBatchPickItem,
@@ -524,47 +542,256 @@ describe("computeSceneLayout", () => {
     ).toBeCloseTo(1);
   });
 
-  test("builds bicolor bonds as one open cylinder side with a hard color boundary", () => {
-    const geometry = twoToneBondCylinderGeometry({
-      endColor: "#0000ff",
-      length: 4,
-      radialSegments: 4,
-      radius: 0.5,
-      startColor: "#ff0000",
+  test("builds bicolor bonds with one shared unit cylinder and two pickable half-instances", () => {
+    const style = createDefaultStyle();
+    const items = createBondRenderItems({
+      atoms: [
+        { ...atom("Na-0", [0, 0, 0]), element: "Na" },
+        { ...atom("Cl-1", [0, 4, 0]), element: "Cl" },
+      ],
+      bondColor: style.bondColor,
+      bondOpacity: 80,
+      bondRadius: 0.25,
+      bonds: [bond("bond-0", 0, 1)],
+      colorMode: "bicolor",
+      colorScheme: style.colorScheme,
+      style,
     });
-    const position = geometry.getAttribute("position");
-    const color = geometry.getAttribute("color");
-    const rowVertexCount = 5;
 
-    expect(position.count).toBe(4 * rowVertexCount);
-    expect(geometry.index?.count).toBe(2 * 4 * 2 * 3);
-    expect(position.getY(0)).toBeCloseTo(-2);
-    expect(position.getY(rowVertexCount)).toBeCloseTo(0);
-    expect(position.getY(rowVertexCount * 2)).toBeCloseTo(0);
-    expect(position.getY(rowVertexCount * 3)).toBeCloseTo(2);
-    expect([
-      color.getX(rowVertexCount),
-      color.getY(rowVertexCount),
-      color.getZ(rowVertexCount),
-    ]).toEqual([1, 0, 0]);
-    expect([
-      color.getX(rowVertexCount * 2),
-      color.getY(rowVertexCount * 2),
-      color.getZ(rowVertexCount * 2),
-    ]).toEqual([0, 0, 1]);
-
-    for (let index = 0; index < position.count; index += 1) {
-      const isCenterCapVertex =
-        Math.abs(position.getY(index)) < 1e-12 &&
-        Math.abs(position.getX(index)) < 1e-12 &&
-        Math.abs(position.getZ(index)) < 1e-12;
-
-      expect(isCenterCapVertex).toBe(false);
+    const batch = createBondBatchBuild({
+      bondRenderItems: items,
+      colorMode: "bicolor",
+      radialSegments: 12,
+    });
+    expect(batch).not.toBeNull();
+    if (!batch) {
+      throw new Error("Expected bicolor bond batch.");
     }
 
-    expect(firstTriangleNormalDotVertexNormal(geometry)).toBeGreaterThan(0);
+    expect(batch.itemCount).toBe(1);
+    expect(batch.instanceCount).toBe(2);
 
-    geometry.dispose();
+    const mesh = new BatchedMesh(
+      batch.instanceCount,
+      batch.maxVertexCount,
+      batch.maxIndexCount,
+    );
+    const batchIds = initializeBatchedBondMesh(mesh, batch);
+    expect(batchIds).toEqual([0, 1]);
+    // Only 1 shared unit cylinder geometry is allocated regardless of bond count.
+    expect(mesh.getGeometryIdAt(0)).toBe(0);
+    expect(mesh.getGeometryIdAt(1)).toBe(0);
+
+    const pickRegistry = createBatchPickRegistry<(typeof items)[number]>();
+    updateBatchedBondMeshInstances(mesh, batch, batchIds, pickRegistry);
+
+    expect(itemForBatchId(pickRegistry, 0)?.id).toBe("bond-0");
+    expect(itemForBatchId(pickRegistry, 1)?.id).toBe("bond-0");
+    expect(batchIdsForItemId(pickRegistry, "bond-0")).toEqual([0, 1]);
+
+    const startMatrix = new Matrix4();
+    const endMatrix = new Matrix4();
+    const startPos = new Vector3();
+    const endPos = new Vector3();
+    const startQuat = new Quaternion();
+    const endQuat = new Quaternion();
+    const startScale = new Vector3();
+    const endScale = new Vector3();
+    mesh.getMatrixAt(0, startMatrix).decompose(startPos, startQuat, startScale);
+    mesh.getMatrixAt(1, endMatrix).decompose(endPos, endQuat, endScale);
+
+    expectVectorClose([startPos.x, startPos.y, startPos.z], [0, 1, 0]);
+    expectVectorClose([endPos.x, endPos.y, endPos.z], [0, 3, 0]);
+    expectVectorClose([startScale.x, startScale.y, startScale.z], [0.25, 2, 0.25]);
+    expectVectorClose([endScale.x, endScale.y, endScale.z], [0.25, 2, 0.25]);
+
+    const startColor = new Color();
+    const endColor = new Color();
+    mesh.getColorAt(0, startColor);
+    mesh.getColorAt(1, endColor);
+    expect(startColor.getHexString()).toBe(new Color(items[0]!.startColor).getHexString());
+    expect(endColor.getHexString()).toBe(new Color(items[0]!.endColor).getHexString());
+
+    mesh.dispose();
+  });
+
+  test("updates atom and bond BatchedMesh instances in place without changing capacity key", () => {
+    const style = createDefaultStyle();
+    const atoms = [atom("Si-0", [0, 0, 0]), atom("Si-1", [2, 0, 0])];
+    const initialAtomItems = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms,
+      colorScheme: style.colorScheme,
+      style,
+    });
+    const updatedAtomItems = createAtomRenderItems({
+      atomOpacity: 50,
+      atoms,
+      colorScheme: style.colorScheme,
+      style: { ...style, atomRadius: 80 },
+    });
+
+    const initialAtomBatch = createAtomBatchBuild({
+      items: initialAtomItems,
+      sphereHeightSegments: 16,
+      sphereWidthSegments: 24,
+    })!;
+    const updatedAtomBatch = createAtomBatchBuild({
+      items: updatedAtomItems,
+      sphereHeightSegments: 16,
+      sphereWidthSegments: 24,
+    })!;
+
+    expect(updatedAtomBatch.capacityKey).toBe(initialAtomBatch.capacityKey);
+    expect(updatedAtomBatch.contentKey).not.toBe(initialAtomBatch.contentKey);
+    expect(atomBatchCapacityKey({ itemCount: 2, sphereHeightSegments: 16, sphereWidthSegments: 24 }))
+      .toBe(initialAtomBatch.capacityKey);
+    expect(atomBatchContentKey({ items: updatedAtomItems, sphereHeightSegments: 16, sphereWidthSegments: 24 }))
+      .toBe(updatedAtomBatch.contentKey);
+
+    const atomMesh = new BatchedMesh(
+      initialAtomBatch.itemCount,
+      initialAtomBatch.maxVertexCount,
+      initialAtomBatch.maxIndexCount,
+    );
+    const atomBatchIds = initializeBatchedAtomMesh(atomMesh, initialAtomBatch);
+    const atomPickRegistry = createBatchPickRegistry<(typeof initialAtomItems)[number]>();
+    updateBatchedAtomMeshInstances(atomMesh, initialAtomBatch, atomBatchIds, atomPickRegistry);
+    updateBatchedAtomMeshInstances(atomMesh, updatedAtomBatch, atomBatchIds, atomPickRegistry);
+
+    const atomPos = new Vector3();
+    const atomQuat = new Quaternion();
+    const atomScale = new Vector3();
+    atomMesh.getMatrixAt(0, new Matrix4()).decompose(atomPos, atomQuat, atomScale);
+    expect(atomScale.x).toBeCloseTo(updatedAtomItems[0]!.radius);
+    expect(itemForBatchId(atomPickRegistry, 0)?.opacity).toBeCloseTo(0.5);
+    atomMesh.dispose();
+
+    const bondSpec = bond("bond-0", 0, 1);
+    const initialBondItems = createBondRenderItems({
+      atoms,
+      bondColor: "#cccccc",
+      bondOpacity: 100,
+      bondRadius: 0.1,
+      bonds: [bondSpec],
+      colorMode: "bicolor",
+      colorScheme: style.colorScheme,
+      style,
+    });
+    const updatedBondItems = createBondRenderItems({
+      atoms,
+      bondColor: "#cccccc",
+      bondOpacity: 40,
+      bondRadius: 0.25,
+      bonds: [bondSpec],
+      colorMode: "bicolor",
+      colorScheme: style.colorScheme,
+      style,
+    });
+    const initialBondBatch = createBondBatchBuild({
+      bondRenderItems: initialBondItems,
+      colorMode: "bicolor",
+      radialSegments: 12,
+    })!;
+    const updatedBondBatch = createBondBatchBuild({
+      bondRenderItems: updatedBondItems,
+      colorMode: "bicolor",
+      radialSegments: 12,
+    })!;
+
+    expect(updatedBondBatch.capacityKey).toBe(initialBondBatch.capacityKey);
+    expect(updatedBondBatch.contentKey).not.toBe(initialBondBatch.contentKey);
+    expect(bondBatchCapacityKey({ colorMode: "bicolor", itemCount: 1, radialSegments: 12 }))
+      .toBe(initialBondBatch.capacityKey);
+
+    const bondMesh = new BatchedMesh(
+      initialBondBatch.instanceCount,
+      initialBondBatch.maxVertexCount,
+      initialBondBatch.maxIndexCount,
+    );
+    const bondBatchIds = initializeBatchedBondMesh(bondMesh, initialBondBatch);
+    const bondPickRegistry = createBatchPickRegistry<(typeof initialBondItems)[number]>();
+    updateBatchedBondMeshInstances(bondMesh, initialBondBatch, bondBatchIds, bondPickRegistry);
+    updateBatchedBondMeshInstances(bondMesh, updatedBondBatch, bondBatchIds, bondPickRegistry);
+
+    const bondScale = new Vector3();
+    bondMesh.getMatrixAt(0, new Matrix4()).decompose(atomPos, atomQuat, bondScale);
+    expect(bondScale.x).toBeCloseTo(0.25);
+    expect(itemForBatchId(bondPickRegistry, 1)?.opacity).toBeCloseTo(0.4);
+    bondMesh.dispose();
+  });
+
+  test("keeps bonds with positive per-bond radius overrides when global bond thickness is zero", () => {
+    const baseStyle = createDefaultStyle();
+    const overriddenBond = bond("bond-override", 0, 1);
+    const inheritedBond = bond("bond-inherited", 1, 2);
+    const style = {
+      ...baseStyle,
+      bondThickness: 0,
+      objectStyles: setBondOverrideProperty(
+        baseStyle.objectStyles,
+        overriddenBond.id,
+        "radius",
+        0.3,
+      ),
+    };
+    const items = createBondRenderItems({
+      atoms: [
+        atom("Si-0", [0, 0, 0]),
+        atom("Si-1", [2, 0, 0]),
+        atom("Si-2", [4, 0, 0]),
+      ],
+      bondColor: style.bondColor,
+      bondOpacity: 100,
+      bondRadius: 0,
+      bonds: [overriddenBond, inheritedBond],
+      colorMode: "bicolor",
+      colorScheme: style.colorScheme,
+      style,
+    });
+
+    expect(items.map((item) => item.id)).toEqual([overriddenBond.id]);
+    expect(items[0]?.radius).toBeCloseTo(0.3);
+
+    const batch = createBondBatchBuild({
+      bondRenderItems: items,
+      colorMode: "bicolor",
+      radialSegments: 12,
+    });
+    expect(batch).not.toBeNull();
+    expect(batch?.itemCount).toBe(1);
+  });
+
+  test("computes depth fading offsets from the active camera outward direction", () => {
+    const scene = sceneWithLongC();
+    const layoutAlongA = computeSceneLayout(
+      scene,
+      "uniform",
+      stateWithDirectAxis(scene.cell.vectors, createDefaultCrystalCameraState(), "a"),
+    );
+    const layoutAlongC = computeSceneLayout(
+      scene,
+      "uniform",
+      stateWithDirectAxis(scene.cell.vectors, createDefaultCrystalCameraState(), "c"),
+    );
+
+    expect(layoutAlongC.depthFadingBackOffset).toBeGreaterThan(
+      layoutAlongA.depthFadingBackOffset,
+    );
+
+    const rangeAlongC = computeDepthFadingRange(
+      scene,
+      layoutAlongC.groupPosition,
+      [0, 0, 1],
+      layoutAlongC.span,
+    );
+    expect(layoutAlongC.depthFadingBackOffset).toBeCloseTo(rangeAlongC.backOffset);
+    expect(layoutAlongC.depthFadingFrontOffset).toBeCloseTo(rangeAlongC.frontOffset);
+  });
+
+  test("splits interactive and export renderer drawing buffer parameters", () => {
+    expect(INTERACTIVE_RENDERER_PARAMETERS.preserveDrawingBuffer).toBe(false);
+    expect(EXPORT_RENDERER_PARAMETERS.preserveDrawingBuffer).toBe(true);
   });
 
   test("captures and applies a narrow orthographic camera pose snapshot", () => {
@@ -781,7 +1008,14 @@ describe("computeSceneLayout", () => {
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0, 2]);
     expect(batch.edgePositions).toHaveLength(72);
     expect(batch.key.startsWith("polyhedra:2:")).toBe(true);
-    disposePolyhedronSurfaceBatchBuild(batch);
+    const mesh = new BatchedMesh(
+      batch.itemCount,
+      batch.maxVertexCount,
+      batch.maxIndexCount,
+    );
+    populateBatchedPolyhedraSurfaces(mesh, batch);
+    expect(mesh.instanceCount).toBe(2);
+    mesh.dispose();
   });
 
   test("deduplicates coincident polyhedron surface faces across the batch", () => {
@@ -809,7 +1043,6 @@ describe("computeSceneLayout", () => {
     expect(batch.maxIndexCount).toBe(12);
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0]);
     expect(batch.edgePositions).toHaveLength(72);
-    disposePolyhedronSurfaceBatchBuild(batch);
   });
 
   test("keeps nearly coincident but distinct polyhedron surface faces", () => {
@@ -843,7 +1076,6 @@ describe("computeSceneLayout", () => {
     expect(batch.itemCount).toBe(2);
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0, 1]);
     expect(batch.edgePositions).toHaveLength(72);
-    disposePolyhedronSurfaceBatchBuild(batch);
   });
 
   test("normalizes orientation gizmo axes without orthogonalizing the cell", () => {
@@ -900,43 +1132,6 @@ function tetrahedronPolyhedron(): SceneSpec["polyhedra"][number] {
     visibilityDependencies: [],
     visibilityDependencyGroups: [],
   };
-}
-
-function firstTriangleNormalDotVertexNormal(
-  geometry: ReturnType<typeof twoToneBondCylinderGeometry>,
-) {
-  const position = geometry.getAttribute("position");
-  const normal = geometry.getAttribute("normal");
-  const index = geometry.index;
-
-  expect(index).not.toBeNull();
-
-  const a = index!.getX(0);
-  const b = index!.getX(1);
-  const c = index!.getX(2);
-  const pointA = new Vector3(
-    position.getX(a),
-    position.getY(a),
-    position.getZ(a),
-  );
-  const pointB = new Vector3(
-    position.getX(b),
-    position.getY(b),
-    position.getZ(b),
-  );
-  const pointC = new Vector3(
-    position.getX(c),
-    position.getY(c),
-    position.getZ(c),
-  );
-  const faceNormal = pointB.sub(pointA).cross(pointC.sub(pointA)).normalize();
-  const vertexNormal = new Vector3(
-    normal.getX(a),
-    normal.getY(a),
-    normal.getZ(a),
-  );
-
-  return faceNormal.dot(vertexNormal);
 }
 
 function sceneWithOffCenterAtoms(): SceneSpec {
