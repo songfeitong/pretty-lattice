@@ -1,19 +1,11 @@
 # Pretty Lattice Docs
 
-Project context lives in this directory. 
-
-Start with project constitution.
-
-Read the front-end design document before frontend-related work.
+Project context lives here. Code and tests are the source of truth; docs capture high-level boundaries, irreversible decisions, and domain references.
 
 ## Core Documents
 
-- [Project Constitution](constitution.md): product definition, release shape, tech stack, and current project boundary.
-- [Development Setup](development.md): local commands for the Python package, web app, tests, and builds.
-- [Front-End Design](front-end.md): required reading before frontend work; covers the UI stack, component boundaries, workspace layout, and visual direction.
-- [Decisions](decisions/index.md): accepted architecture and product decisions.
-- [Specs](specs/index.md): lightweight product and interaction specs for planned UI surfaces.
-
-## Notes
-
-- [Notes Index](notes/index.md): focused research notes and implementation references.
+- [Architecture](architecture.md): product boundary, release shape, Python/Web split, and state/rendering model.
+- [Development Setup](development.md): local commands for Python, Web, tests, and release builds.
+- [Front-End Design](front-end.md): UI stack, theme tokens, and workspace layout principles.
+- [Decisions](decisions/index.md): key architecture and product decisions.
+- [References](references/index.md): crystallography math, rendering policies, and design references.

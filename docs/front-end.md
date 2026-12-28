@@ -23,7 +23,7 @@ Use shadcn/ui for panels, buttons, inputs, overlays, and other application contr
 
 ## Design Style
 
-Follow the Vercel-inspired neutral theme in [vercel_design.md](notes/vercel_design.md) and build controls with shadcn/ui. Support light, dark, and system theme preferences through semantic color tokens rather than component-local color overrides.
+Follow the Vercel-inspired neutral theme in [vercel_design.md](references/vercel_design.md) and build controls with shadcn/ui. Support light, dark, and system theme preferences through semantic color tokens rather than component-local color overrides.
 
 The interface should be quiet, high-contrast, and mostly neutral. Use color sparingly for state, focus, and scientific meaning, not decoration.
 
