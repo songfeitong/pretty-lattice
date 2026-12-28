@@ -406,6 +406,22 @@ describe("FigureWorkspaceStore and appearance stability", () => {
       });
       expect(result.current.exportSettings.width).toBe(editedWidth);
       expect(result.current.exportSettings.height).toBe(expectedHeight);
+
+      // Blurring an unmodified height input must not overwrite the width-derived scale.
+      act(() => {
+        const unchangedHeightCommit = setExportDimension(
+          result.current.exportSettings,
+          "height",
+          expectedHeight,
+          projectedSize!,
+        );
+        result.current.handleExportSettingsChange(unchangedHeightCommit, {
+          editedDimension: "height",
+        });
+        result.current.syncProjectedSizeForExportTab();
+      });
+      expect(result.current.exportSettings.width).toBe(editedWidth);
+      expect(result.current.exportSettings.height).toBe(expectedHeight);
     }
 
     runLockedDimensionCheck(10, 1, 1004, 100);

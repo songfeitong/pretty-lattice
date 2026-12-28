@@ -185,24 +185,34 @@ export function useFigureExportController({
       nextExportSettings: ExportSettingsState,
       metadata?: ExportSettingsChangeMetadata,
     ) => {
-      store.update((current) => ({
-        ...current,
-        exportError: null,
-        exportProjection: {
-          ...current.exportProjection,
-          pixelsPerProjectedUnit: deriveExportProjectedScale(
-            current.figure.export,
-            nextExportSettings,
-            current.exportProjection.projectedSize,
-            current.exportProjection.pixelsPerProjectedUnit,
-            metadata?.editedDimension,
-          ),
-        },
-        figure: {
-          ...current.figure,
-          export: nextExportSettings,
-        },
-      }));
+      store.update((current) => {
+        const unchangedDimensionsWithEditMetadata =
+          metadata?.editedDimension !== undefined &&
+          nextExportSettings.width === current.figure.export.width &&
+          nextExportSettings.height === current.figure.export.height &&
+          nextExportSettings.aspectRatioLocked ===
+            current.figure.export.aspectRatioLocked;
+        return {
+          ...current,
+          exportError: null,
+          exportProjection: {
+            ...current.exportProjection,
+            pixelsPerProjectedUnit: unchangedDimensionsWithEditMetadata
+              ? current.exportProjection.pixelsPerProjectedUnit
+              : deriveExportProjectedScale(
+                  current.figure.export,
+                  nextExportSettings,
+                  current.exportProjection.projectedSize,
+                  current.exportProjection.pixelsPerProjectedUnit,
+                  metadata?.editedDimension,
+                ),
+          },
+          figure: {
+            ...current.figure,
+            export: nextExportSettings,
+          },
+        };
+      });
     },
     [store],
   );

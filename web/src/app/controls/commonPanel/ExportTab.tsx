@@ -110,6 +110,9 @@ export function ExportTabContent({
   });
 
   function setDimension(dimension: ExportDimension, value: number) {
+    if (value === settings[dimension]) {
+      return;
+    }
     onSettingsChange(
       setExportDimension(settings, dimension, value, exportProjectedSize),
       { editedDimension: dimension },

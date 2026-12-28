@@ -5,7 +5,11 @@ import { OrthographicCamera, Quaternion } from "three";
 import type { CameraInteractionStore } from "../model/cameraInteractionStore";
 import type { CameraCommand } from "../model/crystalCameraState";
 import type { PreviewSafeArea } from "../model/layout";
-import { clampViewScale, type InteractionMode } from "../model/viewState";
+import {
+  DEFAULT_VIEW_SCALE,
+  clampViewScale,
+  type InteractionMode,
+} from "../model/viewState";
 import { applyCameraPose } from "./cameraPose";
 import {
   applyCameraPoseAnimationFrame,
@@ -251,8 +255,9 @@ export function PreviewCameraController({
     if (!isInitialMount && commandChanged && cameraCommand.kind === "reset") {
       resetControlsInstance(() => {
         applyCameraPose(camera, cameraPoseRef.current, layout.span);
+        const nextViewScale = DEFAULT_VIEW_SCALE;
+        cameraInteractionStore.setViewScaleSnapshot(nextViewScale);
         if (camera instanceof OrthographicCamera) {
-          const nextViewScale = cameraInteractionStore.getViewScaleSnapshot();
           const {
             effectiveSafeArea: currentSafeArea,
             fitZoom: currentFitZoom,

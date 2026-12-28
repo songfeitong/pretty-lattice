@@ -1333,6 +1333,39 @@ describe("LatticeScene camera commands", () => {
     expect(parsed.scaleAfterResetAll).toBeCloseTo(1, 10);
     expect(parsed.cameraScaleAfterResetAll).toBeCloseTo(1, 10);
   });
+
+  test("B6 residual: reset command restores DEFAULT_VIEW_SCALE even if an inertia frame overwrote the store snapshot before commit", () => {
+    const scene = orthogonalScene();
+    const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
+    const cameraInteractionStore = createCameraInteractionStore();
+    const props = {
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
+      cameraInteractionStore,
+      componentOpacity: createDefaultComponentOpacity(),
+      interactionLocked: false,
+      interactionMode: "trackball" as const,
+      scene,
+      style: createDefaultStyle(),
+    };
+
+    const { rerender } = render(<LatticeScene {...props} />);
+    const initialZoom = mockCamera.zoom;
+
+    // Simulate an intervening inertia frame overwriting the store snapshot before reset commits.
+    cameraInteractionStore.setViewScaleSnapshot(0.945537);
+    mockCamera.zoom = initialZoom * 0.945537;
+    mockCamera.updateProjectionMatrix();
+
+    rerender(
+      <LatticeScene
+        {...props}
+        cameraCommand={{ camera: defaultCamera, id: 1, kind: "reset" }}
+      />,
+    );
+
+    expect(cameraInteractionStore.getViewScaleSnapshot()).toBeCloseTo(1, 10);
+    expect(mockCamera.zoom).toBeCloseTo(initialZoom, 10);
+  });
 });
 
 function orthogonalScene(): SceneSpec {

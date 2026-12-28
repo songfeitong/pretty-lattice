@@ -190,6 +190,9 @@ export function setExportDimension(
   projectedSize?: ExportProjectedSize,
 ): ExportSettingsState {
   const nextValue = clampExportDimension(value);
+  if (nextValue === settings[dimension]) {
+    return settings;
+  }
   if (!settings.aspectRatioLocked) {
     return {
       ...settings,
