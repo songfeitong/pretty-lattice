@@ -4,6 +4,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -26,22 +27,26 @@ def main() -> None:
         run(["bun", "install", "--frozen-lockfile"], cwd=WEB_ROOT)
 
     run(["bun", "run", "build"], cwd=WEB_ROOT)
-    copy_web_dist()
+    published_artifacts: list[Path] = []
+    try:
+        copy_web_dist()
 
-    with tempfile.TemporaryDirectory(prefix="pretty-lattice-build-") as staging_dir_name:
-        staging_dir = Path(staging_dir_name)
-        run(["uv", "build", "--out-dir", str(staging_dir)], cwd=PROJECT_ROOT)
-        wheel_path = newest_wheel(staging_dir)
-        verify_wheel_static_assets(wheel_path)
-        publish_release_artifacts(staging_dir, dist_dir)
-    if not args.keep_web_static:
-        clean_web_static()
+        with tempfile.TemporaryDirectory(prefix="pretty-lattice-build-") as staging_dir_name:
+            staging_dir = Path(staging_dir_name)
+            run(["uv", "build", "--out-dir", str(staging_dir)], cwd=PROJECT_ROOT)
+            wheel_path = newest_wheel(staging_dir)
+            sdist_path = newest_sdist(staging_dir)
+            verify_wheel_static_assets(wheel_path)
+            verify_sdist_static_assets(sdist_path)
+            published_artifacts = publish_release_artifacts(staging_dir, dist_dir)
+    finally:
+        if not args.keep_web_static:
+            clean_web_static()
 
     print()
     print(f"Built release artifacts in {dist_dir}:")
-    for artifact in sorted(dist_dir.iterdir()):
-        if artifact.suffix in {".whl", ".gz"}:
-            print(f"  {artifact.name}")
+    for artifact in sorted(published_artifacts, key=lambda path: path.name):
+        print(f"  {artifact.name}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -119,18 +124,32 @@ def newest_wheel(dist_dir: Path) -> Path:
     return wheels[-1]
 
 
-def publish_release_artifacts(staging_dir: Path, dist_dir: Path) -> None:
-    artifacts = [
-        artifact
-        for artifact in staging_dir.iterdir()
-        if artifact.is_file() and artifact.suffix in {".whl", ".gz"}
-    ]
+def newest_sdist(dist_dir: Path) -> Path:
+    sdists = sorted(dist_dir.glob("*.tar.gz"), key=lambda path: path.stat().st_mtime)
+    if not sdists:
+        raise SystemExit(f"No source distribution found in {dist_dir}")
+    return sdists[-1]
+
+
+def publish_release_artifacts(staging_dir: Path, dist_dir: Path) -> list[Path]:
+    artifacts = sorted(
+        (
+            artifact
+            for artifact in staging_dir.iterdir()
+            if artifact.is_file() and artifact.suffix in {".whl", ".gz"}
+        ),
+        key=lambda path: path.name,
+    )
     if not artifacts:
         raise SystemExit(f"No release artifacts found in {staging_dir}")
 
     dist_dir.mkdir(parents=True, exist_ok=True)
+    published: list[Path] = []
     for artifact in artifacts:
-        shutil.copy2(artifact, dist_dir / artifact.name)
+        destination = dist_dir / artifact.name
+        shutil.copy2(artifact, destination)
+        published.append(destination)
+    return published
 
 
 def verify_wheel_static_assets(wheel_path: Path) -> None:
@@ -150,6 +169,28 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
         raise SystemExit(f"Wheel is missing bundled frontend files:\n{lines}")
 
     print(f"Verified bundled frontend assets in {wheel_path.name}", flush=True)
+
+
+def verify_sdist_static_assets(sdist_path: Path) -> None:
+    with tarfile.open(sdist_path, "r:gz") as archive:
+        names = {member.name for member in archive.getmembers() if member.isfile()}
+
+    has_pyproject = any(name.endswith("/pyproject.toml") for name in names)
+    has_index = any(name.endswith("/src/pretty_lattice/web_static/index.html") for name in names)
+    has_assets = any("/src/pretty_lattice/web_static/assets/" in name for name in names)
+    missing: list[str] = []
+    if not has_pyproject:
+        missing.append("pyproject.toml")
+    if not has_index:
+        missing.append("src/pretty_lattice/web_static/index.html")
+    if not has_assets:
+        missing.append("src/pretty_lattice/web_static/assets/")
+
+    if missing:
+        lines = "\n".join(f"  - {name}" for name in missing)
+        raise SystemExit(f"Source distribution is missing required files:\n{lines}")
+
+    print(f"Verified bundled frontend assets in {sdist_path.name}", flush=True)
 
 
 if __name__ == "__main__":

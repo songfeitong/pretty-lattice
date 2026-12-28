@@ -26,6 +26,7 @@ node_modules/
 dist/
 build/
 web/dist/
+src/pretty_lattice/web_static/
 .vite/
 .next/
 coverage/

@@ -1416,15 +1416,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1454,15 +1449,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1525,15 +1515,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1563,15 +1548,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1634,15 +1614,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1672,15 +1647,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1743,15 +1713,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1781,15 +1746,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1819,15 +1779,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -1923,15 +1878,10 @@
         "bonded"
       ],
       "visibilityDependencies": [
-        "boundaryAtoms",
         "oneHopBondedAtoms"
       ],
       "visibilityDependencyGroups": [
         [
-          "oneHopBondedAtoms"
-        ],
-        [
-          "boundaryAtoms",
           "oneHopBondedAtoms"
         ]
       ]
@@ -3547,7 +3497,7 @@
         0,
         -1
       ],
-      "length": 2.063451595114361,
+      "length": 2.0634515951143615,
       "startAtomIndex": 0,
       "endAtomIndex": 40,
       "visibilityDependencies": [
@@ -3706,7 +3656,7 @@
         0,
         0
       ],
-      "length": 2.0634515951143615,
+      "length": 2.063451595114362,
       "startAtomIndex": 8,
       "endAtomIndex": 35,
       "visibilityDependencies": [],
@@ -3841,7 +3791,7 @@
         0,
         0
       ],
-      "length": 2.175221325613824,
+      "length": 2.1752213256138244,
       "startAtomIndex": 8,
       "endAtomIndex": 30,
       "visibilityDependencies": [],
@@ -4048,7 +3998,7 @@
         0,
         -1
       ],
-      "length": 2.063451595114361,
+      "length": 2.0634515951143615,
       "startAtomIndex": 11,
       "endAtomIndex": 40,
       "visibilityDependencies": [
@@ -4354,7 +4304,7 @@
         0,
         0
       ],
-      "length": 2.2469144076170293,
+      "length": 2.2469144076170298,
       "startAtomIndex": 15,
       "endAtomIndex": 30,
       "visibilityDependencies": [],
@@ -4561,7 +4511,7 @@
         0,
         0
       ],
-      "length": 2.2469144076170293,
+      "length": 2.246914407617029,
       "startAtomIndex": 16,
       "endAtomIndex": 54,
       "visibilityDependencies": [
@@ -4975,7 +4925,7 @@
         0,
         -1
       ],
-      "length": 1.5356445400595253,
+      "length": 1.5356445400595256,
       "startAtomIndex": 19,
       "endAtomIndex": 40,
       "visibilityDependencies": [
@@ -5478,7 +5428,7 @@
         0,
         -1
       ],
-      "length": 2.175221325613825,
+      "length": 2.1752213256138244,
       "startAtomIndex": 14,
       "endAtomIndex": 24,
       "visibilityDependencies": [
@@ -5515,7 +5465,7 @@
         0,
         0
       ],
-      "length": 2.2469144076170293,
+      "length": 2.246914407617029,
       "startAtomIndex": 62,
       "endAtomIndex": 24,
       "visibilityDependencies": [
@@ -6071,7 +6021,7 @@
         0,
         -1
       ],
-      "length": 2.063451595114361,
+      "length": 2.0634515951143615,
       "startAtomIndex": 1,
       "endAtomIndex": 33,
       "visibilityDependencies": [
@@ -6108,7 +6058,7 @@
         0,
         -1
       ],
-      "length": 2.063451595114361,
+      "length": 2.0634515951143615,
       "startAtomIndex": 12,
       "endAtomIndex": 33,
       "visibilityDependencies": [
@@ -7218,7 +7168,7 @@
         -1,
         -1
       ],
-      "length": 2.175221325613825,
+      "length": 2.1752213256138244,
       "startAtomIndex": 5,
       "endAtomIndex": 50,
       "visibilityDependencies": [
@@ -7463,7 +7413,7 @@
         -1,
         0
       ],
-      "length": 2.063451595114361,
+      "length": 2.0634515951143606,
       "startAtomIndex": 7,
       "endAtomIndex": 61,
       "visibilityDependencies": [
@@ -8222,8 +8172,13 @@
         ],
         [
           1,
-          5,
-          3
+          6,
+          4
+        ],
+        [
+          4,
+          6,
+          2
         ],
         [
           5,
@@ -8231,19 +8186,14 @@
           3
         ],
         [
-          4,
-          6,
-          2
+          1,
+          5,
+          3
         ],
         [
           5,
           4,
           2
-        ],
-        [
-          1,
-          6,
-          4
         ],
         [
           1,
@@ -8293,13 +8243,13 @@
           1
         ],
         [
-          2,
           3,
+          1,
           5
         ],
         [
+          2,
           3,
-          1,
           5
         ],
         [
@@ -8330,26 +8280,6 @@
       "faces": [
         [
           1,
-          6,
-          3
-        ],
-        [
-          3,
-          6,
-          2
-        ],
-        [
-          1,
-          4,
-          6
-        ],
-        [
-          4,
-          2,
-          6
-        ],
-        [
-          1,
           3,
           5
         ],
@@ -8359,14 +8289,34 @@
           2
         ],
         [
+          1,
+          5,
+          4
+        ],
+        [
           5,
           2,
           4
         ],
         [
+          3,
+          6,
+          2
+        ],
+        [
           1,
-          5,
-          4
+          6,
+          3
+        ],
+        [
+          4,
+          2,
+          6
+        ],
+        [
+          1,
+          4,
+          6
         ]
       ],
       "visibilityDependencies": [
@@ -8411,13 +8361,13 @@
           1
         ],
         [
-          2,
           3,
+          1,
           6
         ],
         [
+          2,
           3,
-          1,
           6
         ],
         [
@@ -8453,14 +8403,14 @@
       ],
       "faces": [
         [
-          6,
           5,
+          2,
           4
         ],
         [
-          6,
-          3,
-          5
+          1,
+          4,
+          2
         ],
         [
           5,
@@ -8468,14 +8418,14 @@
           2
         ],
         [
-          5,
-          2,
-          4
+          3,
+          1,
+          2
         ],
         [
           6,
-          1,
-          3
+          5,
+          4
         ],
         [
           6,
@@ -8483,14 +8433,14 @@
           1
         ],
         [
+          6,
           3,
-          1,
-          2
+          5
         ],
         [
+          6,
           1,
-          4,
-          2
+          3
         ]
       ],
       "visibilityDependencies": [
@@ -8881,13 +8831,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -8945,13 +8895,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9009,13 +8959,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9073,13 +9023,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9137,13 +9087,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9201,13 +9151,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9265,13 +9215,13 @@
           2
         ],
         [
-          1,
           5,
+          2,
           3
         ],
         [
+          1,
           5,
-          2,
           3
         ],
         [
@@ -9310,26 +9260,6 @@
       "faces": [
         [
           1,
-          6,
-          3
-        ],
-        [
-          3,
-          6,
-          2
-        ],
-        [
-          1,
-          4,
-          6
-        ],
-        [
-          4,
-          2,
-          6
-        ],
-        [
-          1,
           3,
           5
         ],
@@ -9339,14 +9269,34 @@
           2
         ],
         [
+          1,
+          5,
+          4
+        ],
+        [
           5,
           2,
           4
         ],
         [
+          3,
+          6,
+          2
+        ],
+        [
           1,
-          5,
-          4
+          6,
+          3
+        ],
+        [
+          4,
+          2,
+          6
+        ],
+        [
+          1,
+          4,
+          6
         ]
       ],
       "visibilityDependencies": [
@@ -9393,13 +9343,13 @@
           1
         ],
         [
-          2,
           3,
+          1,
           6
         ],
         [
+          2,
           3,
-          1,
           6
         ],
         [
@@ -9457,13 +9407,13 @@
           1
         ],
         [
-          2,
           5,
+          1,
           3
         ],
         [
+          2,
           5,
-          1,
           3
         ],
         [
@@ -9521,13 +9471,13 @@
           1
         ],
         [
-          2,
           5,
+          1,
           3
         ],
         [
+          2,
           5,
-          1,
           3
         ],
         [
@@ -9564,6 +9514,21 @@
       "beta": "90.0",
       "gamma": "90.0"
     },
+    "parameters": {
+      "a": 4.65491719,
+      "b": 5.9707551,
+      "c": 10.23619605,
+      "alpha": 90.0,
+      "beta": 90.0,
+      "gamma": 90.0,
+      "volume": 284.49838986333424
+    },
+    "elementCounts": {
+      "Li": 4,
+      "Fe": 4,
+      "P": 4,
+      "O": 16
+    },
     "symmetry": {
       "available": true,
       "spaceGroup": "Pnma",
@@ -9573,5 +9538,7 @@
       "crystalSystem": "orthorhombic",
       "latticeSystem": "orthorhombic"
     }
-  }
+  },
+  "connectivity": "ready",
+  "bondAlgorithm": "crystal-nn"
 }

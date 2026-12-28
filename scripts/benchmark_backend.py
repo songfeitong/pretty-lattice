@@ -30,9 +30,9 @@ from pymatgen.core import Structure
 from pymatgen.core.local_env import CrystalNN, MinimumDistanceNN
 from pymatgen.io.cif import CifWriter
 
-import pretty_lattice.server.preview_service as preview_service
-import pretty_lattice.structures.connectivity as connectivity_module
+import pretty_lattice.structures.neighbors as neighbors_module
 from pretty_lattice.server.app import create_app
+from pretty_lattice.server.cache import RecentStructureCache
 from pretty_lattice.structures.readers import read_structure_bytes
 from pretty_lattice.structures.scene_builder import build_scene_response, build_scene_spec
 from pretty_lattice.structures.warning_policy import suppress_third_party_structure_warnings
@@ -183,7 +183,7 @@ def _benchmark_cutoff_tables(*, full: bool) -> dict[str, dict[str, Any]]:
         structure = _load_structure("SrTiO3.cif", supercell)
         samples = full_samples if full else min(full_samples, 2)
         table, durations = _measure(
-            lambda structure=structure: connectivity_module._vesta_neighbor_records_by_site(
+            lambda structure=structure: neighbors_module.vesta_neighbor_records_by_site(
                 structure
             ),
             samples=samples,
@@ -380,9 +380,9 @@ def _timed_preview_request(
     return duration, scene
 
 
-def _wait_for_preview_worker(*, timeout: float = 10) -> None:
+def _wait_for_preview_worker(cache: RecentStructureCache, *, timeout: float = 10) -> None:
     deadline = perf_counter() + timeout
-    while preview_service.PREVIEW_STRUCTURE_CACHE.stats().misses == 0:
+    while cache.stats().misses == 0:
         if perf_counter() >= deadline:
             raise TimeoutError("Preview worker did not start before benchmark timeout.")
         time.sleep(0.005)
@@ -395,9 +395,11 @@ def _benchmark_service(*, full: bool) -> dict[str, Any]:
     repeat_structure = _load_structure("SrTiO3.cif", repeat_supercell)
     repeat_payload = str(CifWriter(repeat_structure)).encode()
 
-    with _running_backend() as base_url:
+    app = create_app(dev_static_fallback=False, prewarm_structure_stack=False)
+    cache: RecentStructureCache = app.state.structure_cache
+    with _running_backend(app) as base_url:
         with httpx.Client(base_url=base_url, timeout=180, trust_env=False) as client:
-            preview_service.PREVIEW_STRUCTURE_CACHE.clear()
+            cache.clear()
             with ThreadPoolExecutor(max_workers=1) as executor:
                 preview_future = executor.submit(
                     _timed_preview_request,
@@ -405,14 +407,14 @@ def _benchmark_service(*, full: bool) -> dict[str, Any]:
                     payload=responsiveness_payload,
                     filename="responsiveness.cif",
                 )
-                _wait_for_preview_worker()
+                _wait_for_preview_worker(cache)
                 health_started = perf_counter()
                 health_response = client.get("/api/health")
                 health_seconds = perf_counter() - health_started
                 preview_seconds, responsiveness_scene = preview_future.result()
             health_response.raise_for_status()
 
-            preview_service.PREVIEW_STRUCTURE_CACHE.clear()
+            cache.clear()
             uncached_seconds, uncached_scene = _timed_preview_request(
                 client,
                 payload=repeat_payload,
@@ -425,7 +427,7 @@ def _benchmark_service(*, full: bool) -> dict[str, Any]:
                 filename="repeat.cif",
                 bond_algorithm="cut-off-dict",
             )
-            cache_stats = preview_service.PREVIEW_STRUCTURE_CACHE.stats()
+            cache_stats = cache.stats()
 
     blocking_preview_started = threading.Event()
     blocking_app = _blocking_control_app(blocking_preview_started)

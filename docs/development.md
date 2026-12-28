@@ -56,5 +56,6 @@ uv run prl --no-open
 cd web && bun run dev
 ```
 
-Open the Vite URL in the browser. The production packaging path will later build `web/dist`
-and copy it into `src/pretty_lattice/web_static/` so normal users only need the Python package.
+Open the Vite URL in the browser. For release builds, run `uv run python scripts/build_release.py`
+to build `web/dist`, copy the static bundle into `src/pretty_lattice/web_static/`, build and verify
+the Python wheel and source distribution, and clean up the temporary static files.
