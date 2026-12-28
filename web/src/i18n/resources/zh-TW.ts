@@ -25,6 +25,7 @@ export const zhTW = {
     resetRoll: "重設滾轉",
     resetVectorsDraft: "重設向量草稿",
     resetView: "重設視圖",
+    retry: "重試",
   },
   app: {
     about: "關於",
@@ -148,6 +149,7 @@ export const zhTW = {
     elementGroup: "{{element}} 原子",
     hiddenAtoms: "隱藏的原子",
     hiddenBonds: "隱藏的鍵結",
+    loadingBonds: "正在載入鍵結",
     radius: "R (Å)",
     restoreElementVisibility: "讓 {{atom}} 恢復繼承元素可見性",
     setAtomColor: "設定 {{atom}} 顏色",
@@ -268,6 +270,7 @@ export const zhTW = {
   },
   validation: {
     bondingFailed: "鍵結重算失敗",
+    exportFailed: "無法匯出此結構圖形。",
     exportSettingsInvalid: "匯出設定無效。",
     fileTooLarge: "檔案過大，無法預覽。",
     parseError: "pymatgen 無法解析此檔案。",

@@ -25,6 +25,7 @@ export const zhCN = {
     resetRoll: "重置滚转",
     resetVectorsDraft: "重置向量草稿",
     resetView: "重置视图",
+    retry: "重试",
   },
   app: {
     about: "关于",
@@ -148,6 +149,7 @@ export const zhCN = {
     elementGroup: "{{element}} 原子",
     hiddenAtoms: "隐藏的原子",
     hiddenBonds: "隐藏的键",
+    loadingBonds: "正在加载键",
     radius: "R (Å)",
     restoreElementVisibility: "让 {{atom}} 恢复继承元素可见性",
     setAtomColor: "设置 {{atom}} 颜色",
@@ -268,6 +270,7 @@ export const zhCN = {
   },
   validation: {
     bondingFailed: "成键重算失败",
+    exportFailed: "无法导出该结构图像。",
     exportSettingsInvalid: "导出设置无效。",
     fileTooLarge: "文件过大，无法预览。",
     parseError: "pymatgen 无法解析这个文件。",

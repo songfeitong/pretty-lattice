@@ -1,10 +1,5 @@
 import { RotateCcw } from "lucide-react";
-import {
-  type CSSProperties,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +22,7 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../../surface";
 import { useCommittedInput } from "../useCommittedInput";
-import { TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS } from "./controlFeedback";
+import { useResetFeedbackPhase } from "../useResetFeedbackPhase";
 import {
   clampOpacityValue,
   formatOpacityValue,
@@ -76,32 +71,11 @@ export function DisplayTabContent({
     );
   }
 
-  const [resetFeedbackPhase, setResetFeedbackPhase] = useState<"a" | "b" | null>(null);
-  const resetFeedbackTickRef = useRef(0);
-  const resetFeedbackTimeoutRef = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (resetFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(resetFeedbackTimeoutRef.current);
-      }
-    },
-    [],
-  );
+  const resetFeedback = useResetFeedbackPhase();
 
   function handleResetOpacityClick() {
     onOpacityReset();
-
-    if (resetFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(resetFeedbackTimeoutRef.current);
-    }
-
-    resetFeedbackTickRef.current += 1;
-    setResetFeedbackPhase(resetFeedbackTickRef.current % 2 === 0 ? "b" : "a");
-    resetFeedbackTimeoutRef.current = window.setTimeout(() => {
-      setResetFeedbackPhase(null);
-      resetFeedbackTimeoutRef.current = null;
-    }, TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS);
+    resetFeedback.trigger();
   }
 
   return (
@@ -126,8 +100,8 @@ export function DisplayTabContent({
                   aria-label={t("actions.resetOpacity")}
                   className={cn(
                     TOOL_ICON_BUTTON_CLASS,
-                    resetFeedbackPhase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-                    resetFeedbackPhase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+                    resetFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+                    resetFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
                   )}
                   onClick={handleResetOpacityClick}
                 >

@@ -1,4 +1,4 @@
-import { ChevronDown, Eye, EyeOff, Minus, RotateCcw } from "lucide-react";
+import { ChevronDown, Minus, RotateCcw } from "lucide-react";
 import {
   type Dispatch,
   type SetStateAction,
@@ -44,12 +44,13 @@ import {
   collectHiddenBonds,
   createBondAppearanceModel,
 } from "./bondAppearanceModel";
+import { CompactNumberInput } from "./CompactNumberInput";
 import {
-  CompactNumberCell,
-  CompactNumberInput,
-  parseFiniteNumber,
-  parsePositiveNumber,
-} from "./CompactNumberInput";
+  OBJECT_CONTROL_GRID_CLASS,
+  ObjectOpacityCell,
+  ObjectRadiusCell,
+  ObjectVisibilityButton,
+} from "./ObjectRowControls";
 import {
   bondCutoffDraftCanRestore,
   formatBondCutoffDraftField,
@@ -62,9 +63,6 @@ export interface BondLocateRequest {
   bondId: string;
   token: number;
 }
-
-const BOND_CONTROL_GRID_CLASS =
-  "grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem_1.5rem] items-center gap-2";
 
 export function BondsPanel({
   bondLocateRequest,
@@ -225,7 +223,7 @@ export function BondsPanel({
         <div
           data-slot="bond-column-header"
           className={cn(
-            BOND_CONTROL_GRID_CLASS,
+            OBJECT_CONTROL_GRID_CLASS,
             "min-h-4 border-x border-transparent px-2.5 text-[11px] font-medium leading-none text-muted-foreground",
           )}
         >
@@ -263,7 +261,7 @@ export function BondsPanel({
                 })}
                 className="overflow-hidden rounded-xl border border-border/60 bg-card shadow-xs shadow-foreground/[0.025]"
               >
-                <div className={cn(BOND_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-2")}>
+                <div className={cn(OBJECT_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-2")}>
                   <div className="flex min-w-0 items-center">
                     <FamilyLabel
                       family={family}
@@ -310,18 +308,19 @@ export function BondsPanel({
                       </>
                     ) : (
                       <>
-                      <RadiusCell
+                      <ObjectRadiusCell
                         ariaLabel={t("objectsPanel.radiusControl", { target: family.elements.join("–") })}
+                        clampValue={clampBondRadius}
                         value={familyRadius}
                         onCommit={(value) => setFamilyAppearance(family, "radius", value)}
                       />
-                      <OpacityCell
+                      <ObjectOpacityCell
                         ariaLabel={t("objectsPanel.opacityControl", { target: family.elements.join("–") })}
                         value={familyOpacity}
                         onCommit={(value) => setFamilyAppearance(family, "opacity", value)}
                       />
-                      <VisibilityButton
-                        label={t("objectsPanel.visibility", { target: family.elements.join("–") })}
+                      <ObjectVisibilityButton
+                        ariaLabel={t("objectsPanel.visibility", { target: family.elements.join("–") })}
                         visible={familyVisible}
                         onToggle={() => onFamilyVisibilityChange(family.key, !familyVisible)}
                       />
@@ -499,24 +498,25 @@ function SelectedBondWorkspace({
     >
       <div className="min-h-0 overflow-hidden bg-muted/45">
         <Separator className="opacity-70" />
-        <div className={cn(BOND_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-1.5")}>
+        <div className={cn(OBJECT_CONTROL_GRID_CLASS, "min-h-7 px-2.5 py-1.5")}>
           <BondLabel
             bond={activeBond}
             resolveAtomColor={resolveAtomColor}
             scene={scene}
           />
-          <RadiusCell
+          <ObjectRadiusCell
             ariaLabel={t("objectsPanel.radiusControl", { target: `${atomSiteLabel(startAtom)}–${atomSiteLabel(endAtom)}` })}
+            clampValue={clampBondRadius}
             value={resolveBondRadiusForStyle(activeBond, style.objectStyles, baseRadius)}
             onCommit={(value) => onAppearanceChange(activeBond, "radius", value)}
           />
-          <OpacityCell
+          <ObjectOpacityCell
             ariaLabel={t("objectsPanel.opacityControl", { target: `${atomSiteLabel(startAtom)}–${atomSiteLabel(endAtom)}` })}
             value={resolveBondOpacityForStyle(activeBond, style.objectStyles, bondOpacity)}
             onCommit={(value) => onAppearanceChange(activeBond, "opacity", value)}
           />
-          <VisibilityButton
-            label={t("objectsPanel.visibility", { target: `${atomSiteLabel(startAtom)}–${atomSiteLabel(endAtom)}` })}
+          <ObjectVisibilityButton
+            ariaLabel={t("objectsPanel.visibility", { target: `${atomSiteLabel(startAtom)}–${atomSiteLabel(endAtom)}` })}
             visible={visible}
             onToggle={() => onVisibilityChange(activeBond, !visible)}
           />
@@ -690,63 +690,6 @@ function AtomToken({ color }: { color: string }) {
         style={{ background: lambertLegendSwatchBackground(color) }}
       />
     </span>
-  );
-}
-
-function RadiusCell({ ariaLabel, onCommit, value }: { ariaLabel: string; onCommit: (value: number) => void; value: number }) {
-  return (
-    <CompactNumberCell
-      ariaLabel={ariaLabel}
-      clampValue={clampBondRadius}
-      className="w-[42px] justify-self-center px-1.5"
-      formatValue={formatBondRadius}
-      inputMode="decimal"
-      onCommit={onCommit}
-      parseValue={parsePositiveNumber}
-      step={0.01}
-      value={value}
-    />
-  );
-}
-
-function OpacityCell({ ariaLabel, onCommit, value }: { ariaLabel: string; onCommit: (value: number) => void; value: number }) {
-  return (
-    <CompactNumberCell
-      ariaLabel={ariaLabel}
-      clampValue={clampAtomOpacity}
-      className="w-9 justify-self-center px-1.5"
-      formatValue={formatBondOpacity}
-      inputMode="numeric"
-      onCommit={onCommit}
-      parseValue={parseFiniteNumber}
-      step={1}
-      value={value}
-    />
-  );
-}
-
-function formatBondRadius(value: number): string {
-  return value.toFixed(2);
-}
-
-function formatBondOpacity(value: number): string {
-  return String(Math.round(clampAtomOpacity(value)));
-}
-
-function VisibilityButton({ label, onToggle, visible }: { label: string; onToggle: () => void; visible: boolean }) {
-  const Icon = visible ? Eye : EyeOff;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={label}
-      aria-pressed={visible}
-      className={cn(TOOL_ICON_BUTTON_CLASS, "size-6 rounded-[8px] [&_svg]:size-3.5", visible ? "text-foreground" : "text-muted-foreground/55")}
-      onClick={onToggle}
-    >
-      <Icon aria-hidden="true" />
-    </Button>
   );
 }
 

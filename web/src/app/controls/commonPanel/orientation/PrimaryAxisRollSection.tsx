@@ -1,5 +1,4 @@
 import { RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -11,10 +10,7 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS,
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../../../surface";
-import {
-  TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS,
-  type ToolButtonFeedbackPhase,
-} from "../controlFeedback";
+import { useResetFeedbackPhase } from "../../useResetFeedbackPhase";
 import { COMMON_PANEL_SECTION_TITLE_TEXT_CLASS } from "../styles";
 import { RollControl } from "./RollControl";
 import { ScreenAxisChooser } from "./ScreenAxisChooser";
@@ -35,30 +31,10 @@ export function PrimaryAxisRollSection({
   rollDegrees: number;
 }) {
   const { t } = useTranslation();
-  const [rollResetFeedbackPhase, setRollResetFeedbackPhase] =
-    useState<ToolButtonFeedbackPhase>(null);
-  const rollResetFeedbackTickRef = useRef(0);
-  const rollResetFeedbackTimeoutRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (rollResetFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(rollResetFeedbackTimeoutRef.current);
-      }
-    };
-  }, []);
+  const rollResetFeedback = useResetFeedbackPhase();
 
   function handleResetRollClick() {
-    if (rollResetFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(rollResetFeedbackTimeoutRef.current);
-    }
-
-    rollResetFeedbackTickRef.current += 1;
-    setRollResetFeedbackPhase(rollResetFeedbackTickRef.current % 2 === 0 ? "b" : "a");
-    rollResetFeedbackTimeoutRef.current = window.setTimeout(() => {
-      setRollResetFeedbackPhase(null);
-      rollResetFeedbackTimeoutRef.current = null;
-    }, TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS);
+    rollResetFeedback.trigger();
     onCameraRollChange(0);
   }
 
@@ -77,8 +53,8 @@ export function PrimaryAxisRollSection({
           aria-label={t("actions.resetRoll")}
           className={cn(
             TOOL_ICON_BUTTON_CLASS,
-            rollResetFeedbackPhase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-            rollResetFeedbackPhase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+            rollResetFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+            rollResetFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
           )}
           onClick={handleResetRollClick}
         >

@@ -1,3 +1,4 @@
+import { i18n } from "../i18n";
 import {
   validateExportSettings,
   visibleSceneForComponents,
@@ -56,7 +57,7 @@ export async function createFigureExportFiles(
   } = options;
   const validation = validateExportSettings(settings);
   if (!validation.valid) {
-    throw new Error("Export settings are invalid.");
+    throw new Error(i18n.t("validation.exportSettingsInvalid"));
   }
 
   if (settings.combineComponents) {

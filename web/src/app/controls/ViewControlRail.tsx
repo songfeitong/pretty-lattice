@@ -30,6 +30,7 @@ import {
   viewScaleToSliderPosition,
 } from "../../model/viewState";
 import { useCommittedInput } from "./useCommittedInput";
+import { useResetFeedbackPhase } from "./useResetFeedbackPhase";
 import type { PreviewFpsStore } from "../../model/previewFpsStore";
 
 const LOCKED_INTERACTION_FEEDBACK_ANIMATION_MS = 420;
@@ -69,7 +70,7 @@ export function ViewControlRail({
     previewFpsStore.getFpsSnapshot,
   );
   const [lockFeedbackPhase, setLockFeedbackPhase] = useState<"a" | "b" | null>(null);
-  const [resetFeedbackPhase, setResetFeedbackPhase] = useState<"a" | "b" | null>(null);
+  const resetFeedback = useResetFeedbackPhase(RESET_VIEW_FEEDBACK_ANIMATION_MS);
   const zoomInput = useCommittedInput({
     value: viewScale,
     formatValue: formatZoomPercent,
@@ -78,8 +79,6 @@ export function ViewControlRail({
   });
   const lastLockFeedbackCountRef = useRef(0);
   const lockFeedbackTimeoutRef = useRef<number | null>(null);
-  const resetFeedbackTickRef = useRef(0);
-  const resetFeedbackTimeoutRef = useRef<number | null>(null);
   const zoomSliderRef = useRef<HTMLInputElement>(null);
   const zoomSliderBlurTimeoutRef = useRef<number | null>(null);
   const isZoomSliderPointerActiveRef = useRef(false);
@@ -97,9 +96,6 @@ export function ViewControlRail({
     () => () => {
       if (lockFeedbackTimeoutRef.current !== null) {
         window.clearTimeout(lockFeedbackTimeoutRef.current);
-      }
-      if (resetFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(resetFeedbackTimeoutRef.current);
       }
       if (zoomSliderBlurTimeoutRef.current !== null) {
         window.clearTimeout(zoomSliderBlurTimeoutRef.current);
@@ -134,17 +130,7 @@ export function ViewControlRail({
 
   function handleResetClick() {
     onResetView();
-
-    if (resetFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(resetFeedbackTimeoutRef.current);
-    }
-
-    resetFeedbackTickRef.current += 1;
-    setResetFeedbackPhase(resetFeedbackTickRef.current % 2 === 0 ? "b" : "a");
-    resetFeedbackTimeoutRef.current = window.setTimeout(() => {
-      setResetFeedbackPhase(null);
-      resetFeedbackTimeoutRef.current = null;
-    }, RESET_VIEW_FEEDBACK_ANIMATION_MS);
+    resetFeedback.trigger();
   }
 
   function clearZoomSliderBlurTimeout() {
@@ -208,8 +194,8 @@ export function ViewControlRail({
                 aria-label={t("actions.resetView")}
                 className={cn(
                   TOOL_ICON_BUTTON_CLASS,
-                  resetFeedbackPhase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-                  resetFeedbackPhase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+                  resetFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+                  resetFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
                 )}
                 onClick={handleResetClick}
               >

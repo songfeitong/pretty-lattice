@@ -26,10 +26,7 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS,
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../../../surface";
-import {
-  TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS,
-  type ToolButtonFeedbackPhase,
-} from "../controlFeedback";
+import { useResetFeedbackPhase } from "../../useResetFeedbackPhase";
 import { COMMON_PANEL_SECTION_TITLE_TEXT_CLASS } from "../styles";
 import {
   cameraStateFromVectorEditorDraft,
@@ -37,8 +34,6 @@ import {
   updateVectorEditorDraft,
   vectorEditorRows,
 } from "./vectorEditorModel";
-
-type VectorEditorButtonFeedbackTarget = "apply" | "reset";
 
 const PRIMARY_AXIS_LABEL_CLASS =
   "inline-flex h-6 w-7 items-center justify-center px-0 text-xs font-bold italic leading-none";
@@ -60,59 +55,14 @@ export function VectorEditor({
   const currentDraft = useMemo(() => resetVectorEditorDraft(cameraState), [cameraState]);
   const [draft, setDraft] = useState(currentDraft);
   const [isDirty, setIsDirty] = useState(false);
-  const [buttonFeedbackPhase, setButtonFeedbackPhase] = useState<
-    Record<VectorEditorButtonFeedbackTarget, ToolButtonFeedbackPhase>
-  >({
-    apply: null,
-    reset: null,
-  });
-  const buttonFeedbackTickRef = useRef<Record<VectorEditorButtonFeedbackTarget, number>>({
-    apply: 0,
-    reset: 0,
-  });
-  const buttonFeedbackTimeoutRef = useRef<
-    Record<VectorEditorButtonFeedbackTarget, number | null>
-  >({
-    apply: null,
-    reset: null,
-  });
+  const resetFeedback = useResetFeedbackPhase();
+  const applyFeedback = useResetFeedbackPhase();
 
   useEffect(() => {
     if (!isDirty) {
       setDraft(currentDraft);
     }
   }, [currentDraft, isDirty]);
-
-  useEffect(() => {
-    return () => {
-      for (const timeout of Object.values(buttonFeedbackTimeoutRef.current)) {
-        if (timeout !== null) {
-          window.clearTimeout(timeout);
-        }
-      }
-    };
-  }, []);
-
-  function triggerButtonFeedback(target: VectorEditorButtonFeedbackTarget) {
-    const currentTimeout = buttonFeedbackTimeoutRef.current[target];
-    if (currentTimeout !== null) {
-      window.clearTimeout(currentTimeout);
-    }
-
-    buttonFeedbackTickRef.current[target] += 1;
-    const nextPhase = buttonFeedbackTickRef.current[target] % 2 === 0 ? "b" : "a";
-    setButtonFeedbackPhase((currentPhase) => ({
-      ...currentPhase,
-      [target]: nextPhase,
-    }));
-    buttonFeedbackTimeoutRef.current[target] = window.setTimeout(() => {
-      setButtonFeedbackPhase((currentPhase) => ({
-        ...currentPhase,
-        [target]: null,
-      }));
-      buttonFeedbackTimeoutRef.current[target] = null;
-    }, TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS);
-  }
 
   function updateDraft(row: "direct" | "reciprocal", index: number, value: string) {
     setIsDirty(true);
@@ -127,7 +77,7 @@ export function VectorEditor({
   }
 
   function handleResetDraftClick() {
-    triggerButtonFeedback("reset");
+    resetFeedback.trigger();
     resetDraft();
   }
 
@@ -148,7 +98,7 @@ export function VectorEditor({
   }
 
   function handleApplyDraftClick() {
-    triggerButtonFeedback("apply");
+    applyFeedback.trigger();
     applyDraft();
   }
 
@@ -197,8 +147,8 @@ export function VectorEditor({
             aria-label={t("actions.resetVectorsDraft")}
             className={cn(
               TOOL_ICON_BUTTON_CLASS,
-              buttonFeedbackPhase.reset === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-              buttonFeedbackPhase.reset === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+              resetFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+              resetFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
             )}
             onClick={handleResetDraftClick}
           >
@@ -210,8 +160,8 @@ export function VectorEditor({
             aria-label={t("actions.applyVectors")}
             className={cn(
               TOOL_ICON_BUTTON_CLASS,
-              buttonFeedbackPhase.apply === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-              buttonFeedbackPhase.apply === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+              applyFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+              applyFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
             )}
             onClick={handleApplyDraftClick}
           >

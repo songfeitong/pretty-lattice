@@ -23,6 +23,7 @@ export const en = {
     resetRoll: "Reset roll",
     resetVectorsDraft: "Reset vectors draft",
     resetView: "Reset view",
+    retry: "Retry",
   },
   app: {
     about: "About",
@@ -146,6 +147,7 @@ export const en = {
     elementGroup: "{{element}} atoms",
     hiddenAtoms: "Hidden atoms",
     hiddenBonds: "Hidden bonds",
+    loadingBonds: "Loading bonds",
     radius: "R (Å)",
     restoreElementVisibility: "Restore {{atom}} to element visibility",
     setAtomColor: "Set {{atom}} color",
@@ -266,6 +268,7 @@ export const en = {
   },
   validation: {
     bondingFailed: "Bonding recomputation failed",
+    exportFailed: "Could not export this structure figure.",
     exportSettingsInvalid: "Export settings are invalid.",
     fileTooLarge: "File is too large to preview.",
     parseError: "pymatgen could not parse this file.",

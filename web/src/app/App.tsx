@@ -613,7 +613,7 @@ function AppContent() {
           <AlertDescription>
             {localizedPreviewErrorMessage(errorKind, errorMessage, t)}
             {errorKind === "bonding-error" && connectivityRetryable ? (
-              <Button className="mt-2 h-7 px-2 text-xs" variant="outline" disabled={connectivityStatus === "loading"} onClick={() => void requestConnectivity(connectivityIntent ?? "preserve")}>Retry</Button>
+              <Button className="mt-2 h-7 px-2 text-xs" variant="outline" disabled={connectivityStatus === "loading"} onClick={() => void requestConnectivity(connectivityIntent ?? "preserve")}>{t("actions.retry")}</Button>
             ) : null}
           </AlertDescription>
         </Alert>

@@ -1,4 +1,4 @@
-import { ChevronDown, Eye, EyeOff, Minus } from "lucide-react";
+import { ChevronDown, Minus } from "lucide-react";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -36,7 +36,6 @@ import {
   CUSTOM_ATOM_RADIUS_MODEL,
   STYLE_SCALE_MAX,
   STYLE_SCALE_MIN,
-  clampAtomOpacity,
   clampAtomRadius,
   type AtomAppearance,
   type AtomRadiusStyleModel,
@@ -51,10 +50,11 @@ import { HexColorPicker, normalizeHexColor } from "../controls/HexColorPicker";
 import { PercentSliderRow } from "../controls/commonPanel/sharedControls";
 import { TOOL_ICON_BUTTON_CLASS } from "../surface";
 import {
-  CompactNumberCell,
-  parseFiniteNumber,
-  parsePositiveNumber,
-} from "./CompactNumberInput";
+  OBJECT_CONTROL_GRID_CLASS,
+  ObjectOpacityCell,
+  ObjectRadiusCell,
+  ObjectVisibilityButton,
+} from "./ObjectRowControls";
 import type { AtomAppearanceEditor } from "./atomAppearanceEditor";
 import {
   formatAtomSite,
@@ -62,10 +62,7 @@ import {
   type HiddenAtomRow,
 } from "./atomAppearanceModel";
 
-const RADIUS_STEP = 0.01;
-const OPACITY_STEP = 1;
-export const ATOM_CONTROL_GRID_CLASS =
-  "grid grid-cols-[minmax(0,1fr)_2.75rem_2.75rem_1.5rem] items-center gap-2";
+export const ATOM_CONTROL_GRID_CLASS = OBJECT_CONTROL_GRID_CLASS;
 const ATOM_RADIUS_MODEL_OPTIONS: {
   labelKey:
     | "style.atomic"
@@ -214,16 +211,17 @@ export function AtomElementGroups({
                   </span>
                 </div>
               </div>
-              <RadiusCell
+              <ObjectRadiusCell
                 ariaLabel={t("objectsPanel.radiusControl", {
                   target: group.element,
                 })}
+                clampValue={clampAtomRadius}
                 value={appearance.radius}
                 onCommit={(value) =>
                   editor.setElementRadius(group.element, value)
                 }
               />
-              <OpacityCell
+              <ObjectOpacityCell
                 ariaLabel={t("objectsPanel.opacityControl", {
                   target: group.element,
                 })}
@@ -232,7 +230,7 @@ export function AtomElementGroups({
                   editor.setElementOpacity(group.element, value)
                 }
               />
-              <VisibilityCell
+              <ObjectVisibilityButton
                 ariaLabel={t("objectsPanel.visibility", {
                   target: group.element,
                 })}
@@ -367,17 +365,18 @@ function SelectedAtomWorkspaceContent({
             {atomLabel}
           </span>
         </div>
-        <RadiusCell
+        <ObjectRadiusCell
           ariaLabel={t("objectsPanel.radiusControl", { target: atomLabel })}
+          clampValue={clampAtomRadius}
           value={appearance.radius}
           onCommit={(value) => editor.setAtomRadius(atom, value)}
         />
-        <OpacityCell
+        <ObjectOpacityCell
           ariaLabel={t("objectsPanel.opacityControl", { target: atomLabel })}
           value={appearance.opacity}
           onCommit={(value) => editor.setAtomOpacity(atom, value)}
         />
-        <VisibilityCell
+        <ObjectVisibilityButton
           ariaLabel={t("objectsPanel.visibility", { target: atomLabel })}
           visible={appearance.visible}
           onToggle={() => editor.setAtomVisible(atom, !appearance.visible)}
@@ -531,54 +530,6 @@ function StaticColorToken({ color }: { color: string }) {
   );
 }
 
-function RadiusCell({
-  ariaLabel,
-  onCommit,
-  value,
-}: {
-  ariaLabel: string;
-  onCommit: (value: number) => void;
-  value: number;
-}) {
-  return (
-    <CompactNumberCell
-      ariaLabel={ariaLabel}
-      clampValue={clampAtomRadius}
-      className="w-[42px] justify-self-center px-1.5"
-      formatValue={(value) => value.toFixed(2)}
-      inputMode="decimal"
-      parseValue={parsePositiveNumber}
-      step={RADIUS_STEP}
-      value={value}
-      onCommit={onCommit}
-    />
-  );
-}
-
-function OpacityCell({
-  ariaLabel,
-  onCommit,
-  value,
-}: {
-  ariaLabel: string;
-  onCommit: (value: number) => void;
-  value: number;
-}) {
-  return (
-    <CompactNumberCell
-      ariaLabel={ariaLabel}
-      clampValue={clampAtomOpacity}
-      className="w-9 justify-self-center px-1.5"
-      formatValue={(value) => String(Math.round(clampAtomOpacity(value)))}
-      inputMode="numeric"
-      parseValue={parseFiniteNumber}
-      step={OPACITY_STEP}
-      value={value}
-      onCommit={onCommit}
-    />
-  );
-}
-
 function ColorCell({
   ariaLabel,
   color,
@@ -608,34 +559,5 @@ function ColorCell({
         onValueChange={onChange}
       />
     </span>
-  );
-}
-
-function VisibilityCell({
-  ariaLabel,
-  onToggle,
-  visible,
-}: {
-  ariaLabel: string;
-  onToggle: () => void;
-  visible: boolean;
-}) {
-  const Icon = visible ? Eye : EyeOff;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      aria-label={ariaLabel}
-      aria-pressed={visible}
-      className={cn(
-        TOOL_ICON_BUTTON_CLASS,
-        "size-6 rounded-[8px] [&_svg]:size-3.5",
-        visible ? "text-foreground" : "text-muted-foreground/55",
-      )}
-      onClick={onToggle}
-    >
-      <Icon aria-hidden="true" />
-    </Button>
   );
 }

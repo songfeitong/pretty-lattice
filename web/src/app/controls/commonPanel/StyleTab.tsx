@@ -3,9 +3,6 @@ import {
   type CSSProperties,
   type Dispatch,
   type SetStateAction,
-  useEffect,
-  useRef,
-  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -50,7 +47,7 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../../surface";
 import { BOND_COLOR_PICKER_ID } from "../../colorPickerRegistry";
-import { TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS } from "./controlFeedback";
+import { useResetFeedbackPhase } from "../useResetFeedbackPhase";
 import { PercentSliderRow, clampPercentValue } from "./sharedControls";
 import {
   COMMON_PANEL_BODY_TEXT_CLASS,
@@ -164,9 +161,7 @@ export function StyleTabContent({
     }));
   }
 
-  const [fogResetFeedbackPhase, setFogResetFeedbackPhase] = useState<"a" | "b" | null>(null);
-  const fogResetFeedbackTickRef = useRef(0);
-  const fogResetFeedbackTimeoutRef = useRef<number | null>(null);
+  const fogResetFeedback = useResetFeedbackPhase();
   const selectedMaterialPresetOption =
     MATERIAL_PRESET_OPTIONS.find((option) => option.value === style.materialPreset) ??
     MATERIAL_PRESET_OPTIONS[0];
@@ -175,32 +170,13 @@ export function StyleTabContent({
       ? CUSTOM_COLOR_SCHEME_VALUE
       : style.colorScheme;
 
-  useEffect(
-    () => () => {
-      if (fogResetFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(fogResetFeedbackTimeoutRef.current);
-      }
-    },
-    [],
-  );
-
   function handleResetFogClick() {
     onStyleChange((currentStyle) => ({
       ...currentStyle,
       fogAmount: createDefaultStyle().fogAmount,
       fogStart: createDefaultStyle().fogStart,
     }));
-
-    if (fogResetFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(fogResetFeedbackTimeoutRef.current);
-    }
-
-    fogResetFeedbackTickRef.current += 1;
-    setFogResetFeedbackPhase(fogResetFeedbackTickRef.current % 2 === 0 ? "b" : "a");
-    fogResetFeedbackTimeoutRef.current = window.setTimeout(() => {
-      setFogResetFeedbackPhase(null);
-      fogResetFeedbackTimeoutRef.current = null;
-    }, TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS);
+    fogResetFeedback.trigger();
   }
 
   return (
@@ -231,10 +207,10 @@ export function StyleTabContent({
                   aria-label={t("actions.resetDepthFading")}
                   className={cn(
                     TOOL_ICON_BUTTON_CLASS,
-                    fogResetFeedbackPhase === "a"
+                    fogResetFeedback.phase === "a"
                       ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS
                       : null,
-                    fogResetFeedbackPhase === "b"
+                    fogResetFeedback.phase === "b"
                       ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS
                       : null,
                   )}

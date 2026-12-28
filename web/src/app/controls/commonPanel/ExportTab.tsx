@@ -1,5 +1,5 @@
 import { AlertTriangleIcon, ImageDown, Link, RotateCcw, Unlink } from "lucide-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -60,7 +60,7 @@ import {
   TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS,
 } from "../../surface";
 import { useCommittedInput } from "../useCommittedInput";
-import { TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS } from "./controlFeedback";
+import { useResetFeedbackPhase } from "../useResetFeedbackPhase";
 import {
   COMMON_PANEL_BODY_TEXT_CLASS,
   COMMON_PANEL_FIELD_LABEL_TEXT_CLASS,
@@ -116,18 +116,7 @@ export function ExportTabContent({
     );
   }
 
-  const [resetFeedbackPhase, setResetFeedbackPhase] = useState<"a" | "b" | null>(null);
-  const resetFeedbackTickRef = useRef(0);
-  const resetFeedbackTimeoutRef = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (resetFeedbackTimeoutRef.current !== null) {
-        window.clearTimeout(resetFeedbackTimeoutRef.current);
-      }
-    },
-    [],
-  );
+  const resetFeedback = useResetFeedbackPhase();
 
   function handleResetRenderSettingsClick() {
     const defaultSettings = createDefaultExportSettings();
@@ -139,17 +128,7 @@ export function ExportTabContent({
       supersampling: defaultSettings.supersampling,
       width: defaultSettings.width,
     });
-
-    if (resetFeedbackTimeoutRef.current !== null) {
-      window.clearTimeout(resetFeedbackTimeoutRef.current);
-    }
-
-    resetFeedbackTickRef.current += 1;
-    setResetFeedbackPhase(resetFeedbackTickRef.current % 2 === 0 ? "b" : "a");
-    resetFeedbackTimeoutRef.current = window.setTimeout(() => {
-      setResetFeedbackPhase(null);
-      resetFeedbackTimeoutRef.current = null;
-    }, TOOL_ICON_BUTTON_FEEDBACK_ANIMATION_MS);
+    resetFeedback.trigger();
   }
 
   return (
@@ -234,8 +213,8 @@ export function ExportTabContent({
                   aria-label={t("actions.resetOutputSettings")}
                   className={cn(
                     TOOL_ICON_BUTTON_CLASS,
-                    resetFeedbackPhase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
-                    resetFeedbackPhase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
+                    resetFeedback.phase === "a" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_A_CLASS : null,
+                    resetFeedback.phase === "b" ? TOOL_ICON_BUTTON_RESET_FEEDBACK_B_CLASS : null,
                   )}
                   onClick={handleResetRenderSettingsClick}
                 >

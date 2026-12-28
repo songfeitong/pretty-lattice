@@ -3,6 +3,7 @@ import {
   useCallback,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import type { Quaternion } from "three";
 
 import type { SceneSpec } from "../../api/scene";
@@ -57,6 +58,7 @@ export function useFigureExportController({
   unitCellLineStyle,
   visibleScene,
 }: UseFigureExportControllerOptions) {
+  const { t } = useTranslation();
   const store = useFigureWorkspaceStore();
   const [isExporting, setIsExporting] = useState(false);
   const exportError = useFigureWorkspaceSelector(store, (state) => state.exportError);
@@ -235,7 +237,7 @@ export function useFigureExportController({
       const message =
         error instanceof Error
           ? error.message
-          : "Could not export this structure figure.";
+          : t("validation.exportFailed");
       store.update((current) => ({ ...current, exportError: message }));
     } finally {
       setIsExporting(false);
@@ -253,6 +255,7 @@ export function useFigureExportController({
     store,
     style,
     structureLineWidth,
+    t,
     unitCellLineStyle,
   ]);
 
