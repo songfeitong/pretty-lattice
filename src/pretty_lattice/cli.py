@@ -394,8 +394,14 @@ def _explicit(**values: object) -> dict:
 
 @app.command(context_settings={"help_option_names": HELP_OPTION_NAMES})
 def render(
-    file: Annotated[Path, typer.Argument(help="Crystal structure file to render.")],
-    output: Annotated[Path, typer.Option("--output", "-o", help="PNG, JPG, PDF or ZIP path.")],
+    ctx: typer.Context,
+    file: Annotated[Path | None, typer.Argument(help="Crystal structure file to render.")] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="PNG, JPG, PDF or ZIP path.")
+    ] = None,
+    batch: Annotated[
+        Path | None, typer.Option("--batch", help="Render a JSON manifest in a shared browser.")
+    ] = None,
     spec: SpecOption = None,
     strict: StrictOption = False,
     view: Annotated[str | None, typer.Option(help="Direct lattice direction u,v,w.")] = None,
@@ -442,44 +448,61 @@ def render(
 
     try:
         with redirect_stdout(sys.stderr):
-            from pretty_lattice.render_engine import render_file
+            from pretty_lattice.render_engine import render_batch, render_file
 
-            overrides = _explicit(
-                camera=_explicit(
-                    view=_vector_option(view) if view is not None else None,
-                    plane=_vector_option(plane) if plane is not None else None,
-                    standard=standard or None,
-                    roll=roll,
-                ),
-                bonding=_explicit(algorithm=algorithm),
-                display=_explicit(
-                    visibility=_explicit(polyhedra=polyhedra, bonds=bonds, unitCell=unit_cell),
-                ),
-                style=_explicit(materialPreset=preset, colorScheme=color_scheme, fogEnabled=fog),
-                export=_explicit(
-                    width=width,
-                    height=height,
-                    format=output_format,
-                    background=background,
-                    supersampling=supersampling,
-                    meshQuality=quality,
-                    combineComponents=combined,
-                    components=_explicit(legend=legend, crystalAxes=axes),
-                ),
-            )
-            summary = render_file(
-                file,
-                output,
-                overrides=overrides,
-                spec_path=spec,
-                strict=strict,
-                fit=fit,
-                write_spec=write_spec,
-                browser=browser,
-                backend=backend,
-                timeout=timeout,
-                verbose=verbose,
-            )
+            if batch is not None:
+                shared = {"batch", "json_output", "browser", "backend", "timeout", "verbose"}
+                if any(
+                    name not in shared and not _parameter_uses_default(ctx, name)
+                    for name in ctx.params
+                ):
+                    raise ValueError(
+                        "--batch cannot be combined with FILE, -o or single-file render options."
+                    )
+                summary = render_batch(
+                    batch, browser=browser, backend=backend, timeout=timeout, verbose=verbose
+                )
+            else:
+                if file is None or output is None:
+                    raise ValueError("Provide FILE and -o/--output, or --batch MANIFEST.json.")
+                overrides = _explicit(
+                    camera=_explicit(
+                        view=_vector_option(view) if view is not None else None,
+                        plane=_vector_option(plane) if plane is not None else None,
+                        standard=standard or None,
+                        roll=roll,
+                    ),
+                    bonding=_explicit(algorithm=algorithm),
+                    display=_explicit(
+                        visibility=_explicit(polyhedra=polyhedra, bonds=bonds, unitCell=unit_cell),
+                    ),
+                    style=_explicit(
+                        materialPreset=preset, colorScheme=color_scheme, fogEnabled=fog
+                    ),
+                    export=_explicit(
+                        width=width,
+                        height=height,
+                        format=output_format,
+                        background=background,
+                        supersampling=supersampling,
+                        meshQuality=quality,
+                        combineComponents=combined,
+                        components=_explicit(legend=legend, crystalAxes=axes),
+                    ),
+                )
+                summary = render_file(
+                    file,
+                    output,
+                    overrides=overrides,
+                    spec_path=spec,
+                    strict=strict,
+                    fit=fit,
+                    write_spec=write_spec,
+                    browser=browser,
+                    backend=backend,
+                    timeout=timeout,
+                    verbose=verbose,
+                )
     except KeyboardInterrupt:
         typer.echo("Render interrupted.", err=True)
         raise typer.Exit(code=130) from None
@@ -487,9 +510,12 @@ def render(
         typer.echo(f"Render failed: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
-    for warning in summary["warnings"]:
-        typer.echo(f"Warning: {warning['message']}", err=True)
+    for result in summary["results"] if batch is not None else [summary]:
+        for warning in result["warnings"]:
+            typer.echo(f"Warning: {warning['message']}", err=True)
     if json_output:
         typer.echo(json.dumps(summary))
+    elif batch is not None:
+        typer.echo(f"Rendered {summary['totalJobs']} jobs ({summary['elapsedMs']} ms)", err=True)
     else:
         typer.echo(f"Rendered {output} ({summary['backend']}, {summary['elapsedMs']} ms)", err=True)

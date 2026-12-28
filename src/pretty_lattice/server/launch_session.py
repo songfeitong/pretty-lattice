@@ -34,23 +34,7 @@ def create_launch_session(
 ) -> LaunchSession:
     """Validate structure & optional FigureSpec upfront and build an immutable LaunchSession."""
     path = Path(structure_path)
-    if not path.exists():
-        raise LaunchSessionError(f"Structure file not found: {path}")
-    if not path.is_file():
-        raise LaunchSessionError(f"Structure path is not a file: {path}")
-
-    try:
-        payload = path.read_bytes()
-    except OSError as exc:
-        raise LaunchSessionError(f"Could not read structure file {path}: {exc}") from exc
-
-    if not payload:
-        raise LaunchSessionError(f"Structure file is empty: {path}")
-    if len(payload) > MAX_STRUCTURE_UPLOAD_BYTES:
-        raise LaunchSessionError(
-            f"Structure file {path.name} exceeds the "
-            f"{MAX_STRUCTURE_UPLOAD_BYTES} byte preview limit."
-        )
+    payload = read_structure_payload(path)
 
     spec_dict: dict[str, Any] | None = None
     if spec_path is not None:
@@ -73,3 +57,25 @@ def verify_launch_token(session: LaunchSession, provided_token: str | None) -> b
     if not provided_token:
         return False
     return hmac.compare_digest(provided_token, session.token)
+
+
+def read_structure_payload(path: Path) -> bytes:
+    if not path.exists():
+        raise LaunchSessionError(f"Structure file not found: {path}")
+    if not path.is_file():
+        raise LaunchSessionError(f"Structure path is not a file: {path}")
+
+    try:
+        with path.open("rb") as stream:
+            payload = stream.read(MAX_STRUCTURE_UPLOAD_BYTES + 1)
+    except OSError as exc:
+        raise LaunchSessionError(f"Could not read structure file {path}: {exc}") from exc
+
+    if not payload:
+        raise LaunchSessionError(f"Structure file is empty: {path}")
+    if len(payload) > MAX_STRUCTURE_UPLOAD_BYTES:
+        raise LaunchSessionError(
+            f"Structure file {path.name} exceeds the "
+            f"{MAX_STRUCTURE_UPLOAD_BYTES} byte preview limit."
+        )
+    return payload

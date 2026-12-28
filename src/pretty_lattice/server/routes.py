@@ -5,6 +5,7 @@ import json
 import re
 from email.parser import BytesParser, HeaderParser
 from email.policy import default as default_email_policy
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -24,6 +25,9 @@ from pretty_lattice.structures.schema import (
     parse_bond_cutoff_overrides,
 )
 
+if TYPE_CHECKING:
+    from pretty_lattice.server.render_session import RenderSession
+
 # Allowance for multipart framing and structured JSON cutoff overrides beyond the file payload.
 MAX_MULTIPART_OVERHEAD_BYTES = 1 * 1024 * 1024
 _UNIQUE_MULTIPART_FIELDS = frozenset({"file", "filename", "bondCutoffOverrides", "metadata"})
@@ -31,6 +35,7 @@ _UNIQUE_MULTIPART_FIELDS = frozenset({"file", "filename", "bondCutoffOverrides",
 router = APIRouter()
 launch_session_router = APIRouter()
 render_router = APIRouter(prefix="/render-job")
+worker_router = APIRouter(prefix="/render-worker")
 MAX_RENDER_BYTES = 64 * 1024 * 1024
 MAX_RENDER_META_BYTES = 4 * 1024 * 1024
 _MAX_PART_HEADERS = 8192
@@ -370,11 +375,45 @@ def _structure_preview_dependencies():
     return StructureReadError, PreviewLimitExceeded, create_structure_preview
 
 
+def _require_worker(request: Request) -> RenderSession:
+    session: RenderSession = request.app.state.render_session
+    token = request.headers.get("x-pretty-lattice-session-token", "")
+    if not hmac.compare_digest(token.encode(), session.token.encode()):
+        raise HTTPException(403, "Invalid or missing session token.", headers=_NO_STORE_HEADERS)
+    return session
+
+
+@worker_router.get("/next-job")
+def next_render_job(request: Request) -> Response:
+    session = _require_worker(request)
+    job = session.next_job()
+    if job is None:
+        if session.closing:
+            return JSONResponse({"shutdown": True}, status_code=410, headers=_NO_STORE_HEADERS)
+        return Response(status_code=204, headers=_NO_STORE_HEADERS)
+    # Embed the immutable JSON snapshot without parsing and re-encoding a large scene.
+    envelope = b"".join((b'{"jobToken":"', job.token.encode(), b'","job":', job.payload, b"}"))
+    return Response(envelope, media_type="application/json", headers=_NO_STORE_HEADERS)
+
+
+def _require_worker_job(request: Request, job_token: str) -> RenderJob:
+    session = _require_worker(request)
+    _check_render_token(request, job_token)
+    job = session.active_job()
+    if job is None or job.token != job_token or job.done():
+        raise HTTPException(409, "Render job is not active.", headers=_NO_STORE_HEADERS)
+    return job
+
+
+def _check_render_token(request: Request, expected: str) -> None:
+    token = request.headers.get("x-pretty-lattice-render-token", "")
+    if not hmac.compare_digest(token.encode(), expected.encode()):
+        raise HTTPException(403, "Invalid or missing render token.", headers=_NO_STORE_HEADERS)
+
+
 def _require_render_job(request: Request) -> RenderJob:
     job: RenderJob = request.app.state.render_job
-    token = request.headers.get("x-pretty-lattice-render-token", "")
-    if not hmac.compare_digest(token.encode(), job.token.encode()):
-        raise HTTPException(403, "Invalid or missing render token.", headers=_NO_STORE_HEADERS)
+    _check_render_token(request, job.token)
     if job.done():
         raise HTTPException(409, "Render job already closed.", headers=_NO_STORE_HEADERS)
     return job
@@ -394,7 +433,15 @@ async def get_render_job(request: Request) -> Response:
 
 @render_router.post("/error")
 async def post_render_error(request: Request) -> Response:
-    job = _require_render_job(request)
+    return await _receive_error(request, _require_render_job(request))
+
+
+@worker_router.post("/jobs/{job_token}/error")
+async def post_worker_error(request: Request, job_token: str) -> Response:
+    return await _receive_error(request, _require_worker_job(request, job_token))
+
+
+async def _receive_error(request: Request, job: RenderJob) -> Response:
     if (
         request.headers.get("content-type", "").partition(";")[0].strip().lower()
         != "application/json"
@@ -410,7 +457,15 @@ async def post_render_error(request: Request) -> Response:
 
 @render_router.post("/result")
 async def post_render_result(request: Request) -> Response:
-    job = _require_render_job(request)
+    return await _receive_result(request, _require_render_job(request))
+
+
+@worker_router.post("/jobs/{job_token}/result")
+async def post_worker_result(request: Request, job_token: str) -> Response:
+    return await _receive_result(request, _require_worker_job(request, job_token))
+
+
+async def _receive_result(request: Request, job: RenderJob) -> Response:
     content_type = request.headers.get("content-type", "")
     body = await _read_bounded_body(
         request,

@@ -9,6 +9,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from pretty_lattice.figure_spec import parse_figure_spec
+from pretty_lattice.server.render_cache import SceneSnapshot
 
 OUTPUT_TYPES = {
     "png": ("image/png", b"\x89PNG\r\n\x1a\n"),
@@ -68,7 +69,7 @@ class RenderJob:
         *,
         file_name: str,
         source_sha256: str,
-        scene: dict,
+        scene: dict | SceneSnapshot,
         spec: dict,
         strict: bool = False,
         zip_output: bool = False,
@@ -85,8 +86,15 @@ class RenderJob:
             "fitToAspect": fit_to_aspect,
             "includeResolvedSpec": include_resolved_spec,
         }
+        if isinstance(scene, SceneSnapshot):
+            # Keep cache hits in wire form, even for multi-megabyte scenes.
+            del payload["scene"]
+            metadata = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
+            encoded = b"".join((metadata[:-1], b',"scene":', scene.payload, b"}"))
+        else:
+            encoded = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
         return cls(
-            payload=json.dumps(payload, allow_nan=False, separators=(",", ":")).encode(),
+            payload=encoded,
             output_format="zip" if zip_output else spec.get("export", {}).get("format", "png"),
             include_resolved_spec=include_resolved_spec,
         )

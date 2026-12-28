@@ -386,3 +386,96 @@ def test_spec_roll_override_reaches_lattice_aware_resolver(tmp_path):
     merged = engine._render_spec(tmp_path / "figure.png", base, {"camera": {"roll": 45}})
     assert merged["camera"]["roll"] == 45
     assert merged["camera"]["state"]["direct"] == state["direct"]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"jobs": []},
+        {"version": True},
+        {"version": 1.0},
+        {"version": 2},
+        {"unknown": 1},
+        {"defaults": {"strict": "false"}},
+        {"defaults": {"fit": None}},
+        {"defaults": {"output": "out.png"}},
+        {"jobs": [{"file": "a", "output": "b", "fit": 1}]},
+        {"jobs": [{"file": "a", "output": "b", "overrides": {"export": None}}]},
+    ],
+)
+def test_strict_batch_manifest(invalid):
+    manifest = {"jobs": [{"file": "a", "output": "b"}], **invalid}
+    with pytest.raises(ValueError):
+        engine.BatchRenderManifest.model_validate_json(json.dumps(manifest))
+
+
+@pytest.mark.parametrize(
+    "second,expected",
+    [
+        ({"file": "missing.cif"}, "not found"),
+        ({"file": "empty.cif"}, "empty"),
+        ({"spec": "broken.json"}, "Invalid JSON"),
+        ({"overrides": {"camera": {"view": [0, 0, 0]}}}, "non-zero"),
+        ({"overrides": {"style": {"typo": 1}}}, "typo"),
+        ({"overrides": {"export": {"format": "jpg"}}}, "conflicts"),
+        ({"output": "no-dir/b.png"}, "Invalid output"),
+        ({"output": "./a.png"}, "Duplicate"),
+        ({"output": "alias/a.png"}, "Duplicate"),
+        ({"writeSpec": "a.png"}, "Duplicate"),
+        ({"writeSpec": "a.json"}, "Duplicate"),
+        ({"writeSpec": "b.png"}, "Duplicate"),
+        ({"writeSpec": "a.cif"}, "overwrite"),
+        ({"writeSpec": "shared.json"}, "overwrite"),
+        ({"writeSpec": "manifest.json"}, "overwrite"),
+        ({"writeSpec": "hardlink"}, "overwrite"),
+        ({"file": "a.png"}, "overwrite"),
+        ({"spec": "a.json"}, "overwrite"),
+    ],
+)
+def test_batch_preflight_checks_all_jobs_before_session(tmp_path, monkeypatch, second, expected):
+    monkeypatch.setattr(engine, "RenderSession", pytest.fail)
+    (tmp_path / "a.cif").write_bytes(b"structure")
+    (tmp_path / "empty.cif").touch()
+    (tmp_path / "broken.json").write_text("{")
+    (tmp_path / "shared.json").write_text("{}")
+    (tmp_path / "hardlink").hardlink_to(tmp_path / "a.cif")
+    if second.get("output") == "alias/a.png":
+        try:
+            (tmp_path / "alias").symlink_to(tmp_path, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"Cannot create a directory symlink: {exc}")
+    (tmp_path / "a.png").write_bytes(b"original")
+    (tmp_path / "a.json").write_text("{}")
+    path = tmp_path / "manifest.json"
+    jobs = [
+        {"file": "a.cif", "output": "a.png", "writeSpec": "a.json"},
+        {"file": "a.cif", "output": "b.png", **second},
+    ]
+    path.write_text(json.dumps({"defaults": {"spec": "shared.json"}, "jobs": jobs}))
+    with pytest.raises(ValueError, match=expected):
+        engine.render_batch(path)
+    assert (tmp_path / "a.png").read_bytes() == b"original"
+    assert (tmp_path / "a.json").read_text() == "{}"
+
+
+def test_batch_runtime_failure_keeps_published_files_and_closes_session(tmp_path, monkeypatch):
+    sessions = []
+
+    def render(session, job):
+        sessions.append(session)
+        if len(sessions) == 2:
+            raise RuntimeError("browser failure")
+        return job.validate_result(PNG, "image/png", make_meta()), "gpu"
+
+    monkeypatch.setattr(engine.RenderSession, "render_job", render)
+    source = Path(__file__).parent / "fixtures/structures/SrTiO3.cif"
+    path = tmp_path / "manifest.json"
+    jobs = [{"file": str(source), "output": f"{n}.png"} for n in range(3)]
+    path.write_text(json.dumps({"jobs": jobs}))
+    (tmp_path / "1.png").write_text("original")
+    with pytest.raises(RuntimeError, match="Batch job 2 .*browser failure"):
+        engine.render_batch(path)
+    assert len(sessions) == 2 and sessions[0] is sessions[1] and sessions[0].closing
+    assert (tmp_path / "0.png").read_bytes() == PNG
+    assert (tmp_path / "1.png").read_text() == "original"
+    assert not (tmp_path / "2.png").exists()

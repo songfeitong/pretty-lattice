@@ -1015,3 +1015,114 @@ def test_render_keyboard_interrupt_exits_130(monkeypatch, tmp_path):
     result = runner.invoke(cli.app, ["render", "file.cif", "-o", str(tmp_path / "out.png")])
     assert result.exit_code == 130
     assert result.stdout == "" and "interrupted" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["a.cif"],
+        ["-o", "a.png"],
+        ["--spec", "a.json"],
+        ["--fit"],
+        ["--strict"],
+        ["--view", "1,0,0"],
+        ["--no-fog"],
+        ["--no-combined"],
+        ["--width", "256"],
+        ["--write-spec", "spec.json"],
+        ["--format", "pdf"],
+    ],
+)
+def test_batch_rejects_single_file_options(monkeypatch, flags):
+    monkeypatch.setattr("pretty_lattice.render_engine.render_batch", pytest.fail)
+    result = runner.invoke(cli.app, ["render", "--batch", "manifest.json", "--json", *flags])
+    assert result.exit_code == 1 and not result.stdout
+    assert "--batch cannot be combined" in result.stderr
+
+
+@pytest.mark.parametrize("args", [[], ["a.cif"], ["--output", "image.png"]])
+def test_render_requires_batch_or_file_and_output(args):
+    result = runner.invoke(cli.app, ["render", *args])
+    assert result.exit_code == 1 and not result.stdout
+    assert "FILE and -o/--output, or --batch" in result.stderr
+
+
+def test_batch_cli_reuses_session_and_keeps_json_clean(tmp_path, monkeypatch, render_calls):
+    import pretty_lattice.render_engine as engine
+    from pretty_lattice.server.render_session import SessionState
+
+    sessions = []
+
+    def render(session, job):
+        sessions.append(session)
+        return engine.run_browser(
+            job, Path("chrome"), session.backend, session.timeout, session.verbose
+        )
+
+    monkeypatch.setattr(engine.RenderSession, "render_job", render)
+    root = tmp_path / "input"
+    root.mkdir()
+    (root / "out").mkdir()
+    (root / "a.cif").write_bytes((FIXTURE_DIR / "SrTiO3.cif").read_bytes())
+    (root / "shared.json").write_text('{"camera":{"standard":true},"export":{"width":800}}')
+    (root / "job.json").write_text('{"export":{"width":500}}')
+    manifest = root / "batch.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "defaults": {"spec": "shared.json", "strict": True, "fit": True},
+                "jobs": [
+                    {"file": "a.cif", "output": "out/a.png", "writeSpec": "out/a.json"},
+                    {
+                        "file": "a.cif",
+                        "output": "out/b.pdf",
+                        "fit": False,
+                        "strict": False,
+                        "overrides": {"camera": {"view": [1, 1, 0]}},
+                    },
+                    {"file": "a.cif", "output": "out/c.zip", "spec": "job.json"},
+                ],
+            }
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(
+        cli.app,
+        [
+            "render",
+            "--batch",
+            "input/batch.json",
+            "--json",
+            "--backend",
+            "auto",
+            "--browser",
+            "chrome",
+            "--timeout",
+            "15",
+            "--verbose",
+        ],
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "third-party output" in result.stderr and "test warning" in result.stderr
+    summary = json.loads(result.stdout)
+    assert set(summary) == {"version", "totalJobs", "backend", "elapsedMs", "results"}
+    assert summary["version"] == 1 and summary["totalJobs"] == 3
+    assert summary["backend"] == "auto" and summary["elapsedMs"] >= 0
+    assert [item["format"] for item in summary["results"]] == ["png", "pdf", "zip"]
+    assert {item["backend"] for item in summary["results"]} == {"software"}
+    assert summary["results"][0]["writtenSpec"] == str(root / "out/a.json")
+    assert json.loads((root / "out/a.json").read_text())["version"] == 1
+    assert (root / "out/a.png").read_bytes().startswith(b"\x89PNG")
+    assert (root / "out/b.pdf").read_bytes().startswith(b"%PDF")
+    assert (root / "out/c.zip").read_bytes().startswith(b"PK")
+    assert len(sessions) == 3 and len(set(sessions)) == 1
+    assert sessions[0].state == SessionState.STOPPED
+    assert all(call[2:] == ("auto", 15, True) for call in render_calls)
+    first, second, third = [call[0] for call in render_calls]
+    assert first["strict"] and first["fitToAspect"] and first["includeResolvedSpec"]
+    assert first["spec"]["camera"] == {"standard": True}
+    assert not second["strict"] and not second["fitToAspect"] and not second["includeResolvedSpec"]
+    assert second["spec"]["camera"] == {"view": [1, 1, 0]}
+    assert second["spec"]["export"]["width"] == 800
+    assert third["spec"]["export"]["width"] == 500 and "camera" not in third["spec"]

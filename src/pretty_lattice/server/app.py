@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from anyio import CapacityLimiter
 from fastapi import APIRouter, FastAPI, HTTPException
@@ -20,7 +20,10 @@ from pretty_lattice.server.cache import PREVIEW_TASK_CONCURRENCY, RecentStructur
 from pretty_lattice.server.launch_session import LaunchSession
 from pretty_lattice.server.prewarm import start_structure_preview_prewarm
 from pretty_lattice.server.render_job import RenderJob
-from pretty_lattice.server.routes import launch_session_router, render_router, router
+from pretty_lattice.server.routes import launch_session_router, render_router, router, worker_router
+
+if TYPE_CHECKING:
+    from pretty_lattice.server.render_session import RenderSession
 
 RESPONSE_GZIP_MINIMUM_SIZE = 4 * 1024
 RESPONSE_GZIP_COMPRESSLEVEL = 6
@@ -58,8 +61,12 @@ def create_app(
     launch_session: LaunchSession | None = None,
     trusted_dev_fallback: bool | None = None,
     render_job: RenderJob | None = None,
+    render_session: RenderSession | None = None,
 ) -> FastAPI:
-    lifespan = _lifespan if prewarm_structure_stack and render_job is None else None
+    worker = render_job is not None or render_session is not None
+    if render_session is not None and (render_job is not None or launch_session is not None):
+        raise ValueError("A render session requires a dedicated server.")
+    lifespan = _lifespan if prewarm_structure_stack and not worker else None
     app = FastAPI(title="Pretty Lattice", version=__version__, lifespan=lifespan)
     app.state.structure_cache = RecentStructureCache()
     app.state.preview_limiter = CapacityLimiter(PREVIEW_TASK_CONCURRENCY)
@@ -69,7 +76,10 @@ def create_app(
         minimum_size=RESPONSE_GZIP_MINIMUM_SIZE,
         compresslevel=RESPONSE_GZIP_COMPRESSLEVEL,
     )
-    if render_job is not None:
+    if render_session is not None:
+        app.state.render_session = render_session
+        app.include_router(worker_router, prefix="/api")
+    elif render_job is not None:
         app.state.render_job = render_job
         app.include_router(render_router, prefix="/api")
     else:
