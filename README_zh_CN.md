@@ -100,6 +100,11 @@ prl render SrTiO3.cif \
 # 复用配方重新渲染，或查看完整 FigureSpec v1 JSON Schema
 prl render SrTiO3.cif --spec fig.json -o fig.pdf
 prl schema
+
+# 单次 `prl render` 会自动复用后台热驻留 Worker（闲置 5 分钟自动退出）
+prl worker status
+prl worker stop
+prl render --batch figures.json --json
 ```
 
 供 AI Agent 使用的技能说明见 [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md)。

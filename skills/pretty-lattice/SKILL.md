@@ -68,6 +68,7 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
   - `--write-spec PATH`: saves the fully resolved canonical `FigureSpec v1` JSON (including `source.sha256`) for 100% reproducible re-renders and GUI handoff.
   - `--strict`: fail instead of warning if a spec references missing elements/sites/bonds or a different `source.sha256`.
   - `--backend auto|gpu|software`: defaults to `auto` (GPU with automatic SwiftShader fallback).
+  - **Warm worker & batch mode**: `prl render` automatically starts and reuses an idle-timeout local render worker (exits after 5 minutes idle), dropping repeat/iterated renders from ~2.3s to **~0.25–0.4s** with byte-identical output. Use `--no-daemon` for isolated one-shot CI runs, `prl worker status|stop` to inspect or stop the worker, or `prl render --batch manifest.json --json` to render a multi-figure manifest in one browser session.
 
 ## Minimal `FigureSpec v1` Example
 
@@ -107,4 +108,4 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 
 - **Batch consistency across doped/relaxed variants**: design one clean `style` + `camera` + `export` spec (without `source.sha256` or site-specific `atoms`/`bonds`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically.
 - **Avoid overwriting inputs**: `-o` and `--write-spec` refuse to overwrite the input structure or `--spec` file.
-- **Fast iteration**: render drafts at `--width 1200 --supersampling 1 --quality medium`, then switch to `--width 2400 --supersampling 2 --quality high` (or PDF) for the final figure.
+- **Fast iteration**: thanks to the auto-warm render worker, tweaking views/colors/opacity on the same crystal takes only ~0.25–0.4s after the first call. For multi-panel paper series, use `prl render --batch manifest.json` (with `{ "version": 1, "defaults": {...}, "jobs": [{"file": "...", "output": "...", "overrides": {...}}] }`).
