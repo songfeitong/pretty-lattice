@@ -6,6 +6,7 @@ import { createAtomAppearanceEditor } from "../src/app/inspector/atomAppearanceE
 import {
   createCustomColormapFromStyle,
   createDefaultStyle,
+  resolveAtomRadiusForStyle,
   setAtomOverrideProperty,
   setElementOverrideProperty,
   type StyleState,
@@ -50,7 +51,6 @@ describe("atom appearance editor", () => {
       onStyleChange: ((update) => updates.push(update)) as Dispatch<
         SetStateAction<StyleState>
       >,
-      style: initialStyle,
     });
 
     editor.applyElementToAllAtoms("Na");
@@ -68,11 +68,77 @@ describe("atom appearance editor", () => {
     ).toBeUndefined();
     expect(nextStyle.customColormap?.elements.Na).toBe("#123456");
   });
+
+  test("consecutive updates on the same editor instance compose functionally without clobbering each other", () => {
+    const atoms = [atom("Na-0", 0, "Na"), atom("Cl-1", 1, "Cl")];
+    let currentStyle = createDefaultStyle();
+    const onStyleChange: Dispatch<SetStateAction<StyleState>> = (update) => {
+      currentStyle =
+        typeof update === "function" ? update(currentStyle) : update;
+    };
+    const editor = createAtomAppearanceEditor({
+      atomOpacity: 100,
+      atoms,
+      atomsVisible: true,
+      onElementColorChange: () => {},
+      onStyleChange,
+    });
+
+    editor.setElementOpacity("Na", 70);
+    editor.setElementRadius("Na", 0.85);
+    editor.setAtomColor(atoms[0]!, "#112233");
+    editor.setAtomVisible(atoms[0]!, false);
+
+    expect(currentStyle.objectStyles.elementOverrides.Na?.opacity).toBe(70);
+    expect(currentStyle.objectStyles.elementOverrides.Na?.radius).toBe(0.85);
+    expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.color).toBe("#112233");
+    expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.visible).toBe(false);
+
+    editor.restoreAtomVisibility(atoms[0]!);
+    expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.visible).toBeUndefined();
+    expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.color).toBe("#112233");
+    expect(currentStyle.objectStyles.elementOverrides.Na?.opacity).toBe(70);
+    expect(currentStyle.objectStyles.elementOverrides.Na?.radius).toBe(0.85);
+  });
+
+  test("keeps customAtomRadii and customColormap.elements sparse when editing a single element or atom", () => {
+    const atoms = [atom("Na-0", 0, "Na"), atom("Cl-1", 1, "Cl")];
+    let currentStyle: StyleState = {
+      ...createDefaultStyle(),
+      atomRadius: 50,
+      atomRadiusModel: "vdw",
+    };
+    const expectedClRadius = resolveAtomRadiusForStyle(atoms[1]!, currentStyle);
+    const editor = createAtomAppearanceEditor({
+      atomOpacity: 100,
+      atoms,
+      atomsVisible: true,
+      onElementColorChange: () => {},
+      onStyleChange: (update) => {
+        currentStyle =
+          typeof update === "function" ? update(currentStyle) : update;
+      },
+    });
+
+    editor.setElementRadius("Na", 0.9);
+    expect(currentStyle.atomRadiusModel).toBe("custom");
+    expect(Object.keys(currentStyle.objectStyles.customAtomRadii)).toEqual([]);
+    expect(Object.keys(currentStyle.objectStyles.elementOverrides)).toEqual(["Na"]);
+    expect(resolveAtomRadiusForStyle(atoms[0]!, currentStyle)).toBe(0.9);
+    expect(resolveAtomRadiusForStyle(atoms[1]!, currentStyle)).toBeCloseTo(
+      expectedClRadius,
+    );
+
+    editor.setAtomColor(atoms[0]!, "#abcdef");
+    expect(currentStyle.colorSchemeMode).toBe("custom");
+    expect(Object.keys(currentStyle.customColormap?.elements ?? {})).toEqual([]);
+    expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.color).toBe("#abcdef");
+  });
 });
 
-function atom(id: string, siteIndex: number): AtomSpec {
+function atom(id: string, siteIndex: number, element = "Na"): AtomSpec {
   return {
-    element: "Na",
+    element,
     fractionalPosition: [siteIndex, 0, 0],
     id,
     imageOffset: [0, 0, 0],

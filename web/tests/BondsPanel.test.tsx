@@ -1,16 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import type { SceneSpec } from "../src/api/scene";
 import { BondsPanel } from "../src/app/inspector/BondsPanel";
 import {
-  createDefaultBondVisibilityOverrides,
+  buildCanonicalAtomByElement,
+  createBondAppearanceModel,
+} from "../src/app/inspector/bondAppearanceModel";
+import {
   createDefaultStyle,
   setBondFamilyVisible,
   setBondRelationVisible,
-  type BondVisibilityOverrides,
   type StyleState,
 } from "../src/model";
 
@@ -111,6 +113,58 @@ describe("BondsPanel", () => {
     expect(screen.queryByRole("textbox", { name: "Na–Cl radius" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Na:0–Cl:1 radius" })).toBeNull();
   });
+
+  test("only unmounts SelectedBondWorkspace when transitionEnd targets the workspace container", async () => {
+    const user = userEvent.setup();
+    render(<BondsPanelHarness selected />);
+
+    const workspace = document.querySelector<HTMLElement>(
+      '[data-slot="selected-bond-workspace"]',
+    );
+    expect(workspace).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Na:0–Cl:1 visibility" }));
+    await waitFor(() =>
+      expect(workspace?.getAttribute("aria-hidden")).toBe("true"),
+    );
+
+    // Bubbling child transitionEnd must not prematurely unmount the collapsing workspace.
+    const innerContent = workspace?.firstElementChild as HTMLElement;
+    fireEvent.transitionEnd(innerContent);
+    expect(
+      document.querySelector('[data-slot="selected-bond-workspace"]'),
+    ).not.toBeNull();
+
+    // Container transitionEnd cleans up the displayed snapshot.
+    fireEvent.transitionEnd(workspace!);
+    expect(
+      document.querySelector('[data-slot="selected-bond-workspace"]'),
+    ).toBeNull();
+  });
+
+  test("precomputes canonical element map and reuses memoized color overrides", () => {
+    const scene = bondScene();
+    scene.atoms.unshift({
+      ...atom("Na-0-image-1-0-0", "Na", 0),
+      isPeriodicImage: true,
+      siteId: "Na-0",
+    });
+    const canonicalByElement = buildCanonicalAtomByElement(scene.atoms);
+    expect(canonicalByElement.get("Na")?.id).toBe("Na-0");
+    expect(canonicalByElement.get("Cl")?.id).toBe("Cl-1");
+
+    const model = createBondAppearanceModel({
+      bondsVisible: true,
+      canonicalAtomByElement: canonicalByElement,
+      colorOverrides: { Na: "#123456" },
+      colorScheme: "vesta-soft",
+      scene,
+      style: createDefaultStyle(),
+    });
+    expect(model.resolveElementColor("Na")).toBe("#123456");
+    expect(model.resolveAtomColor(scene.atoms[1])).toBe("#123456");
+    expect(model.resolveElementColor("Missing")).toBe("#808080");
+  });
 });
 
 function BondsPanelHarness({ cutoffEditing = false, selected = true }: {
@@ -121,9 +175,6 @@ function BondsPanelHarness({ cutoffEditing = false, selected = true }: {
   const [style, setStyle] = useState<StyleState>(createDefaultStyle());
   const [selectedBondId, setSelectedBondId] = useState<string | null>(
     selected ? "bond:one" : null,
-  );
-  const [visibility, setVisibility] = useState<BondVisibilityOverrides>(
-    createDefaultBondVisibilityOverrides,
   );
   return (
     <BondsPanel
@@ -144,21 +195,30 @@ function BondsPanelHarness({ cutoffEditing = false, selected = true }: {
       isSceneLoading={false}
       onBondLocateRequestHandled={() => {}}
       onBondVisibilityChange={(bond, visible) => {
-        setVisibility((current) => setBondRelationVisible(current, bond, visible));
+        setStyle((current) => ({
+          ...current,
+          objectStyles: setBondRelationVisible(current.objectStyles, bond, visible),
+        }));
         if (!visible) setSelectedBondId(null);
       }}
       onCutoffDraftChange={() => {}}
       onCutoffEditorKeyDown={() => {}}
       onCutoffRestoreToggle={() => {}}
       onFamilyVisibilityChange={(familyKey, visible) =>
-        setVisibility((current) => setBondFamilyVisible(current, familyKey, visible))
+        setStyle((current) => ({
+          ...current,
+          objectStyles: setBondFamilyVisible(
+            current.objectStyles,
+            familyKey,
+            visible,
+          ),
+        }))
       }
       onStyleChange={setStyle}
       resetToken={0}
       scene={scene}
       selectedBondId={selectedBondId}
       style={style}
-      visibilityOverrides={visibility}
     />
   );
 }
@@ -166,9 +226,11 @@ function BondsPanelHarness({ cutoffEditing = false, selected = true }: {
 function bondScene(): SceneSpec {
   return {
     atoms: [atom("Na-0", "Na", 0), atom("Cl-1", "Cl", 1)],
+    bondAlgorithm: "crystal-nn",
     bondFamilies: [{ elements: ["Na", "Cl"], key: "Na|Cl", minLength: 1, maxLength: 1.2 }],
     bonds: [bond("bond:one", 1), bond("bond:two", 1.2)],
     cell: { vectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] },
+    connectivity: "ready",
     polyhedra: [],
     summary: {
       atomCount: 2,

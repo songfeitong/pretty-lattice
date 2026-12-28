@@ -3,35 +3,35 @@ import { describe, expect, test } from "bun:test";
 import type { BondFamilySpec, SceneSpec } from "../src/api/scene";
 import {
   bondInspectorCopyText,
-  createDefaultBondVisibilityOverrides,
+  clearBondOverridePropertyForFamily,
   createDefaultComponentVisibility,
   createDefaultStyle,
-  clearBondOverridePropertyForFamily,
   formatBondFamilyLength,
   formatBondVector,
   inspectedBondInfoForId,
+  pruneObjectStylesForScene,
   resolveBondOpacityForStyle,
   resolveBondRadiusForStyle,
+  resolveBondVisibleForStyle,
   setBondFamilyOverrideProperty,
-  setBondOverrideProperty,
   setBondFamilyVisible,
+  setBondOverrideProperty,
   setBondRelationVisible,
   visibleSceneForComponents,
 } from "../src/model";
 
 describe("bond objects", () => {
-  test("filters family and relation visibility without changing connectivity metadata", () => {
+  test("filters family and relation visibility via objectStyles without changing connectivity metadata", () => {
     const scene = bondScene();
     const defaults = createDefaultComponentVisibility(scene);
     const familyHidden = setBondFamilyVisible(
-      createDefaultBondVisibilityOverrides(),
+      createDefaultStyle().objectStyles,
       "Na|Cl",
       false,
     );
     const withoutFamily = visibleSceneForComponents(
       scene,
       { ...defaults, polyhedra: true },
-      undefined,
       familyHidden,
     );
 
@@ -40,41 +40,64 @@ describe("bond objects", () => {
     expect(withoutFamily?.polyhedra).toEqual(scene.polyhedra);
 
     const oneHidden = setBondRelationVisible(
-      createDefaultBondVisibilityOverrides(),
+      createDefaultStyle().objectStyles,
       scene.bonds[0]!,
       false,
     );
-    const withoutOne = visibleSceneForComponents(
-      scene,
-      defaults,
-      undefined,
-      oneHidden,
-    );
+    const withoutOne = visibleSceneForComponents(scene, defaults, oneHidden);
     expect(withoutOne?.bonds.map((bond) => bond.id)).toEqual(["bond:two"]);
-
   });
 
-  test("hides every periodic instance of the same logical bond relation", () => {
+  test("shares visibility, radius, and opacity across every periodic instance of the same relationId", () => {
     const scene = bondScene();
-    scene.bonds.push({
+    const periodicCopy = {
       ...scene.bonds[0]!,
       id: "bond:one-periodic-copy",
-      startImageOffset: [1, 0, 0],
-      endImageOffset: [1, 0, 0],
-    });
-    const hidden = setBondRelationVisible(
-      createDefaultBondVisibilityOverrides(),
-      scene.bonds[0]!,
-      false,
+      startImageOffset: [1, 0, 0] as [number, number, number],
+      endImageOffset: [1, 0, 0] as [number, number, number],
+    };
+    scene.bonds.push(periodicCopy);
+
+    let objectStyles = createDefaultStyle().objectStyles;
+    objectStyles = setBondOverrideProperty(
+      objectStyles,
+      scene.bonds[0]!.relationId,
+      "radius",
+      0.27,
     );
+    objectStyles = setBondOverrideProperty(
+      objectStyles,
+      scene.bonds[0]!.relationId,
+      "opacity",
+      45,
+    );
+    expect(resolveBondRadiusForStyle(periodicCopy, objectStyles, 0.1)).toBe(0.27);
+    expect(resolveBondOpacityForStyle(periodicCopy, objectStyles, 100)).toBe(45);
+
+    const hidden = setBondRelationVisible(objectStyles, scene.bonds[0]!, false);
+    expect(resolveBondVisibleForStyle(periodicCopy, hidden)).toBe(false);
     const visible = visibleSceneForComponents(
       scene,
       createDefaultComponentVisibility(scene),
-      undefined,
       hidden,
     );
 
     expect(visible?.bonds.map((bond) => bond.id)).toEqual(["bond:two"]);
+  });
+
+  test("prunes stale bond family and relation overrides after bonding recomputes", () => {
+    const scene = bondScene();
+    let objectStyles = createDefaultStyle().objectStyles;
+    objectStyles = setBondFamilyOverrideProperty(objectStyles, "Na|Cl", "radius", 0.2);
+    objectStyles = setBondFamilyOverrideProperty(objectStyles, "Fe|O", "visible", false);
+    objectStyles = setBondOverrideProperty(objectStyles, "relation:one", "opacity", 50);
+    objectStyles = setBondOverrideProperty(objectStyles, "relation:stale", "visible", false);
+
+    const pruned = pruneObjectStylesForScene(objectStyles, scene);
+    expect(pruned.bondFamilyOverrides).toEqual({ "Na|Cl": { radius: 0.2 } });
+    expect(pruned.bondOverrides).toEqual({ "relation:one": { opacity: 50 } });
+    // Calling prune again when nothing is stale returns the exact same reference.
+    expect(pruneObjectStylesForScene(pruned, scene)).toBe(pruned);
   });
 
   test("resolves stable bond information and the read-only copy format", () => {
@@ -101,7 +124,7 @@ describe("bond objects", () => {
     expect(formatBondVector(info!, 3)).toBe("0.500, -0.250, 0.000");
   });
 
-  test("resolves family and individual appearance overrides with atom-style inheritance", () => {
+  test("resolves family and individual appearance overrides keyed by relationId with atom-style inheritance", () => {
     const scene = bondScene();
     const bond = scene.bonds[0]!;
     let objectStyles = createDefaultStyle().objectStyles;
@@ -111,8 +134,8 @@ describe("bond objects", () => {
     expect(resolveBondRadiusForStyle(bond, objectStyles, 0.1)).toBe(0.2);
     expect(resolveBondOpacityForStyle(bond, objectStyles, 100)).toBe(60);
 
-    objectStyles = setBondOverrideProperty(objectStyles, bond.id, "radius", 0.3);
-    objectStyles = setBondOverrideProperty(objectStyles, bond.id, "opacity", 35);
+    objectStyles = setBondOverrideProperty(objectStyles, bond.relationId, "radius", 0.3);
+    objectStyles = setBondOverrideProperty(objectStyles, bond.relationId, "opacity", 35);
     expect(resolveBondRadiusForStyle(bond, objectStyles, 0.1)).toBe(0.3);
     expect(resolveBondOpacityForStyle(bond, objectStyles, 100)).toBe(35);
 
@@ -153,6 +176,7 @@ function bondFamily(minLength: number | null, maxLength: number | null): BondFam
 function bondScene(): SceneSpec {
   return {
     atoms: [atom("Na-0", "Na", 0), atom("Cl-1", "Cl", 1)],
+    bondAlgorithm: "crystal-nn",
     bondFamilies: [
       {
         elements: ["Na", "Cl"],
@@ -169,6 +193,7 @@ function bondScene(): SceneSpec {
         [0, 0, 1],
       ],
     },
+    connectivity: "ready",
     polyhedra: [
       {
         centerAtomIndex: 0,

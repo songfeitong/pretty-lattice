@@ -1468,8 +1468,10 @@ function sceneWithOffCenterAtoms(): SceneSpec {
       atom("Si-2", [0.1, 0.3, 0.1]),
       atom("Si-3", [0.1, 0.1, 0.3]),
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
+    connectivity: "ready",
     polyhedra: [],
     cell: {
       vectors: [
@@ -1523,8 +1525,10 @@ function sceneWithExportVisibilityAtoms(): SceneSpec {
         visibilityDependencyGroups: [["oneHopBondedAtoms"]],
       },
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
+    connectivity: "ready",
     cell: {
       vectors: [
         [1, 0, 0],

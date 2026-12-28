@@ -4,7 +4,7 @@ import {
   elementRadiusForModel,
   elementRadiusSymbols,
   hasElementRadius,
-} from "../src/app/elementRadii";
+} from "../src/model/elementRadii";
 
 describe("element radii", () => {
   test("resolves VESTA-compatible display radii in the frontend", () => {

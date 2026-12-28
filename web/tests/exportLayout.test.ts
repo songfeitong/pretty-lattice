@@ -497,8 +497,10 @@ function twoElementScene(): SceneSpec {
         visibilityDependencyGroups: [],
       },
     ],
+    bondAlgorithm: "crystal-nn",
     bondFamilies: [],
     bonds: [],
+    connectivity: "ready",
     cell: {
       vectors: [
         [4, 0, 0],

@@ -35,11 +35,13 @@ function triclinicScene(): SceneSpec {
         visibilityDependencyGroups: [],
       },
     ],
+    bondAlgorithm: "crystal-nn",
     bondFamilies: [],
     bonds: [],
     cell: {
       vectors: TRICLINIC_CELL,
     },
+    connectivity: "ready",
     polyhedra: [],
     summary: {
       atomCount: 1,
@@ -76,7 +78,6 @@ describe("usePreviewCameraCommands reciprocal basis preservation (S3)", () => {
         cameraInteractionStore,
         previewFpsStore,
         scene,
-        visibleScene: scene,
       }),
     );
 
@@ -102,17 +103,18 @@ describe("usePreviewCameraCommands reciprocal basis preservation (S3)", () => {
       result.current.handleCameraStateChange(reciprocalState);
       result.current.cameraOrientationRef.current.copy(pose.quaternion);
     });
-    expect(result.current.viewState.camera.primaryBasis).toBe("reciprocal");
+    expect(result.current.camera.primaryBasis).toBe("reciprocal");
+    expect(result.current.cameraCommand.kind).toBe("animate");
 
     // Orientation sync from interactive camera must preserve primaryBasis and roll.
     act(() => {
       result.current.handleCameraOrientationChange();
     });
-    expect(result.current.viewState.camera.primaryBasis).toBe("reciprocal");
-    expect(result.current.viewState.camera.rollDegrees).toBeCloseTo(35, 2);
+    expect(result.current.camera.primaryBasis).toBe("reciprocal");
+    expect(result.current.camera.rollDegrees).toBeCloseTo(35, 2);
     const syncedVectors = computeCrystalCameraVectors(
       TRICLINIC_CELL,
-      result.current.viewState.camera,
+      result.current.camera,
     );
     expect(syncedVectors.outward.x).toBeCloseTo(expectedVectors.outward.x, 4);
     expect(syncedVectors.outward.y).toBeCloseTo(expectedVectors.outward.y, 4);
@@ -122,20 +124,21 @@ describe("usePreviewCameraCommands reciprocal basis preservation (S3)", () => {
     act(() => {
       result.current.handleCameraSecondaryChange("right");
     });
-    expect(result.current.viewState.camera.primaryBasis).toBe("reciprocal");
-    expect(result.current.viewState.camera.secondary).toBe("right");
+    expect(result.current.camera.primaryBasis).toBe("reciprocal");
+    expect(result.current.camera.secondary).toBe("right");
 
     act(() => {
       result.current.handleCameraPrimaryChange("upward");
     });
-    expect(result.current.viewState.camera.primaryBasis).toBe("reciprocal");
-    expect(result.current.viewState.camera.primary).toBe("upward");
+    expect(result.current.camera.primaryBasis).toBe("reciprocal");
+    expect(result.current.camera.primary).toBe("upward");
 
     // Explicitly clicking a direct axis preset switches back to direct basis.
     act(() => {
       result.current.handleGizmoAxisClick("a");
     });
-    expect(result.current.viewState.camera.primaryBasis).toBeUndefined();
-    expect(result.current.viewState.camera.direct).toEqual([1, 0, 0]);
+    expect(result.current.camera.primaryBasis).toBeUndefined();
+    expect(result.current.camera.direct).toEqual([1, 0, 0]);
+    expect(result.current.cameraCommand.kind).toBe("animate");
   });
 });

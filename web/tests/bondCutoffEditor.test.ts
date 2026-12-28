@@ -66,8 +66,10 @@ describe("bond cutoff editor", () => {
 function sceneWithFamily(bondFamily: BondFamilySpec): SceneSpec {
   return {
     atoms: [],
+    bondAlgorithm: "crystal-nn",
     bondFamilies: [bondFamily],
     bonds: [],
+    connectivity: "ready",
     cell: { vectors: [] },
     polyhedra: [],
     summary: {

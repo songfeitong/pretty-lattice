@@ -7,7 +7,8 @@ import {
   clampDragSensitivity,
   clampLightStrength,
   clampViewScale,
-  createPreviewViewState,
+  createDefaultFigureDocumentState,
+  createDefaultPreviewSettingsState,
   dragSensitivityToSliderPosition,
   formatDragSensitivityPercent,
   formatLightStrengthPercent,
@@ -16,11 +17,11 @@ import {
   parseDragSensitivityPercentInput,
   parseLightStrengthPercentInput,
   parseZoomPercentInput,
-  resetPreviewViewState,
+  setFigureLightStrength,
   setPreviewDragSensitivity,
   setPreviewInteractionLocked,
   setPreviewInteractionMode,
-  setPreviewLightStrength,
+  setPreviewMeshQuality,
   setPreviewMouseInertia,
   setPreviewShowFpsOverlay,
   sliderPositionToDragSensitivity,
@@ -30,50 +31,84 @@ import {
   snapLightStrengthSliderPosition,
   snapZoomSliderPosition,
   viewScaleToSliderPosition,
-} from "../src/app/viewState";
+} from "../src/model";
 import { createDefaultCrystalCameraState } from "../src/scene/crystalCamera";
 
-describe("preview view state", () => {
+describe("preview settings and view state", () => {
   test("defaults to Trackball at fitted zoom with unlocked interaction", () => {
     expect(DEFAULT_DRAG_SENSITIVITY).toBe(1);
     expect(DEFAULT_MOUSE_INERTIA).toBe(true);
-    expect(createPreviewViewState()).toEqual({
-      camera: createDefaultCrystalCameraState(),
+    expect(createDefaultPreviewSettingsState()).toEqual({
       dragSensitivity: DEFAULT_DRAG_SENSITIVITY,
       interactionLocked: false,
       interactionMode: "trackball",
-      lightStrength: DEFAULT_LIGHT_STRENGTH,
       mouseInertia: DEFAULT_MOUSE_INERTIA,
-      resetCounter: 0,
+      previewMeshQuality: "medium",
       showFpsOverlay: false,
     });
   });
 
-  test("emits a reset signal without changing persistent view options", () => {
-    const state = setPreviewShowFpsOverlay(
-      setPreviewMouseInertia(
-        setPreviewDragSensitivity(
-          setPreviewInteractionLocked(
-            setPreviewInteractionMode(createPreviewViewState(), "orbit"),
-            true,
+  test("updates preview settings cleanly without mutating previous snapshots", () => {
+    const initial = createDefaultPreviewSettingsState();
+    const updated = setPreviewShowFpsOverlay(
+      setPreviewMeshQuality(
+        setPreviewMouseInertia(
+          setPreviewDragSensitivity(
+            setPreviewInteractionLocked(
+              setPreviewInteractionMode(initial, "orbit"),
+              true,
+            ),
+            2,
           ),
-          2,
+          false,
         ),
-        false,
+        "low",
       ),
       true,
     );
 
-    expect(resetPreviewViewState(state)).toEqual({
-      camera: createDefaultCrystalCameraState(),
+    expect(updated).toEqual({
       dragSensitivity: 2,
       interactionLocked: true,
       interactionMode: "orbit",
-      lightStrength: DEFAULT_LIGHT_STRENGTH,
       mouseInertia: false,
-      resetCounter: 1,
+      previewMeshQuality: "low",
       showFpsOverlay: true,
     });
+    expect(initial.interactionMode).toBe("trackball");
+  });
+
+  test("round-trips canonical FigureDocumentState through JSON identically", () => {
+    const camera = createDefaultCrystalCameraState([
+      [4, 0, 0],
+      [0, 4, 0],
+      [0, 0, 4],
+    ]);
+    const doc = createDefaultFigureDocumentState(null, camera);
+    doc.bonding = {
+      customProfile: {
+        baseAlgorithm: "crystal-nn",
+        cutoffOverrides: { "Na|Cl": { max: 3.1, min: 1.8 } },
+      },
+      mode: "custom",
+    };
+    doc.style.colorSchemeMode = "custom";
+    doc.style.customColormap = {
+      baseColorScheme: "vesta-soft",
+      elements: { Na: "#123456" },
+    };
+    doc.style.objectStyles.bondFamilyOverrides["Na|Cl"] = {
+      opacity: 70,
+      radius: 0.14,
+      visible: false,
+    };
+    doc.style.objectStyles.bondOverrides["relation:Na-0:Cl-1"] = {
+      visible: false,
+    };
+    doc.lighting = setFigureLightStrength(doc.lighting, 1.4);
+
+    const roundTripped = JSON.parse(JSON.stringify(doc));
+    expect(roundTripped).toEqual(doc);
   });
 
   test("clamps zoom at the shared 20 to 500 percent bounds", () => {
@@ -86,14 +121,19 @@ describe("preview view state", () => {
     expect(clampDragSensitivity(0.1)).toBe(0.5);
     expect(clampDragSensitivity(4)).toBe(2);
     expect(clampDragSensitivity(Number.NaN)).toBe(DEFAULT_DRAG_SENSITIVITY);
-    expect(setPreviewDragSensitivity(createPreviewViewState(), 2).dragSensitivity).toBe(2);
+    expect(
+      setPreviewDragSensitivity(createDefaultPreviewSettingsState(), 2)
+        .dragSensitivity,
+    ).toBe(2);
   });
 
   test("clamps light strength at the shared bounds", () => {
     expect(clampLightStrength(0.1)).toBe(0.5);
     expect(clampLightStrength(4)).toBe(2);
     expect(clampLightStrength(Number.NaN)).toBe(DEFAULT_LIGHT_STRENGTH);
-    expect(setPreviewLightStrength(createPreviewViewState(), 1.5).lightStrength).toBe(1.5);
+    expect(
+      setFigureLightStrength({ strength: DEFAULT_LIGHT_STRENGTH }, 1.5).strength,
+    ).toBe(1.5);
   });
 
   test("maps the logarithmic drag sensitivity slider with 100 percent at the midpoint", () => {
@@ -162,5 +202,4 @@ describe("preview view state", () => {
     expect(parseZoomPercentInput("0")).toBeNull();
     expect(parseZoomPercentInput("not a number")).toBeNull();
   });
-
 });

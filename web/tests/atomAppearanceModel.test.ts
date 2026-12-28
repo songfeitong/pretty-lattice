@@ -57,8 +57,10 @@ function atom(id: string, siteIndex: number): AtomSpec {
 function sceneWithAtoms(atoms: AtomSpec[]): SceneSpec {
   return {
     atoms,
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
+    connectivity: "ready",
     cell: {
       vectors: [
         [1, 0, 0],

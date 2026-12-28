@@ -287,6 +287,36 @@ describe("AtomsPanel", () => {
     expect(within(sodiumGroup).getByText("2000").isConnected).toBe(true);
     expect(screen.queryAllByText(/^Na:\d+$/)).toHaveLength(0);
   });
+
+  test("keeps the edited atom appearance during collapse instead of flashing pre-edit values", async () => {
+    const user = userEvent.setup();
+    render(
+      <AtomsPanelHarness
+        initialSelectedAtomId="Na-0"
+        initialStyle={createDefaultStyle()}
+      />,
+    );
+
+    const atomOpacityInput = screen.getByRole("textbox", {
+      name: "Na:0 opacity",
+    }) as HTMLInputElement;
+    expect(atomOpacityInput.value).toBe("100");
+
+    await user.click(atomOpacityInput);
+    await user.type(atomOpacityInput, "42{Enter}");
+    expect(atomOpacityInput.value).toBe("42");
+
+    await user.click(screen.getByRole("button", { name: "Deselect atom" }));
+
+    const workspace = document.querySelector<HTMLElement>(
+      '[data-slot="selected-atom-workspace"]',
+    );
+    expect(workspace?.getAttribute("aria-hidden")).toBe("true");
+    const collapsingInput = workspace?.querySelector<HTMLInputElement>(
+      'input[aria-label="Na:0 opacity"]',
+    );
+    expect(collapsingInput?.value).toBe("42");
+  });
 });
 
 function AtomsPanelHarness({
@@ -320,6 +350,9 @@ function AtomsPanelHarness({
 
   return (
     <ColorPickerRegistryProvider>
+      <button type="button" onClick={() => setSelectedAtomId(null)}>
+        Deselect atom
+      </button>
       <AtomsPanel
         atomLocateRequest={null}
         atomOpacity={atomOpacity}
@@ -349,9 +382,11 @@ function sceneWithAtoms(atomCount: number): SceneSpec {
 
   return {
     atoms,
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
     cell: { vectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] },
+    connectivity: "ready",
     polyhedra: [],
     summary: {
       atomCount,

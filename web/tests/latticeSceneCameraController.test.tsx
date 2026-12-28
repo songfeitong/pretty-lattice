@@ -143,7 +143,7 @@ mock.module("three/examples/jsm/controls/TrackballControls.js", () => ({
 const { createDefaultComponentOpacity, createDefaultStyle } =
   await import("../src/model");
 const { createCameraInteractionStore } =
-  await import("../src/app/cameraInteractionStore");
+  await import("../src/model/cameraInteractionStore");
 const { LatticeScene } = await import("../src/scene/LatticeScene");
 const {
   applyCrystalCameraRoll,
@@ -168,13 +168,15 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -195,13 +197,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: aCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={aCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -217,14 +217,16 @@ describe("LatticeScene camera commands", () => {
 
     const { rerender } = render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         dragSensitivity={2}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -237,14 +239,16 @@ describe("LatticeScene camera commands", () => {
 
     rerender(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         dragSensitivity={0.75}
         interactionLocked={false}
         interactionMode="orbit"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -259,15 +263,17 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         dragSensitivity={2}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia={false}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -284,15 +290,17 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia
         reducedMotion
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -306,14 +314,16 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia={true}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -338,13 +348,15 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -361,13 +373,15 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -384,14 +398,16 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia={false}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -428,14 +444,16 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia={false}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -467,14 +485,16 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{
+          camera: createDefaultCrystalCameraState(scene.cell.vectors),
+          id: 0,
+          kind: "reset",
+        }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={createDefaultCrystalCameraState(scene.cell.vectors)}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         mouseInertia={false}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -502,13 +522,15 @@ describe("LatticeScene camera commands", () => {
   test("requests a demand frame when preview render props change", () => {
     const scene = orthogonalScene();
     const props = {
-      cameraCommandVersion: 0,
+      cameraCommand: {
+        camera: createDefaultCrystalCameraState(scene.cell.vectors),
+        id: 0,
+        kind: "reset" as const,
+      },
       cameraInteractionStore: createCameraInteractionStore(),
-      cameraState: createDefaultCrystalCameraState(scene.cell.vectors),
       componentOpacity: createDefaultComponentOpacity(),
       interactionLocked: false,
       interactionMode: "trackball" as const,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -538,13 +560,11 @@ describe("LatticeScene camera commands", () => {
     const aCamera = stateWithDirectAxis(scene.cell.vectors, defaultCamera, "a");
     const bCamera = stateWithDirectAxis(scene.cell.vectors, defaultCamera, "b");
     const props = {
-      cameraCommandVersion: 0,
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
       cameraInteractionStore: createCameraInteractionStore(),
-      cameraState: defaultCamera,
       componentOpacity: createDefaultComponentOpacity(),
       interactionLocked: false,
       interactionMode: "trackball" as const,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -554,8 +574,7 @@ describe("LatticeScene camera commands", () => {
     rerender(
       <LatticeScene
         {...props}
-        cameraCommandVersion={1}
-        cameraState={aCamera}
+        cameraCommand={{ camera: aCamera, id: 1, kind: "snap" }}
       />,
     );
     expect(mockCamera.position.x).toBeGreaterThan(0);
@@ -565,8 +584,7 @@ describe("LatticeScene camera commands", () => {
     rerender(
       <LatticeScene
         {...props}
-        cameraCommandVersion={2}
-        cameraState={bCamera}
+        cameraCommand={{ camera: bCamera, id: 2, kind: "snap" }}
       />,
     );
     expect(Math.abs(mockCamera.position.x)).toBeLessThan(1e-8);
@@ -581,14 +599,11 @@ describe("LatticeScene camera commands", () => {
     const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
     const aCamera = stateWithDirectAxis(scene.cell.vectors, defaultCamera, "a");
     const props = {
-      cameraAnimatedCommandVersion: 0,
-      cameraCommandVersion: 0,
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
       cameraInteractionStore: createCameraInteractionStore(),
-      cameraState: defaultCamera,
       componentOpacity: createDefaultComponentOpacity(),
       interactionLocked: false,
       interactionMode: "trackball" as const,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -601,9 +616,7 @@ describe("LatticeScene camera commands", () => {
       rerender(
         <LatticeScene
           {...props}
-          cameraAnimatedCommandVersion={1}
-          cameraCommandVersion={1}
-          cameraState={aCamera}
+          cameraCommand={{ camera: aCamera, id: 1, kind: "animate" }}
           onCameraCommandAnimationActiveChange={(isActive) => {
             animationActiveChanges.push(isActive);
           }}
@@ -633,15 +646,12 @@ describe("LatticeScene camera commands", () => {
     const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
     const aCamera = stateWithDirectAxis(scene.cell.vectors, defaultCamera, "a");
     const props = {
-      cameraAnimatedCommandVersion: 0,
-      cameraCommandVersion: 0,
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
       cameraInteractionStore: createCameraInteractionStore(),
-      cameraState: defaultCamera,
       componentOpacity: createDefaultComponentOpacity(),
       interactionLocked: false,
       interactionMode: "trackball" as const,
       reducedMotion: true,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -650,9 +660,7 @@ describe("LatticeScene camera commands", () => {
     rerender(
       <LatticeScene
         {...props}
-        cameraAnimatedCommandVersion={1}
-        cameraCommandVersion={1}
-        cameraState={aCamera}
+        cameraCommand={{ camera: aCamera, id: 1, kind: "animate" }}
       />,
     );
 
@@ -666,13 +674,11 @@ describe("LatticeScene camera commands", () => {
     const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
     const cameraInteractionStore = createCameraInteractionStore();
     const props = {
-      cameraCommandVersion: 0,
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
       cameraInteractionStore,
-      cameraState: defaultCamera,
       componentOpacity: createDefaultComponentOpacity(),
       interactionLocked: false,
       interactionMode: "trackball" as const,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -699,13 +705,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <CountedLatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={cameraInteractionStore}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -730,13 +734,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={cameraInteractionStore}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -765,13 +767,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={cameraInteractionStore}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -795,13 +795,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <CountedLatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={cameraInteractionStore}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -827,13 +825,11 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={cameraInteractionStore}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -862,9 +858,8 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
@@ -877,7 +872,6 @@ describe("LatticeScene camera commands", () => {
             quaternionW: quaternionSnapshot?.w ?? null,
           });
         }}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -913,16 +907,14 @@ describe("LatticeScene camera commands", () => {
 
     render(
       <LatticeScene
-        cameraCommandVersion={0}
+        cameraCommand={{ camera: defaultCamera, id: 0, kind: "reset" }}
         cameraInteractionStore={createCameraInteractionStore()}
-        cameraState={defaultCamera}
         componentOpacity={createDefaultComponentOpacity()}
         interactionLocked={false}
         interactionMode="trackball"
         onCameraControlsInteractionActiveChange={(isActive) => {
           interactionChanges.push(isActive);
         }}
-        resetCounter={0}
         scene={scene}
         style={createDefaultStyle()}
       />,
@@ -943,15 +935,17 @@ describe("LatticeScene camera commands", () => {
     const scene = orthogonalScene();
     const cameraInteractionStore = createCameraInteractionStore();
     const baseProps = {
-      cameraCommandVersion: 0,
+      cameraCommand: {
+        camera: createDefaultCrystalCameraState(scene.cell.vectors),
+        id: 0,
+        kind: "reset" as const,
+      },
       cameraInteractionStore,
-      cameraState: createDefaultCrystalCameraState(scene.cell.vectors),
       componentOpacity: createDefaultComponentOpacity(),
       dragSensitivity: 1,
       interactionLocked: false,
       interactionMode: "trackball" as const,
       mouseInertia: true,
-      resetCounter: 0,
       scene,
       style: createDefaultStyle(),
     };
@@ -1135,6 +1129,7 @@ function orthogonalScene(): SceneSpec {
         visibilityDependencyGroups: [],
       },
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
     cell: {
@@ -1144,6 +1139,7 @@ function orthogonalScene(): SceneSpec {
         [0, 0, 4],
       ],
     },
+    connectivity: "ready",
     polyhedra: [],
     summary: {
       atomCount: 1,

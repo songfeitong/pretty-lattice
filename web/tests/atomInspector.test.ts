@@ -71,8 +71,10 @@ function sceneWithImageAtom(): SceneSpec {
         isPeriodicImage: true,
       }),
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
+    connectivity: "ready",
     cell: { vectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] },
     polyhedra: [],
     summary: {

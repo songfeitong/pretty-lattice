@@ -48,7 +48,6 @@ describe("exportFigure", () => {
     const {
       DEFAULT_STRUCTURE_LINE_WIDTH,
       baseColorSchemeForStyle,
-      createDefaultBondVisibilityOverrides,
       createDefaultComponentOpacity,
       createDefaultComponentVisibility,
       createDefaultExportSettings,
@@ -90,8 +89,10 @@ describe("exportFigure", () => {
           visibilityDependencyGroups: [],
         },
       ],
+      bondAlgorithm: "crystal-nn" as const,
       bondFamilies: [],
       bonds: [],
+      connectivity: "ready" as const,
       cell: {
         vectors: [
           [4, 0, 0] as [number, number, number],
@@ -197,7 +198,6 @@ describe("exportFigure", () => {
 
     try {
       const files = await createFigureExportFiles({
-        bondVisibilityOverrides: createDefaultBondVisibilityOverrides(),
         cameraPose: createCameraPoseSnapshot(new Quaternion()),
         componentOpacity: createDefaultComponentOpacity(),
         componentVisibility: visibility,

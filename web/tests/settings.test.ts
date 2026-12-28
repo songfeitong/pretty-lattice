@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { AtomSpec, SceneSpec } from "../src/api/scene";
+import { elementColorForScheme } from "../src/model/colorSchemes";
 import {
   STYLE_FOG_AMOUNT_MAX,
   STYLE_FOG_AMOUNT_MIN,
@@ -15,6 +16,7 @@ import {
   createDefaultStyle,
   createCustomColormapFromScheme,
   createDefaultComponentVisibility,
+  deriveExportProjectedScale,
   elementColorOverridesForStyle,
   canonicalAtomsForObjectStyles,
   hasCustomColormapChanges,
@@ -113,17 +115,18 @@ describe("settings", () => {
     );
   });
 
-  test("detects whether a custom color map differs from its base preset", () => {
+  test("detects whether a sparse custom color map differs from its base preset", () => {
     const customColormap = createCustomColormapFromScheme("vesta-soft");
 
+    expect(customColormap.elements).toEqual({});
     expect(hasCustomColormapChanges(customColormap)).toBe(false);
 
     customColormap.elements.V = "#123456";
     expect(hasCustomColormapChanges(customColormap)).toBe(true);
 
-    const baseVColor = createCustomColormapFromScheme("vesta-soft").elements.V;
+    const baseVColor = elementColorForScheme("V", "vesta-soft");
     expect(baseVColor).toBeDefined();
-    customColormap.elements.V = baseVColor!;
+    customColormap.elements.V = baseVColor;
     expect(hasCustomColormapChanges(customColormap)).toBe(false);
   });
 
@@ -141,7 +144,6 @@ describe("settings", () => {
       height: 2000,
       legendLayout: "horizontal",
       meshQuality: "high",
-      pixelsPerProjectedUnit: null,
       supersampling: 2,
       width: 2000,
     });
@@ -154,7 +156,7 @@ describe("settings", () => {
     expect(createDefaultExportSettings().components.legend).toBe(false);
   });
 
-  test("edits export dimensions with locked and unlocked projected scale", () => {
+  test("edits export dimensions with locked and unlocked runtime projected scale", () => {
     const defaultSettings = createDefaultExportSettings();
     const squareProjectedSize = { height: 1, width: 1 };
     const wideProjectedSize = { height: 1, width: 2 };
@@ -163,28 +165,40 @@ describe("settings", () => {
       true,
       squareProjectedSize,
     );
+    const lockedScale = deriveExportProjectedScale(
+      defaultSettings,
+      lockedSettings,
+      squareProjectedSize,
+      null,
+    );
 
     expect(lockedSettings).toMatchObject({
       height: 2000,
-      pixelsPerProjectedUnit: 2000,
       width: 2000,
     });
-    expect(setExportDimension(lockedSettings, "width", 3000, squareProjectedSize)).toMatchObject({
-      height: 3000,
-      pixelsPerProjectedUnit: 3000,
-      width: 3000,
-    });
-    expect(setExportDimension(lockedSettings, "height", 1200, squareProjectedSize)).toMatchObject({
-      height: 1200,
-      pixelsPerProjectedUnit: 1200,
-      width: 1200,
-    });
-    expect(setExportDimension(lockedSettings, "width", 3000, wideProjectedSize)).toMatchObject({
-      height: 1500,
-      pixelsPerProjectedUnit: 1500,
-      width: 3000,
-    });
-    expect(syncExportSettingsProjectedSize(lockedSettings, squareProjectedSize)).toMatchObject({
+    expect(lockedScale).toBe(2000);
+
+    const width3000 = setExportDimension(lockedSettings, "width", 3000, squareProjectedSize);
+    expect(width3000).toMatchObject({ height: 3000, width: 3000 });
+    expect(
+      deriveExportProjectedScale(lockedSettings, width3000, squareProjectedSize, lockedScale),
+    ).toBe(3000);
+
+    const height1200 = setExportDimension(lockedSettings, "height", 1200, squareProjectedSize);
+    expect(height1200).toMatchObject({ height: 1200, width: 1200 });
+    expect(
+      deriveExportProjectedScale(lockedSettings, height1200, squareProjectedSize, lockedScale),
+    ).toBe(1200);
+
+    const wideWidth3000 = setExportDimension(lockedSettings, "width", 3000, wideProjectedSize);
+    expect(wideWidth3000).toMatchObject({ height: 1500, width: 3000 });
+    expect(
+      deriveExportProjectedScale(lockedSettings, wideWidth3000, wideProjectedSize, lockedScale),
+    ).toBe(1500);
+
+    expect(
+      syncExportSettingsProjectedSize(lockedSettings, squareProjectedSize, lockedScale),
+    ).toMatchObject({
       height: 2000,
       width: 2000,
     });
@@ -194,24 +208,28 @@ describe("settings", () => {
       true,
       wideProjectedSize,
     );
-    expect(wideLockedSettings).toMatchObject({
+    const wideScale = deriveExportProjectedScale(
+      defaultSettings,
+      wideLockedSettings,
+      wideProjectedSize,
+      null,
+    );
+    expect(wideLockedSettings).toMatchObject({ height: 1000, width: 2000 });
+    expect(wideScale).toBe(1000);
+    expect(
+      syncExportSettingsProjectedSize(wideLockedSettings, squareProjectedSize, wideScale),
+    ).toMatchObject({
       height: 1000,
-      pixelsPerProjectedUnit: 1000,
-      width: 2000,
-    });
-    expect(syncExportSettingsProjectedSize(wideLockedSettings, squareProjectedSize)).toMatchObject({
-      height: 1000,
-      pixelsPerProjectedUnit: 1000,
       width: 1000,
     });
     expect(
       syncExportSettingsProjectedSize(
-        syncExportSettingsProjectedSize(wideLockedSettings, squareProjectedSize),
+        syncExportSettingsProjectedSize(wideLockedSettings, squareProjectedSize, wideScale),
         wideProjectedSize,
+        wideScale,
       ),
     ).toMatchObject({
       height: 1000,
-      pixelsPerProjectedUnit: 1000,
       width: 2000,
     });
 
@@ -229,11 +247,11 @@ describe("settings", () => {
       width: 1000,
     });
 
-    expect(setExportDimension(defaultSettings, "height", 1200)).toMatchObject({
-      height: 1200,
-      pixelsPerProjectedUnit: null,
-      width: 2000,
-    });
+    const unlockedHeight = setExportDimension(defaultSettings, "height", 1200);
+    expect(unlockedHeight).toMatchObject({ height: 1200, width: 2000 });
+    expect(
+      deriveExportProjectedScale(defaultSettings, unlockedHeight, squareProjectedSize, 1000),
+    ).toBeNull();
     expect(syncExportSettingsProjectedSize(defaultSettings, squareProjectedSize)).toBe(
       defaultSettings,
     );
@@ -567,6 +585,7 @@ function sceneWithPeriodicImages(): SceneSpec {
         [["boundaryAtoms", "oneHopBondedAtoms"]],
       ),
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [
       bond(0, 2, [], []),
       bond(1, 2, ["boundaryAtoms", "oneHopBondedAtoms"], [["boundaryAtoms", "oneHopBondedAtoms"]]),
@@ -576,6 +595,7 @@ function sceneWithPeriodicImages(): SceneSpec {
     bondFamilies: [
       { key: "Na|Cl", elements: ["Na", "Cl"], minLength: 1, maxLength: 1 },
     ],
+    connectivity: "ready",
     polyhedra: [
       polyhedron([0, 2]),
       polyhedron([0, 1, 2]),

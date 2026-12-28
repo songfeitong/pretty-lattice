@@ -792,6 +792,55 @@ describe("App", () => {
     ).toBe(DEFAULT_DRAG_SENSITIVITY_SLIDER_VALUE);
   });
 
+  test("preserves persisted selection activation across file loads and resets it only on Reset all", async () => {
+    const user = userEvent.setup();
+
+    await renderLoadedStructure(user);
+
+    await user.click(screen.getByRole("button", { name: "Sidebar" }));
+    const inspector = screen.getByRole("complementary", { name: "Sidebar" });
+    const singleClickRadio = within(inspector).getByRole("radio", {
+      name: "Single click",
+    });
+    await user.click(singleClickRadio);
+    expect(singleClickRadio.getAttribute("aria-checked")).toBe("true");
+    expect(window.localStorage.getItem(SELECTION_ACTIVATION_STORAGE_KEY)).toBe(
+      "single",
+    );
+
+    // Loading a new structure file must preserve the user's persisted selection activation.
+    queueFetchResponse(jsonResponse(sceneWithPeriodicImages()));
+    await user.upload(getFileInput(), structureFile("Second.cif"));
+    await waitFor(() =>
+      expect(screen.getByText("Second.cif").isConnected).toBe(true),
+    );
+    expect(window.localStorage.getItem(SELECTION_ACTIVATION_STORAGE_KEY)).toBe(
+      "single",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Sidebar" }));
+    const reloadedInspector = screen.getByRole("complementary", {
+      name: "Sidebar",
+    });
+    expect(
+      within(reloadedInspector)
+        .getByRole("radio", { name: "Single click" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+
+    // Explicit Reset all resets selection activation back to double click.
+    await openPreviewContextMenu();
+    await user.click(await screen.findByRole("menuitem", { name: "Reset all" }));
+    expect(window.localStorage.getItem(SELECTION_ACTIVATION_STORAGE_KEY)).toBe(
+      "double",
+    );
+    expect(
+      within(reloadedInspector)
+        .getByRole("radio", { name: "Double click" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
   test("shows a compact spinner while a structure is loading", async () => {
     const user = userEvent.setup();
     let resolveScene: (scene: SceneSpec) => void = () => {};
@@ -1137,8 +1186,8 @@ describe("App", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Export" }));
     await waitFor(() => expect(exportRequests).toHaveLength(1));
     expect(
-      exportRequests[0]?.bondVisibilityOverrides.hiddenFamilies.has("Na|Cl"),
-    ).toBe(true);
+      exportRequests[0]?.style.objectStyles.bondFamilyOverrides["Na|Cl"]?.visible,
+    ).toBe(false);
 
     const commonControls = screen.getByRole("complementary", {
       name: "Common controls",
@@ -3078,6 +3127,7 @@ function sceneWithPeriodicImages({
         [["oneHopBondedAtoms"]],
       ),
     ],
+    bondAlgorithm: "crystal-nn",
     bonds: [
       bond(0, 2, [], []),
       bond(0, 3, ["oneHopBondedAtoms"], [["oneHopBondedAtoms"]]),
@@ -3085,6 +3135,7 @@ function sceneWithPeriodicImages({
     bondFamilies: [
       { key: "Na|Cl", elements: ["Na", "Cl"], minLength: 1, maxLength: 1 },
     ],
+    connectivity: "ready",
     polyhedra: polyhedra
       ? [
           polyhedron([0, 2]),

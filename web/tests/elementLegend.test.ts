@@ -96,8 +96,10 @@ function sceneWithAtoms(atoms: TestAtom[]): SceneSpec {
       visibilityDependencies: isPeriodicImage ? ["boundaryAtoms"] : [],
       visibilityDependencyGroups: isPeriodicImage ? [["boundaryAtoms"]] : [],
     })),
+    bondAlgorithm: "crystal-nn",
     bonds: [],
     bondFamilies: [],
+    connectivity: "ready",
     polyhedra: [],
     cell: {
       vectors: [

@@ -10,8 +10,8 @@ import {
   colorSchemeTokenStyle,
   elementColorForScheme,
   hasElementColor,
-} from "../src/app/colorSchemes";
-import { elementRadiusSymbols } from "../src/app/elementRadii";
+} from "../src/model/colorSchemes";
+import { elementRadiusSymbols } from "../src/model/elementRadii";
 
 describe("color schemes", () => {
   test("loads bundled colormaps from catalog data", () => {

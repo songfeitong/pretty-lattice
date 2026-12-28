@@ -6,7 +6,7 @@ import {
   MATERIAL_PRESETS,
   buildMaterialPresetCatalog,
   validateMaterialPresetData,
-} from "../src/app/materialPresets";
+} from "../src/model/materialPresets";
 
 describe("material presets", () => {
   test("loads bundled material presets from JSON data", () => {
