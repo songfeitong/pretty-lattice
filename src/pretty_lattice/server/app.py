@@ -17,8 +17,9 @@ from starlette.types import Scope
 
 from pretty_lattice import __version__
 from pretty_lattice.server.cache import PREVIEW_TASK_CONCURRENCY, RecentStructureCache
+from pretty_lattice.server.launch_session import LaunchSession
 from pretty_lattice.server.prewarm import start_structure_preview_prewarm
-from pretty_lattice.server.routes import router
+from pretty_lattice.server.routes import launch_session_router, router
 
 RESPONSE_GZIP_MINIMUM_SIZE = 4 * 1024
 RESPONSE_GZIP_COMPRESSLEVEL = 6
@@ -53,18 +54,24 @@ def create_app(
     static_root: Path | None = None,
     dev_static_fallback: bool = True,
     prewarm_structure_stack: bool = True,
+    launch_session: LaunchSession | None = None,
+    trusted_dev_fallback: bool | None = None,
 ) -> FastAPI:
     lifespan = _lifespan if prewarm_structure_stack else None
     app = FastAPI(title="Pretty Lattice", version=__version__, lifespan=lifespan)
     app.state.structure_cache = RecentStructureCache()
     app.state.preview_limiter = CapacityLimiter(PREVIEW_TASK_CONCURRENCY)
+    app.state.launch_session = launch_session
     app.add_middleware(
         _SelectiveGZipMiddleware,
         minimum_size=RESPONSE_GZIP_MINIMUM_SIZE,
         compresslevel=RESPONSE_GZIP_COMPRESSLEVEL,
     )
     app.include_router(router, prefix="/api")
-    _mount_static_web(app, static_root=static_root, dev_static_fallback=dev_static_fallback)
+    if launch_session is not None:
+        app.include_router(launch_session_router, prefix="/api")
+    use_dev_fallback = dev_static_fallback if trusted_dev_fallback is None else trusted_dev_fallback
+    _mount_static_web(app, static_root=static_root, trusted_dev_fallback=use_dev_fallback)
     return app
 
 
@@ -95,11 +102,11 @@ class _NonApiRoute(APIRoute):
 def _mount_static_web(
     app: FastAPI,
     static_root: Path | None = None,
-    dev_static_fallback: bool = True,
+    trusted_dev_fallback: bool = True,
 ) -> None:
-    resolved_static_root = _resolve_static_root(
+    resolved_static_root = resolve_static_root(
         static_root,
-        dev_static_fallback=dev_static_fallback,
+        trusted_dev_fallback=trusted_dev_fallback,
     )
 
     if resolved_static_root is None:
@@ -130,16 +137,17 @@ def _mount_static_web(
     app.include_router(spa_router)
 
 
-def _resolve_static_root(
+def resolve_static_root(
     static_root: Path | None = None,
-    dev_static_fallback: bool = True,
+    *,
+    trusted_dev_fallback: bool = True,
 ) -> Path | None:
     candidates: list[Path] = []
     if static_root is not None:
         candidates.append(static_root)
 
     candidates.append(Path(str(resources.files("pretty_lattice") / "web_static")))
-    if dev_static_fallback:
+    if trusted_dev_fallback:
         candidates.extend(_dev_static_candidates())
 
     for candidate in candidates:
@@ -147,6 +155,13 @@ def _resolve_static_root(
             return candidate
 
     return None
+
+
+def _resolve_static_root(
+    static_root: Path | None = None,
+    dev_static_fallback: bool = True,
+) -> Path | None:
+    return resolve_static_root(static_root, trusted_dev_fallback=dev_static_fallback)
 
 
 def _resolve_static_file(static_root: Path, path: str) -> Path | None:
@@ -160,18 +175,15 @@ def _resolve_static_file(static_root: Path, path: str) -> Path | None:
 
 
 def _dev_static_candidates() -> list[Path]:
+    # Only trust web/dist inside the source checkout containing this package;
+    # never walk Path.cwd() or arbitrary ancestor directories.
     current_file = Path(__file__).resolve()
-    roots = [Path.cwd(), *Path.cwd().parents, current_file, *current_file.parents]
-    candidates: list[Path] = []
-    seen: set[Path] = set()
-
-    for root in roots:
-        candidate = root / "web" / "dist"
-        if candidate not in seen:
-            seen.add(candidate)
-            candidates.append(candidate)
-
-    return candidates
+    if len(current_file.parents) <= 3:
+        return []
+    repo_root = current_file.parents[3]
+    if current_file.parents[2].name != "src" or not (repo_root / "pyproject.toml").is_file():
+        return []
+    return [repo_root / "web" / "dist"]
 
 
 def _mount_missing_web_page(app: FastAPI) -> None:

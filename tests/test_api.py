@@ -13,7 +13,8 @@ import pretty_lattice.server.app as app_module
 import pretty_lattice.server.prewarm as prewarm_module
 import pretty_lattice.structures.connectivity as connectivity_module
 from pretty_lattice import __version__
-from pretty_lattice.server.app import create_app
+from pretty_lattice.server.app import create_app, resolve_static_root
+from pretty_lattice.server.launch_session import create_launch_session
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "structures"
 
@@ -789,3 +790,104 @@ async def test_incomplete_static_root_returns_actionable_page(tmp_path) -> None:
         assert response.status_code == 503
         assert "browser files are" in response.text
         assert "missing or incomplete" in response.text
+
+
+@pytest.mark.anyio
+async def test_launch_session_endpoints_return_404_when_unconfigured() -> None:
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app(prewarm_structure_stack=False)),
+        base_url="http://testserver",
+    ) as client:
+        meta_resp = await client.get("/api/launch-session")
+        file_resp = await client.get("/api/launch-session/file")
+
+    assert meta_resp.status_code == 404
+    assert file_resp.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_launch_session_endpoints_require_matching_token_and_disable_caching(
+    tmp_path: Path,
+) -> None:
+    cif_path = FIXTURE_DIR / "SrTiO3.cif"
+    spec_path = tmp_path / "fig.json"
+    spec_path.write_text(
+        json.dumps({"version": 1, "style": {"materialPreset": "metallic"}}),
+        encoding="utf-8",
+    )
+    session = create_launch_session(
+        cif_path,
+        spec_path=spec_path,
+        strict=True,
+        token="secret-launch-token",
+    )
+    app = create_app(prewarm_structure_stack=False, launch_session=session)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        missing_token = await client.get("/api/launch-session")
+        wrong_token = await client.get(
+            "/api/launch-session",
+            headers={"x-pretty-lattice-launch-token": "wrong-token"},
+        )
+        wrong_file_token = await client.get(
+            "/api/launch-session/file",
+            headers={"x-pretty-lattice-launch-token": "wrong-token"},
+        )
+        valid_meta = await client.get(
+            "/api/launch-session",
+            headers={"x-pretty-lattice-launch-token": "secret-launch-token"},
+        )
+        valid_file = await client.get(
+            "/api/launch-session/file",
+            headers={"x-pretty-lattice-launch-token": "secret-launch-token"},
+        )
+
+    assert missing_token.status_code == 403
+    assert missing_token.headers["cache-control"] == "no-store"
+    assert wrong_token.status_code == 403
+    assert wrong_token.headers["cache-control"] == "no-store"
+    assert wrong_file_token.status_code == 403
+    assert wrong_file_token.headers["cache-control"] == "no-store"
+
+    assert valid_meta.status_code == 200
+    assert valid_meta.headers["cache-control"] == "no-store"
+    assert valid_meta.json() == {
+        "fileName": "SrTiO3.cif",
+        "sourceSha256": session.source_sha256,
+        "spec": {"version": 1, "style": {"materialPreset": "metallic"}},
+        "strict": True,
+    }
+
+    assert valid_file.status_code == 200
+    assert valid_file.headers["cache-control"] == "no-store"
+    assert valid_file.headers["content-type"] == "application/octet-stream"
+    assert valid_file.content == cif_path.read_bytes()
+
+
+def test_resolve_static_root_ignores_untrusted_cwd_web_dist(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    untrusted_dist = tmp_path / "web" / "dist"
+    (untrusted_dist / "assets").mkdir(parents=True)
+    (untrusted_dist / "index.html").write_text("<!doctype html><title>Untrusted</title>")
+
+    fake_bundled = tmp_path / "empty_bundled_static"
+    fake_bundled.mkdir()
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app_module.resources, "files", lambda _pkg: fake_bundled)
+    monkeypatch.setattr(app_module, "_dev_static_candidates", lambda: [])
+
+    assert resolve_static_root(trusted_dev_fallback=True) is None
+
+    # Even with real _dev_static_candidates, untrusted cwd/web/dist is never returned.
+    monkeypatch.undo()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app_module.resources, "files", lambda _pkg: fake_bundled)
+    resolved = resolve_static_root(trusted_dev_fallback=True)
+    assert resolved != untrusted_dist
+    assert resolve_static_root(trusted_dev_fallback=False) is None

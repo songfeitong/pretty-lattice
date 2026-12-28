@@ -6,6 +6,7 @@ import time
 import webbrowser
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as metadata_version
+from typing import TYPE_CHECKING
 
 from rich import box
 from rich.console import Console, Group
@@ -13,6 +14,9 @@ from rich.panel import Panel
 from rich.text import Text
 
 from pretty_lattice import __version__
+
+if TYPE_CHECKING:
+    from pretty_lattice.server.launch_session import LaunchSession
 
 PACKAGE_NAME = "pretty-lattice"
 DEFAULT_HOST = "127.0.0.1"
@@ -65,12 +69,21 @@ def _bind_socket_for_port(host: str, port: int) -> tuple[socket.socket, int]:
     raise OSError(f"Could not resolve host address: {host}")
 
 
-def display_url(host: str, port: int) -> str:
+def display_url(
+    host: str,
+    port: int,
+    *,
+    launch_token: str | None = None,
+) -> str:
     if host in _LOCALHOST_ALIASES:
-        return f"http://{LOCALHOST_DISPLAY_HOST}:{port}/"
-    if ":" in host and not host.startswith("["):
-        return f"http://[{host}]:{port}/"
-    return f"http://{host}:{port}/"
+        base_url = f"http://{LOCALHOST_DISPLAY_HOST}:{port}/"
+    elif ":" in host and not host.startswith("["):
+        base_url = f"http://[{host}]:{port}/"
+    else:
+        base_url = f"http://{host}:{port}/"
+    if launch_token:
+        return f"{base_url}#launch={launch_token}"
+    return base_url
 
 
 def connect_host(host: str) -> str:
@@ -242,13 +255,18 @@ def run_gui(
     reload: bool,
     verbose: bool,
     fallback_to_available_port: bool,
+    launch_session: LaunchSession | None = None,
 ) -> None:
+    if reload and launch_session is not None:
+        raise ValueError("--reload cannot be combined with a preloaded structure file or --spec.")
+
     sock, selected_port = bind_listening_socket(
         host,
         port,
         fallback_to_available_port=fallback_to_available_port,
     )
-    url = display_url(host, selected_port)
+    launch_token = launch_session.token if launch_session is not None else None
+    url = display_url(host, selected_port, launch_token=launch_token)
     probe_host = probe_host_for_socket(sock, host)
     log_options = uvicorn_log_options(verbose)
 
@@ -269,7 +287,7 @@ def run_gui(
         from pretty_lattice.server.app import create_app
 
         _serve_with_socket(
-            create_app(),
+            create_app(launch_session=launch_session),
             host=host,
             port=selected_port,
             sock=sock,

@@ -6,7 +6,9 @@ from email.policy import default as default_email_policy
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 
+from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
 from pretty_lattice.structures.preview_limits import (
     MAX_STRUCTURE_UPLOAD_BYTES,
     STRUCTURE_FILE_TOO_LARGE_MESSAGE,
@@ -24,6 +26,61 @@ MAX_MULTIPART_OVERHEAD_BYTES = 1 * 1024 * 1024
 _UNIQUE_MULTIPART_FIELDS = frozenset({"file", "filename", "bondCutoffOverrides", "metadata"})
 
 router = APIRouter()
+launch_session_router = APIRouter()
+
+_NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+
+
+def _require_launch_session(
+    request: Request,
+    launch_token: str | None,
+) -> LaunchSession:
+    session = getattr(request.app.state, "launch_session", None)
+    if not isinstance(session, LaunchSession):
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not verify_launch_token(session, launch_token):
+        raise HTTPException(
+            status_code=403,
+            detail={"message": "Invalid or missing launch token."},
+            headers=_NO_STORE_HEADERS,
+        )
+    return session
+
+
+@launch_session_router.get("/launch-session")
+async def get_launch_session(
+    request: Request,
+    launch_token: str | None = Header(
+        default=None,
+        alias="x-pretty-lattice-launch-token",
+    ),
+) -> JSONResponse:
+    session = _require_launch_session(request, launch_token)
+    return JSONResponse(
+        content={
+            "fileName": session.file_name,
+            "sourceSha256": session.source_sha256,
+            "spec": session.spec_dict,
+            "strict": session.strict,
+        },
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@launch_session_router.get("/launch-session/file")
+async def get_launch_session_file(
+    request: Request,
+    launch_token: str | None = Header(
+        default=None,
+        alias="x-pretty-lattice-launch-token",
+    ),
+) -> Response:
+    session = _require_launch_session(request, launch_token)
+    return Response(
+        content=session.payload,
+        media_type="application/octet-stream",
+        headers=_NO_STORE_HEADERS,
+    )
 
 
 @router.get("/health")

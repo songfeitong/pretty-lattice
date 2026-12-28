@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import socket
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import typer.main
@@ -13,6 +15,7 @@ import pretty_lattice.server.launcher as launcher
 from pretty_lattice import __version__
 
 runner = CliRunner()
+FIXTURE_DIR = Path(__file__).parent / "fixtures" / "structures"
 
 
 class _FakeSocket:
@@ -504,7 +507,9 @@ def test_help_accepts_short_option() -> None:
     assert root_result.exit_code == 0
     assert gui_result.exit_code == 0
     assert "Start the Pretty Lattice local GUI." in root_result.output
-    assert "gui" not in root_result.output
+    assert "gui" in root_result.output
+    assert "inspect" in root_result.output
+    assert "schema" in root_result.output
     assert "Start the local Pretty Lattice GUI server." in gui_result.output
 
 
@@ -560,3 +565,195 @@ def test_open_browser_when_ready_reports_browser_failure(monkeypatch, capsys) ->
     error_output = capsys.readouterr().err
     assert "Could not open a browser automatically" in error_output
     assert "http://localhost:8765/" in error_output
+
+
+def test_pretty_lattice_group_routes_file_and_merges_root_and_gui_options(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    calls: list[dict[str, object]] = []
+
+    def capture_run_gui(**kwargs: object) -> None:
+        calls.append(kwargs)
+
+    monkeypatch.setattr(cli, "_run_gui", capture_run_gui)
+    cif = tmp_path / "SrTiO3.cif"
+    spec = tmp_path / "fig.json"
+
+    first = runner.invoke(cli.app, ["--no-open", str(cif), "--spec", str(spec), "--strict"])
+    second = runner.invoke(cli.app, [str(cif), "--no-open", "--spec", str(spec), "--strict"])
+    explicit_port_root = runner.invoke(cli.app, ["--port", "8765", str(cif)])
+    explicit_port_gui = runner.invoke(cli.app, [str(cif), "--port", "8765"])
+    dot_inspect = runner.invoke(cli.app, ["./inspect"])
+    gui_render = runner.invoke(cli.app, ["gui", "render"])
+
+    assert first.exit_code == 0
+    assert second.exit_code == 0
+    assert calls[0] == calls[1] == {
+        "host": "127.0.0.1",
+        "port": 8765,
+        "no_open": True,
+        "reload": False,
+        "verbose": False,
+        "fallback_to_available_port": True,
+        "file": cif,
+        "spec": spec,
+        "strict": True,
+    }
+    assert explicit_port_root.exit_code == 0
+    assert explicit_port_gui.exit_code == 0
+    assert calls[2]["fallback_to_available_port"] is False
+    assert calls[3]["fallback_to_available_port"] is False
+    assert dot_inspect.exit_code == 0
+    assert calls[4]["file"] == Path("./inspect")
+    assert gui_render.exit_code == 0
+    assert calls[5]["file"] == Path("render")
+
+
+def test_cli_rejects_reload_with_file_and_spec_without_file(tmp_path: Path) -> None:
+    cif = FIXTURE_DIR / "SrTiO3.cif"
+    spec = tmp_path / "fig.json"
+    spec.write_text('{"version": 1}', encoding="utf-8")
+
+    reload_before = runner.invoke(cli.app, ["--reload", str(cif)])
+    reload_after = runner.invoke(cli.app, [str(cif), "--reload"])
+    spec_root = runner.invoke(cli.app, ["--spec", str(spec)])
+    spec_gui = runner.invoke(cli.app, ["gui", "--spec", str(spec)])
+
+    for result in (reload_before, reload_after):
+        assert result.exit_code == 1
+        assert "--reload cannot be combined" in result.output
+
+    for result in (spec_root, spec_gui):
+        assert result.exit_code == 1
+        assert "--spec requires a structure file" in result.output
+
+
+def test_cli_preload_gui_creates_launch_session_and_hash_url(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    fake_sock = _FakeSocket(8765)
+    served_apps: list[object] = []
+    opened_urls: list[str] = []
+
+    spec_path = tmp_path / "fig.json"
+    spec_path.write_text(
+        json.dumps({"version": 1, "style": {"materialPreset": "glossy"}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(
+        launcher,
+        "start_browser_opener",
+        lambda url, host, port: opened_urls.append(url),
+    )
+    monkeypatch.setattr(
+        launcher,
+        "_serve_with_socket",
+        lambda app, **kwargs: served_apps.append(app),
+    )
+
+    result = runner.invoke(
+        cli.app,
+        [str(FIXTURE_DIR / "SrTiO3.cif"), "--spec", str(spec_path), "--strict"],
+    )
+
+    assert result.exit_code == 0
+    assert len(served_apps) == 1
+    session = served_apps[0].state.launch_session  # type: ignore[attr-defined]
+    assert session.file_name == "SrTiO3.cif"
+    assert session.spec_dict == {"version": 1, "style": {"materialPreset": "glossy"}}
+    assert session.strict is True
+    expected_url = f"http://localhost:8765/#launch={session.token}"
+    assert expected_url in result.output
+    assert opened_urls == [expected_url]
+
+
+def test_cli_preload_gui_fails_before_binding_when_spec_invalid(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    bind_called = False
+
+    def fail_if_called(*_args: object, **_kwargs: object):
+        nonlocal bind_called
+        bind_called = True
+        raise AssertionError("bind_listening_socket should not be called")
+
+    monkeypatch.setattr(launcher, "bind_listening_socket", fail_if_called)
+    bad_spec = tmp_path / "bad.json"
+    bad_spec.write_text(
+        json.dumps({"style": {"materialPreset": "ceramic"}}),
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        cli.app,
+        [str(FIXTURE_DIR / "SrTiO3.cif"), "--spec", str(bad_spec)],
+    )
+
+    assert result.exit_code == 1
+    assert bind_called is False
+    assert "/style/materialPreset" in result.output
+
+
+def test_cli_schema_command_emits_valid_json_and_defers_heavy_imports() -> None:
+    result = runner.invoke(cli.app, ["schema"])
+    assert result.exit_code == 0
+    schema = json.loads(result.output)
+    assert schema["title"] == "Pretty Lattice FigureSpec v1"
+    assert "$defs" in schema
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import io, json, sys; "
+                "from typer.testing import CliRunner; "
+                "import pretty_lattice.cli as cli; "
+                "res = CliRunner().invoke(cli.app, ['schema']); "
+                "assert res.exit_code == 0; "
+                "print(json.dumps({"
+                "'fastapi': 'fastapi' in sys.modules, "
+                "'pymatgen': 'pymatgen' in sys.modules, "
+                "'scipy': 'scipy' in sys.modules"
+                "}))"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(proc.stdout) == {"fastapi": False, "pymatgen": False, "scipy": False}
+
+
+def test_cli_inspect_json_and_human_output() -> None:
+    cif = str(FIXTURE_DIR / "SrTiO3.cif")
+
+    json_result = runner.invoke(
+        cli.app,
+        ["inspect", cif, "--json", "--sites", "--bonds", "--algorithm", "minimum-distance"],
+    )
+    assert json_result.exit_code == 0
+    payload = json.loads(json_result.output)
+    assert payload["version"] == 1
+    assert payload["structure"]["formula"] == "SrTiO3"
+    assert payload["connectivity"]["algorithm"] == "minimum-distance"
+    assert len(payload["sites"]) == 5
+    assert len(payload["bonds"]) == payload["connectivity"]["bondRelationCount"]
+
+    rich_result = runner.invoke(cli.app, ["inspect", cif])
+    assert rich_result.exit_code == 0
+    assert "SrTiO3" in rich_result.output
+    assert "Pm-3m" in rich_result.output
+
+    bad_result = runner.invoke(cli.app, ["inspect", cif, "--algorithm", "unknown-algo"])
+    assert bad_result.exit_code == 1
+    assert "Unsupported bond algorithm" in bad_result.output
