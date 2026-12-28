@@ -4,53 +4,67 @@ import socket
 import subprocess
 import sys
 
+import pytest
 import typer.main
 from typer.testing import CliRunner
 
 import pretty_lattice.cli as cli
+import pretty_lattice.server.launcher as launcher
 from pretty_lattice import __version__
-from pretty_lattice.cli import _choose_port, _wait_for_server
 
 runner = CliRunner()
 
 
-def test_choose_requested_port() -> None:
-    assert _choose_port("127.0.0.1", 8765) == 8765
+class _FakeSocket:
+    def __init__(self, port: int) -> None:
+        self.port = port
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
 
-def test_choose_free_port() -> None:
-    port = _choose_port("127.0.0.1", 0)
-
-    assert port > 0
-
-
-def test_default_port_falls_back_when_unavailable(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: False)
-    monkeypatch.setattr(cli, "_choose_free_port", lambda host: 54321)
-
-    assert (
-        _choose_port("127.0.0.1", 8765, fallback_to_available_port=True) == 54321
-    )
+def test_bind_listening_socket_free_port() -> None:
+    sock, port = launcher.bind_listening_socket("127.0.0.1", 0)
+    try:
+        assert port > 0
+        assert int(sock.getsockname()[1]) == port
+    finally:
+        sock.close()
 
 
-def test_explicit_port_does_not_fallback(monkeypatch) -> None:
-    def choose_free_port(host: str) -> int:
-        raise AssertionError("explicit ports should not fall back")
+def test_bind_listening_socket_falls_back_when_occupied() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        occupied_port = int(occupied.getsockname()[1])
 
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: False)
-    monkeypatch.setattr(cli, "_choose_free_port", choose_free_port)
+        sock, fallback_port = launcher.bind_listening_socket(
+            "127.0.0.1",
+            occupied_port,
+            fallback_to_available_port=True,
+        )
+        try:
+            assert fallback_port > 0
+            assert fallback_port != occupied_port
+        finally:
+            sock.close()
 
-    assert _choose_port("127.0.0.1", 8765) == 8765
 
+def test_bind_listening_socket_strict_port_raises_when_occupied() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        occupied_port = int(occupied.getsockname()[1])
 
-def test_port_availability_rejects_listening_port() -> None:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind(("127.0.0.1", 0))
-        server.listen()
-        port = int(server.getsockname()[1])
-
-        assert not cli._is_port_available("127.0.0.1", port)
+        with pytest.raises(OSError):
+            launcher.bind_listening_socket(
+                "127.0.0.1",
+                occupied_port,
+                fallback_to_available_port=False,
+            )
 
 
 def test_cli_import_defers_server_app() -> None:
@@ -167,64 +181,107 @@ def test_gui_command_remains_compatibility_alias(monkeypatch) -> None:
     ]
 
 
-def test_run_gui_prints_compact_startup_banner(monkeypatch) -> None:
-    uvicorn_calls: list[dict[str, object]] = []
+def test_run_gui_prints_startup_banner_and_passes_prebound_socket(monkeypatch) -> None:
+    fake_sock = _FakeSocket(8765)
+    serve_calls: list[dict[str, object]] = []
 
-    def run_uvicorn(*_args: object, **kwargs: object) -> None:
-        uvicorn_calls.append(kwargs)
+    def serve_with_socket(app: object, **kwargs: object) -> None:
+        serve_calls.append({"app": app, **kwargs})
 
-    monkeypatch.setattr(cli, "metadata_version", lambda package_name: __version__)
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: True)
-    monkeypatch.setattr(cli, "_load_uvicorn_run", lambda: run_uvicorn)
+    monkeypatch.setattr(launcher, "metadata_version", lambda package_name: __version__)
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(launcher, "_serve_with_socket", serve_with_socket)
 
     result = runner.invoke(cli.app, ["--no-open"])
 
     assert result.exit_code == 0
-    assert result.output == (
-        "╭──────────────────────────────────────────╮\n"
-        f"│ 💠 Pretty Lattice  v{__version__}                │\n"
-        "│                                          │\n"
-        "│ ›  Local server:  http://localhost:8765/ │\n"
-        "│ ›  press ctrl + c to quit                │\n"
-        "╰──────────────────────────────────────────╯\n"
+    assert "Pretty Lattice" in result.output
+    assert f"v{__version__}" in result.output
+    assert "Local server:" in result.output
+    assert "http://localhost:8765/" in result.output
+    assert "ctrl + c" in result.output
+    assert fake_sock.closed is True
+    assert len(serve_calls) == 1
+    assert serve_calls[0]["host"] == "127.0.0.1"
+    assert serve_calls[0]["port"] == 8765
+    assert serve_calls[0]["sock"] is fake_sock
+    assert serve_calls[0]["log_options"] == {"access_log": False, "log_level": "warning"}
+
+
+def test_run_gui_does_not_print_banner_or_open_browser_when_bind_fails(monkeypatch) -> None:
+    banner_calls: list[str] = []
+    opener_calls: list[tuple[str, str, int]] = []
+
+    def fail_bind(*_args: object, **_kwargs: object):
+        raise OSError("Address already in use")
+
+    monkeypatch.setattr(launcher, "bind_listening_socket", fail_bind)
+    monkeypatch.setattr(launcher, "print_startup_banner", lambda url: banner_calls.append(url))
+    monkeypatch.setattr(
+        launcher,
+        "start_browser_opener",
+        lambda url, host, port: opener_calls.append((url, host, port)),
     )
-    assert uvicorn_calls == [
-        {
-            "host": "127.0.0.1",
-            "port": 8765,
-            "access_log": False,
-            "log_level": "warning",
-        }
-    ]
+
+    result = runner.invoke(cli.app, ["--port", "8765"])
+
+    assert result.exit_code == 1
+    assert banner_calls == []
+    assert opener_calls == []
+    assert "Could not bind local server" in result.output
 
 
 def test_run_gui_falls_back_from_default_port_when_occupied(monkeypatch) -> None:
-    uvicorn_calls: list[dict[str, object]] = []
+    fake_sock = _FakeSocket(54321)
+    serve_calls: list[dict[str, object]] = []
 
-    def run_uvicorn(*_args: object, **kwargs: object) -> None:
-        uvicorn_calls.append(kwargs)
+    def bind_fallback(
+        host: str,
+        port: int,
+        *,
+        fallback_to_available_port: bool = False,
+    ):
+        assert fallback_to_available_port is True
+        return fake_sock, 54321
 
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: False)
-    monkeypatch.setattr(cli, "_choose_free_port", lambda host: 54321)
-    monkeypatch.setattr(cli, "_load_uvicorn_run", lambda: run_uvicorn)
+    monkeypatch.setattr(launcher, "bind_listening_socket", bind_fallback)
+    monkeypatch.setattr(
+        launcher,
+        "_serve_with_socket",
+        lambda app, **kwargs: serve_calls.append(kwargs),
+    )
 
     result = runner.invoke(cli.app, ["--no-open"])
 
     assert result.exit_code == 0
     assert "http://localhost:54321/" in result.output
-    assert uvicorn_calls == [
+    assert serve_calls == [
         {
             "host": "127.0.0.1",
             "port": 54321,
-            "access_log": False,
-            "log_level": "warning",
+            "sock": fake_sock,
+            "log_options": {"access_log": False, "log_level": "warning"},
         }
     ]
 
 
-def test_display_url_uses_localhost_for_default_host() -> None:
-    assert cli._display_url("127.0.0.1", 8765) == "http://localhost:8765/"
-    assert cli._display_url("0.0.0.0", 8765) == "http://0.0.0.0:8765/"
+def test_display_url_and_connect_host_handle_wildcards_and_ipv6() -> None:
+    assert launcher.display_url("127.0.0.1", 8765) == "http://localhost:8765/"
+    assert launcher.display_url("0.0.0.0", 8765) == "http://localhost:8765/"
+    assert launcher.display_url("::", 8765) == "http://localhost:8765/"
+    assert launcher.display_url("::1", 8765) == "http://localhost:8765/"
+    assert launcher.display_url("2001:db8::1", 8765) == "http://[2001:db8::1]:8765/"
+    assert launcher.display_url("192.168.1.5", 8765) == "http://192.168.1.5:8765/"
+
+    assert launcher.connect_host("0.0.0.0") == "localhost"
+    assert launcher.connect_host("::") == "localhost"
+    assert launcher.connect_host("127.0.0.1") == "localhost"
+    assert launcher.connect_host("::1") == "localhost"
+    assert launcher.connect_host("192.168.1.5") == "192.168.1.5"
 
 
 def test_startup_banner_does_not_clear_terminal(monkeypatch) -> None:
@@ -237,47 +294,90 @@ def test_startup_banner_does_not_clear_terminal(monkeypatch) -> None:
         def print(self, *_args: object, **_kwargs: object) -> None:
             console_calls.append("print")
 
-    monkeypatch.setattr(cli, "Console", FakeConsole)
+    monkeypatch.setattr(launcher, "Console", FakeConsole)
 
-    cli._print_startup_banner("http://127.0.0.1:8765/")
+    launcher.print_startup_banner("http://localhost:8765/")
 
     assert "clear" not in console_calls
+    assert console_calls == ["print"]
 
 
 def test_run_gui_verbose_enables_server_logs(monkeypatch) -> None:
-    uvicorn_calls: list[dict[str, object]] = []
+    fake_sock = _FakeSocket(8765)
+    serve_calls: list[dict[str, object]] = []
 
-    def run_uvicorn(*_args: object, **kwargs: object) -> None:
-        uvicorn_calls.append(kwargs)
-
-    monkeypatch.setattr(cli, "_load_uvicorn_run", lambda: run_uvicorn)
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: True)
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(
+        launcher,
+        "_serve_with_socket",
+        lambda app, **kwargs: serve_calls.append(kwargs),
+    )
 
     result = runner.invoke(cli.app, ["--no-open", "--verbose"])
 
     assert result.exit_code == 0
-    assert uvicorn_calls == [
+    assert serve_calls == [
         {
             "host": "127.0.0.1",
             "port": 8765,
-            "access_log": True,
-            "log_level": "info",
+            "sock": fake_sock,
+            "log_options": {"access_log": True, "log_level": "info"},
         }
     ]
 
 
-def test_run_gui_handles_keyboard_interrupt_without_traceback(monkeypatch) -> None:
-    def run_uvicorn(*_args: object, **_kwargs: object) -> None:
-        raise KeyboardInterrupt
+def test_run_gui_wildcard_host_opens_localhost(monkeypatch) -> None:
+    fake_sock = _FakeSocket(8765)
+    opener_calls: list[tuple[str, str, int]] = []
 
-    monkeypatch.setattr(cli, "_load_uvicorn_run", lambda: run_uvicorn)
-    monkeypatch.setattr(cli, "_is_port_available", lambda host, port: True)
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(
+        launcher,
+        "start_browser_opener",
+        lambda url, host, port: opener_calls.append((url, host, port)),
+    )
+    monkeypatch.setattr(launcher, "_serve_with_socket", lambda app, **kwargs: None)
+
+    result = runner.invoke(cli.app, ["--host", "0.0.0.0"])
+
+    assert result.exit_code == 0
+    assert opener_calls == [("http://localhost:8765/", "localhost", 8765)]
+
+
+def test_run_gui_handles_keyboard_interrupt_without_traceback(monkeypatch) -> None:
+    fake_sock = _FakeSocket(8765)
+
+    class InterruptServer:
+        def __init__(self, _config: object) -> None:
+            pass
+
+        def run(self, *, sockets: list[object]) -> None:
+            assert sockets == [fake_sock]
+            raise KeyboardInterrupt
+
+    import uvicorn
+
+    monkeypatch.setattr(
+        launcher,
+        "bind_listening_socket",
+        lambda host, port, *, fallback_to_available_port=False: (fake_sock, 8765),
+    )
+    monkeypatch.setattr(uvicorn, "Server", InterruptServer)
 
     result = runner.invoke(cli.app, ["--no-open"])
 
     assert result.exit_code == 0
     assert "Pretty Lattice stopped" not in result.output
     assert "KeyboardInterrupt" not in result.output
+    assert fake_sock.closed is True
 
 
 def test_gui_help_shows_port_short_option() -> None:
@@ -298,7 +398,7 @@ def test_root_version_option_is_registered() -> None:
 
 
 def test_root_version_option_prints_current_version(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "metadata_version", lambda package_name: __version__)
+    monkeypatch.setattr(launcher, "metadata_version", lambda package_name: __version__)
 
     result = runner.invoke(cli.app, ["--version"])
 
@@ -307,7 +407,7 @@ def test_root_version_option_prints_current_version(monkeypatch) -> None:
 
 
 def test_root_version_short_option_prints_current_version(monkeypatch) -> None:
-    monkeypatch.setattr(cli, "metadata_version", lambda package_name: __version__)
+    monkeypatch.setattr(launcher, "metadata_version", lambda package_name: __version__)
 
     result = runner.invoke(cli.app, ["-V"])
 
@@ -332,14 +432,14 @@ def test_wait_for_server_accepts_ready_port() -> None:
         server.listen()
         port = int(server.getsockname()[1])
 
-        assert _wait_for_server("127.0.0.1", port, timeout_seconds=0.5)
+        assert launcher.wait_for_server("127.0.0.1", port, timeout_seconds=0.5)
 
 
 def test_open_browser_when_ready_waits_for_server(monkeypatch) -> None:
     opened_urls: list[str] = []
 
     def wait_for_server(host: str, port: int) -> bool:
-        assert host == "127.0.0.1"
+        assert host == "localhost"
         assert port == 8765
         return True
 
@@ -347,30 +447,21 @@ def test_open_browser_when_ready_waits_for_server(monkeypatch) -> None:
         opened_urls.append(url)
         return True
 
-    monkeypatch.setattr(cli, "_wait_for_server", wait_for_server)
-    monkeypatch.setattr(cli.webbrowser, "open", open_browser)
+    monkeypatch.setattr(launcher, "wait_for_server", wait_for_server)
+    monkeypatch.setattr(launcher.webbrowser, "open", open_browser)
 
-    cli._open_browser_when_ready("http://127.0.0.1:8765", "127.0.0.1", 8765)
+    launcher.open_browser_when_ready("http://localhost:8765/", "localhost", 8765)
 
-    assert opened_urls == ["http://127.0.0.1:8765"]
+    assert opened_urls == ["http://localhost:8765/"]
 
 
 def test_open_browser_when_ready_reports_unavailable_server(monkeypatch, capsys) -> None:
     opened_urls: list[str] = []
 
-    def wait_for_server(host: str, port: int) -> bool:
-        assert host == "127.0.0.1"
-        assert port == 8765
-        return False
+    monkeypatch.setattr(launcher, "wait_for_server", lambda host, port: False)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: opened_urls.append(url) or True)
 
-    def open_browser(url: str) -> bool:
-        opened_urls.append(url)
-        return True
-
-    monkeypatch.setattr(cli, "_wait_for_server", wait_for_server)
-    monkeypatch.setattr(cli.webbrowser, "open", open_browser)
-
-    cli._open_browser_when_ready("http://127.0.0.1:8765", "127.0.0.1", 8765)
+    launcher.open_browser_when_ready("http://localhost:8765/", "localhost", 8765)
 
     assert opened_urls == []
     error_output = capsys.readouterr().err
@@ -379,11 +470,11 @@ def test_open_browser_when_ready_reports_unavailable_server(monkeypatch, capsys)
 
 
 def test_open_browser_when_ready_reports_browser_failure(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(cli, "_wait_for_server", lambda host, port: True)
-    monkeypatch.setattr(cli.webbrowser, "open", lambda url: False)
+    monkeypatch.setattr(launcher, "wait_for_server", lambda host, port: True)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: False)
 
-    cli._open_browser_when_ready("http://127.0.0.1:8765", "127.0.0.1", 8765)
+    launcher.open_browser_when_ready("http://localhost:8765/", "localhost", 8765)
 
     error_output = capsys.readouterr().err
     assert "Could not open a browser automatically" in error_output
-    assert "http://127.0.0.1:8765" in error_output
+    assert "http://localhost:8765/" in error_output

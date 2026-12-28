@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +11,7 @@ from httpx import ASGITransport, AsyncClient
 import pretty_lattice.server.app as app_module
 import pretty_lattice.server.prewarm as prewarm_module
 import pretty_lattice.structures.connectivity as connectivity_module
+from pretty_lattice import __version__
 from pretty_lattice.server.app import create_app
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "structures"
@@ -15,8 +19,12 @@ FIXTURE_DIR = Path(__file__).parent / "fixtures" / "structures"
 
 @pytest.mark.anyio
 async def test_health_endpoint() -> None:
+    app = create_app()
+    assert app.version == __version__
+    assert app.state.structure_cache is not create_app().state.structure_cache
+
     async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+        transport=ASGITransport(app=app), base_url="http://testserver"
     ) as client:
         response = await client.get("/api/health")
 
@@ -32,6 +40,7 @@ def test_routes_import_defers_structure_preview_stack() -> None:
             (
                 "import sys; "
                 "import pretty_lattice.server.routes; "
+                "import pretty_lattice.server.app; "
                 "print('pretty_lattice.structures.readers' in sys.modules); "
                 "print('pretty_lattice.structures.scene_builder' in sys.modules)"
             ),
@@ -106,16 +115,16 @@ async def test_structure_preview_upload_endpoint_returns_scene() -> None:
             content=payload,
             headers={"x-pretty-lattice-filename": "SrTiO3.cif"},
         )
-        payload = response.json()
+        result = response.json()
 
         assert response.status_code == 200
-        assert payload["cell"]["vectors"] == [
+        assert result["cell"]["vectors"] == [
             [3.91270131, 0.0, 0.0],
             [0.0, 3.91270131, 0.0],
             [0.0, 0.0, 3.91270131],
         ]
-        canonical_atoms = [atom for atom in payload["atoms"] if not atom["isPeriodicImage"]]
-        periodic_image_atoms = [atom for atom in payload["atoms"] if atom["isPeriodicImage"]]
+        canonical_atoms = [atom for atom in result["atoms"] if not atom["isPeriodicImage"]]
+        periodic_image_atoms = [atom for atom in result["atoms"] if atom["isPeriodicImage"]]
         assert [atom["element"] for atom in canonical_atoms] == ["Sr", "Ti", "O", "O", "O"]
         assert canonical_atoms[0]["siteId"] == "Sr-0"
         assert canonical_atoms[0]["siteIndex"] == 0
@@ -124,13 +133,13 @@ async def test_structure_preview_upload_endpoint_returns_scene() -> None:
         assert canonical_atoms[0]["imageReasons"] == []
         assert canonical_atoms[0]["visibilityDependencies"] == []
         assert len(periodic_image_atoms) > 10
-        assert len([atom for atom in payload["atoms"] if "boundary" in atom["imageReasons"]]) == 10
-        assert len([atom for atom in payload["atoms"] if "bonded" in atom["imageReasons"]]) > 0
+        assert len([atom for atom in result["atoms"] if "boundary" in atom["imageReasons"]]) == 10
+        assert len([atom for atom in result["atoms"] if "bonded" in atom["imageReasons"]]) > 0
         assert "Sr-0" in {atom["siteId"] for atom in periodic_image_atoms}
-        assert payload["bonds"]
-        assert payload["polyhedra"]
-        assert "warnings" not in payload
-        assert payload["summary"] == {
+        assert result["bonds"]
+        assert result["polyhedra"]
+        assert "warnings" not in result
+        assert result["summary"] == {
             "formula": "SrTiO3",
             "atomCount": 5,
             "cell": {
@@ -141,6 +150,16 @@ async def test_structure_preview_upload_endpoint_returns_scene() -> None:
                 "beta": "90.0",
                 "gamma": "90.0",
             },
+            "parameters": {
+                "a": pytest.approx(3.91270131),
+                "b": pytest.approx(3.91270131),
+                "c": pytest.approx(3.91270131),
+                "alpha": pytest.approx(90.0),
+                "beta": pytest.approx(90.0),
+                "gamma": pytest.approx(90.0),
+                "volume": pytest.approx(3.91270131**3),
+            },
+            "elementCounts": {"Sr": 1, "Ti": 1, "O": 3},
             "symmetry": {
                 "available": True,
                 "spaceGroup": "Pm-3m",
@@ -151,7 +170,7 @@ async def test_structure_preview_upload_endpoint_returns_scene() -> None:
                 "latticeSystem": "cubic",
             },
         }
-        assert "view" not in payload
+        assert "view" not in result
 
 
 @pytest.mark.anyio
@@ -174,6 +193,31 @@ async def test_structure_preview_upload_endpoint_gzips_large_json_response() -> 
     assert response.headers["content-encoding"] == "gzip"
     assert "Accept-Encoding" in response.headers["vary"]
     assert response.json()["summary"]["formula"] == "SrTiO3"
+
+
+@pytest.mark.anyio
+async def test_gzip_middleware_skips_precompressed_static_assets(tmp_path: Path) -> None:
+    assets_dir = tmp_path / "assets"
+    assets_dir.mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>Pretty Lattice</title>")
+    (assets_dir / "font.woff2").write_bytes(b"wOF2" + b"A" * 8192)
+    (assets_dir / "bundle.js").write_text("console.log('" + ("x" * 8192) + "');")
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app(static_root=tmp_path, dev_static_fallback=False)),
+        base_url="http://testserver",
+    ) as client:
+        font_response = await client.get(
+            "/assets/font.woff2", headers={"accept-encoding": "gzip"}
+        )
+        js_response = await client.get(
+            "/assets/bundle.js", headers={"accept-encoding": "gzip"}
+        )
+
+    assert font_response.status_code == 200
+    assert "content-encoding" not in font_response.headers
+    assert js_response.status_code == 200
+    assert js_response.headers.get("content-encoding") == "gzip"
 
 
 @pytest.mark.anyio
@@ -233,6 +277,75 @@ async def test_structure_preview_upload_endpoint_applies_sparse_family_cutoffs()
     assert not any(bond["familyKey"] == "Sr|O" for bond in result["bonds"])
     assert result["bondFamilies"][0]["key"] == "Sr|O"
     assert result["bondFamilies"][0]["minLength"] is None
+
+
+@pytest.mark.anyio
+async def test_structure_preview_upload_endpoint_accepts_multipart_cutoff_overrides() -> None:
+    payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
+    # Pad JSON with whitespace beyond 16 KiB to verify multipart bypasses HTTP header limits.
+    overrides_json = '{"Sr|O":{"min":0,"max":2}}' + (" " * 20_000)
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            "/api/structure-preview?bondAlgorithm=crystal-nn",
+            files={"file": ("SrTiO3.cif", payload, "chemical/x-cif")},
+            data={
+                "filename": "SrTiO3.cif",
+                "bondCutoffOverrides": overrides_json,
+            },
+        )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert not any(bond["familyKey"] == "Sr|O" for bond in result["bonds"])
+    assert result["bondFamilies"][0]["key"] == "Sr|O"
+    assert result["bondFamilies"][0]["minLength"] is None
+
+
+@pytest.mark.anyio
+async def test_structure_preview_upload_endpoint_accepts_multipart_metadata_field() -> None:
+    payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        response = await client.post(
+            "/api/structure-preview?bondAlgorithm=crystal-nn",
+            files={"file": ("uploaded", payload, "application/octet-stream")},
+            data={
+                "metadata": json.dumps(
+                    {
+                        "filename": "SrTiO3.cif",
+                        "bondCutoffOverrides": {"Sr|O": {"min": 0, "max": 2}},
+                    }
+                ),
+            },
+        )
+
+    assert response.status_code == 200
+    assert not any(bond["familyKey"] == "Sr|O" for bond in response.json()["bonds"])
+
+
+@pytest.mark.anyio
+async def test_structure_preview_multipart_rejects_missing_file_and_oversized_file() -> None:
+    async with AsyncClient(
+        transport=ASGITransport(app=create_app()), base_url="http://testserver"
+    ) as client:
+        missing_file = await client.post(
+            "/api/structure-preview",
+            files={"other": ("note.txt", b"hello", "text/plain")},
+        )
+        oversized_file = await client.post(
+            "/api/structure-preview",
+            files={"file": ("big.cif", b"x" * (4 * 1024 * 1024 + 1), "chemical/x-cif")},
+        )
+
+    assert missing_file.status_code == 400
+    assert "missing the 'file' part" in missing_file.json()["detail"]["message"]
+    assert oversized_file.status_code == 413
+    assert oversized_file.json()["detail"]["code"] == "upload-too-large"
 
 
 @pytest.mark.anyio
@@ -323,12 +436,12 @@ async def test_structure_preview_upload_endpoint_returns_bond_warning(monkeypatc
             headers={"x-pretty-lattice-filename": "SrTiO3.cif"},
         )
 
-    payload = response.json()
+    result = response.json()
     assert response.status_code == 200
-    assert payload["atoms"]
-    assert payload["bonds"] == []
-    assert "polyhedra" in payload
-    assert payload["warnings"] == [
+    assert result["atoms"]
+    assert result["bonds"] == []
+    assert "polyhedra" in result
+    assert result["warnings"] == [
         {
             "code": "bond-analysis-failed",
             "message": "Bond analysis with CrystalNN failed: neighbor graph unavailable",
@@ -374,10 +487,10 @@ async def test_structure_preview_upload_endpoint_requires_pymatgen_recognizable_
         transport=ASGITransport(app=create_app()), base_url="http://testserver"
     ) as client:
         response = await client.post("/api/structure-preview", content=payload)
-        payload = response.json()
+        result = response.json()
 
         assert response.status_code == 400
-        assert "Could not parse uploaded structure" in payload["detail"]["message"]
+        assert "Could not parse uploaded structure" in result["detail"]["message"]
 
 
 @pytest.mark.anyio
@@ -424,6 +537,8 @@ async def test_static_index_is_served_from_explicit_static_root(tmp_path) -> Non
         fallback_response = await client.get("/workspace")
         favicon_response = await client.get("/favicon.svg")
         missing_ico_response = await client.get("/favicon.ico")
+        missing_api_response = await client.get("/api/nonexistent")
+        bare_api_response = await client.get("/api")
 
         assert response.status_code == 200
         assert "Pretty Lattice" in response.text
@@ -433,21 +548,35 @@ async def test_static_index_is_served_from_explicit_static_root(tmp_path) -> Non
         assert "Pretty Lattice logo" in favicon_response.text
         assert "image/svg+xml" in favicon_response.headers["content-type"]
         assert missing_ico_response.status_code == 404
+        assert missing_api_response.status_code == 404
+        assert "application/json" in missing_api_response.headers["content-type"]
+        assert missing_api_response.json() == {"detail": "Not Found"}
+        assert bare_api_response.status_code == 404
+        assert bare_api_response.json() == {"detail": "Not Found"}
 
 
 @pytest.mark.anyio
-async def test_missing_static_root_returns_actionable_page(tmp_path) -> None:
+async def test_missing_static_root_returns_actionable_page_and_json_404_for_unknown_api(
+    tmp_path,
+) -> None:
     async with AsyncClient(
         transport=ASGITransport(app=create_app(static_root=tmp_path, dev_static_fallback=False)),
         base_url="http://testserver",
     ) as client:
         response = await client.get("/")
+        missing_api_response = await client.get("/api/nonexistent")
+        bare_api_response = await client.get("/api")
 
         assert response.status_code == 503
         assert "web app is unavailable" in response.text
         assert "missing or incomplete" in response.text
         assert "prl --verbose" in response.text
         assert "bun run build" in response.text
+        assert missing_api_response.status_code == 404
+        assert "application/json" in missing_api_response.headers["content-type"]
+        assert missing_api_response.json() == {"detail": "Not Found"}
+        assert bare_api_response.status_code == 404
+        assert bare_api_response.json() == {"detail": "Not Found"}
 
 
 @pytest.mark.anyio

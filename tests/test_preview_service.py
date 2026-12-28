@@ -29,9 +29,9 @@ def _one_atom_structure() -> Structure:
     return Structure(Lattice.cubic(3), ["H"], [[0.25, 0.25, 0.25]])
 
 
-def test_recent_structure_cache_hits_only_same_content_and_format() -> None:
+def test_recent_structure_cache_hits_only_same_content_and_sanitized_basename() -> None:
     cache = RecentStructureCache()
-    structures = [_one_atom_structure() for _ in range(4)]
+    structures = [_one_atom_structure() for _ in range(5)]
     parse_index = 0
 
     def parse_next() -> Structure:
@@ -41,22 +41,55 @@ def test_recent_structure_cache_hits_only_same_content_and_format() -> None:
         return structure
 
     first = cache.get_or_parse(payload=b"first", filename="sample.cif", parser=parse_next)
-    repeated = cache.get_or_parse(payload=b"first", filename="renamed.CIF", parser=parse_next)
-    different_format = cache.get_or_parse(
-        payload=b"first", filename="sample.vasp", parser=parse_next
+    same_basename_diff_case = cache.get_or_parse(
+        payload=b"first", filename="nested/SAMPLE.CIF", parser=parse_next
     )
-    different_content = cache.get_or_parse(
-        payload=b"second", filename="sample.vasp", parser=parse_next
+    different_vasp_gz = cache.get_or_parse(
+        payload=b"first", filename="POSCAR.gz", parser=parse_next
     )
-    evicted = cache.get_or_parse(payload=b"first", filename="sample.cif", parser=parse_next)
+    different_vasp_gz_2 = cache.get_or_parse(
+        payload=b"first", filename="CHGCAR.gz", parser=parse_next
+    )
+    different_vasp_num = cache.get_or_parse(
+        payload=b"first", filename="POSCAR.1", parser=parse_next
+    )
+    different_vasp_num_2 = cache.get_or_parse(
+        payload=b"first", filename="CONTCAR.1", parser=parse_next
+    )
 
-    assert repeated is first
-    assert different_format is structures[1]
-    assert different_content is structures[2]
-    assert evicted is structures[3]
-    assert parse_index == 4
+    assert same_basename_diff_case is first
+    assert different_vasp_gz is structures[1]
+    assert different_vasp_gz_2 is structures[2]
+    assert different_vasp_num is structures[3]
+    assert different_vasp_num_2 is structures[4]
+    assert parse_index == 5
     assert cache.stats().hits == 1
-    assert cache.stats().parses == 4
+    assert cache.stats().parses == 5
+
+
+def test_recent_structure_cache_preserves_valid_entry_when_later_parse_fails() -> None:
+    cache = RecentStructureCache()
+    valid_structure = _one_atom_structure()
+    parse_calls = 0
+
+    def parse_valid() -> Structure:
+        nonlocal parse_calls
+        parse_calls += 1
+        return valid_structure
+
+    def parse_invalid() -> Structure:
+        raise ValueError("corrupted upload")
+
+    first = cache.get_or_parse(payload=b"good", filename="good.cif", parser=parse_valid)
+    with pytest.raises(ValueError, match="corrupted upload"):
+        cache.get_or_parse(payload=b"bad", filename="bad.cif", parser=parse_invalid)
+
+    still_cached = cache.get_or_parse(payload=b"good", filename="good.cif", parser=parse_valid)
+
+    assert first is valid_structure
+    assert still_cached is valid_structure
+    assert parse_calls == 1
+    assert cache.stats() == preview_service.StructureCacheStats(hits=1, misses=2, parses=1)
 
 
 def test_recent_structure_cache_coalesces_concurrent_parse() -> None:
@@ -259,7 +292,6 @@ async def test_structure_atom_limit_has_stable_api_error(monkeypatch) -> None:
         def __len__(self) -> int:
             return MAX_STRUCTURE_ATOMS + 1
 
-    preview_service.PREVIEW_STRUCTURE_CACHE.clear()
     monkeypatch.setattr(
         preview_service,
         "read_structure_bytes",
