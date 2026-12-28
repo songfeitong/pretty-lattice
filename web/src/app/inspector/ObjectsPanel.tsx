@@ -428,8 +428,10 @@ function CutoffModeButton({
 
 function BondFamiliesSkeleton() {
   const { t } = useTranslation();
+  const label = t("objectsPanel.loadingBonds");
   return (
-    <div className="flex flex-col gap-2" aria-label={t("objectsPanel.loadingBonds")}>
+    <div className="flex flex-col gap-2" role="status" aria-label={label}>
+      <span className="sr-only">{label}</span>
       {["w-3/4", "w-2/3", "w-4/5", "w-1/2"].map((width, index) => (
         <div
           key={index}
