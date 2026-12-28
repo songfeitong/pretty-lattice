@@ -104,7 +104,7 @@ export async function createFigureExportFiles(
   if (settings.components.legend) {
     files.push(
       await createLegendExportFile({
-        entries: deriveExportLegendEntries(visibleScene, style),
+        entries: deriveExportLegendEntries(visibleScene, style, scene.atoms),
         fileName: `${stem}-legend.${settings.format}`,
         format: settings.format,
         background: settings.background,

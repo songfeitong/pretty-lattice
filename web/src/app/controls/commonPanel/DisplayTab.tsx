@@ -45,6 +45,7 @@ export function DisplayTabContent({
   connectivityIntent,
   connectivityStatus,
   hasPolyhedra,
+  isLoadingStructure = false,
   onOpacityChange,
   onOpacityReset,
   onVisibilityChange,
@@ -54,6 +55,7 @@ export function DisplayTabContent({
   connectivityIntent: string | null;
   connectivityStatus: "deferred" | "loading" | "ready" | "error";
   hasPolyhedra: boolean;
+  isLoadingStructure?: boolean;
   onOpacityChange: (key: keyof ComponentOpacityState, value: number) => void;
   onOpacityReset: () => void;
   onVisibilityChange: (key: keyof ComponentVisibilityState, value: boolean) => void;
@@ -61,6 +63,7 @@ export function DisplayTabContent({
   visibility: ComponentVisibilityState;
 }) {
   const { t } = useTranslation();
+  const isConnectivityBusy = isLoadingStructure || connectivityStatus === "loading";
 
   function setVisibility(key: keyof ComponentVisibilityState, value: boolean) {
     onVisibilityChange(key, value);
@@ -152,7 +155,7 @@ export function DisplayTabContent({
             value={opacity.bonds}
             onCheckedChange={(checked) => setVisibility("bonds", checked)}
             onOpacityChange={(value) => setOpacity("bonds", value)}
-            checkboxDisabled={connectivityStatus === "loading"}
+            checkboxDisabled={isConnectivityBusy}
             loading={connectivityStatus === "loading" && connectivityIntent === "bonds"}
           />
           <ComponentOpacityRow
@@ -165,7 +168,7 @@ export function DisplayTabContent({
           />
           <ComponentOpacityRow
             checked={hasPolyhedra && visibility.polyhedra}
-            checkboxDisabled={connectivityStatus === "loading" || (connectivityStatus === "ready" && !hasPolyhedra)}
+            checkboxDisabled={isConnectivityBusy || (connectivityStatus === "ready" && !hasPolyhedra)}
             label={t("display.polyhedra")}
             max={COMPONENT_OPACITY_MAX.polyhedra}
             value={opacity.polyhedra}
@@ -195,7 +198,7 @@ export function DisplayTabContent({
             checked={visibility.oneHopBondedAtoms}
             label={t("display.oneHopBondedAtoms")}
             onCheckedChange={(checked) => setVisibility("oneHopBondedAtoms", checked)}
-            disabled={connectivityStatus === "loading"}
+            disabled={isConnectivityBusy}
             loading={connectivityStatus === "loading" && connectivityIntent === "oneHopBondedAtoms"}
           />
         </div>

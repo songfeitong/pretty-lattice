@@ -2,7 +2,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { Fog, Quaternion, Vector3 } from "three";
 
-import type { SceneSpec } from "../api/scene";
+import type { AtomSpec, SceneSpec } from "../api/scene";
 import type {
   ComponentOpacityState,
   ExportMeshQuality,
@@ -81,6 +81,7 @@ export const EXPORT_SCENE_MESH_DETAIL_PRESETS: Record<
 };
 
 export function PreviewSceneContent({
+  colorSourceAtoms,
   componentOpacity,
   fogColor,
   layout,
@@ -109,6 +110,7 @@ export function PreviewSceneContent({
   unitCellLineColor,
   unitCellLineWidthScale = 1,
 }: {
+  colorSourceAtoms?: readonly AtomSpec[];
   componentOpacity: ComponentOpacityState;
   fogColor?: string;
   layout: SceneLayout;
@@ -141,6 +143,7 @@ export function PreviewSceneContent({
     <>
       <SceneFog color={fogColor} layout={layout} sceneSpec={scene} style={style} />
       <MemoizedStructureSceneObjects
+        colorSourceAtoms={colorSourceAtoms}
         componentOpacity={componentOpacity}
         groupPosition={layout.groupPosition}
         materialFamilies={materialFamilies}
@@ -395,6 +398,7 @@ function lerp(start: number, end: number, amount: number): number {
 }
 
 export function StructureSceneObjects({
+  colorSourceAtoms,
   componentOpacity,
   groupPosition,
   interactionLocked = false,
@@ -422,6 +426,7 @@ export function StructureSceneObjects({
   unitCellLineStyle = "solid",
   unitCellLineWidthScale = 1,
 }: {
+  colorSourceAtoms?: readonly AtomSpec[];
   componentOpacity: ComponentOpacityState;
   groupPosition: VectorTuple;
   interactionLocked?: boolean;
@@ -449,9 +454,23 @@ export function StructureSceneObjects({
   unitCellLineStyle?: UnitCellLineStyle;
   unitCellLineWidthScale?: number;
 }) {
+  const resolvedColorSourceAtoms = colorSourceAtoms ?? scene.atoms;
   const colorOverrides = useMemo(
-    () => elementColorOverridesForStyle(scene.atoms, style),
-    [scene.atoms, style],
+    () =>
+      elementColorOverridesForStyle(resolvedColorSourceAtoms, {
+        ...style,
+        colorScheme: style.colorScheme,
+        colorSchemeMode: style.colorSchemeMode,
+        customColormap: style.customColormap,
+        distinguishSimilarColors: style.distinguishSimilarColors,
+      }),
+    [
+      resolvedColorSourceAtoms,
+      style.colorScheme,
+      style.colorSchemeMode,
+      style.customColormap,
+      style.distinguishSimilarColors,
+    ],
   );
   const colorScheme = baseColorSchemeForStyle(style);
   const bondRenderItems = useMemo(

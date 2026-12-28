@@ -19,6 +19,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useMotion } from "@/motion/MotionProvider";
 
 import type { AtomSpec, BondFamilySpec, BondSpec, SceneSpec } from "../../api/scene";
 import {
@@ -40,6 +41,7 @@ import { BOND_RADIUS } from "../../scene/sceneGeometry";
 import { TOOL_ICON_BUTTON_CLASS } from "../surface";
 import {
   buildCanonicalAtomByElement,
+  collectHiddenBonds,
   createBondAppearanceModel,
 } from "./bondAppearanceModel";
 import {
@@ -121,7 +123,7 @@ export function BondsPanel({
         colorSchemeMode: style.colorSchemeMode,
         customColormap: style.customColormap,
         distinguishSimilarColors: style.distinguishSimilarColors,
-      }),
+      }) ?? null,
     [
       scene.atoms,
       style.colorScheme,
@@ -130,6 +132,10 @@ export function BondsPanel({
       style.distinguishSimilarColors,
     ],
   );
+  const hiddenBonds = useMemo(
+    () => collectHiddenBonds(scene.bonds, style.objectStyles),
+    [scene.bonds, style.objectStyles.bondOverrides],
+  );
   const bondModel = useMemo(
     () =>
       createBondAppearanceModel({
@@ -137,10 +143,11 @@ export function BondsPanel({
         canonicalAtomByElement,
         colorOverrides,
         colorScheme,
+        hiddenBonds,
         scene,
         style,
       }),
-    [bondsVisible, canonicalAtomByElement, colorOverrides, colorScheme, scene, style],
+    [bondsVisible, canonicalAtomByElement, colorOverrides, colorScheme, hiddenBonds, scene, style],
   );
   const selectedBond = selectedBondId
     ? scene.bonds.find((bond) => bond.id === selectedBondId) ?? null
@@ -455,17 +462,29 @@ function SelectedBondWorkspace({
   style: StyleState;
 }) {
   const { t } = useTranslation();
+  const { reducedMotion } = useMotion();
   const [displayedBond, setDisplayedBond] = useState(bond);
-  const activeBond = bond ?? displayedBond;
+  const activeBond = bond ?? (reducedMotion ? null : displayedBond);
   useEffect(() => {
-    if (bond) setDisplayedBond(bond);
-  }, [bond]);
+    if (bond) {
+      setDisplayedBond(bond);
+    } else if (reducedMotion) {
+      setDisplayedBond(null);
+    }
+  }, [bond, reducedMotion]);
   if (!activeBond) return null;
   const startAtom = scene.atoms[activeBond.startAtomIndex];
   const endAtom = scene.atoms[activeBond.endAtomIndex];
   if (!startAtom || !endAtom) return null;
   const baseRadius = BOND_RADIUS * (style.bondThickness / 100);
   const visible = resolveBondVisible(activeBond);
+  const handleCollapseTransitionComplete = (
+    event: React.TransitionEvent<HTMLDivElement>,
+  ) => {
+    if (event.target === event.currentTarget && !bond) {
+      setDisplayedBond(null);
+    }
+  };
   return (
     <div
       data-slot="selected-bond-workspace"
@@ -475,11 +494,8 @@ function SelectedBondWorkspace({
         "grid overflow-hidden transition-[grid-template-rows,opacity] duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduced:transition-none",
         bond ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
       )}
-      onTransitionEnd={(event) => {
-        if (event.target === event.currentTarget && !bond) {
-          setDisplayedBond(null);
-        }
-      }}
+      onTransitionCancel={handleCollapseTransitionComplete}
+      onTransitionEnd={handleCollapseTransitionComplete}
     >
       <div className="min-h-0 overflow-hidden bg-muted/45">
         <Separator className="opacity-70" />

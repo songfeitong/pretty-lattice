@@ -32,6 +32,7 @@ import type {
   CrystalCameraScreenDirection,
   CrystalCameraState,
   ExportProjectedSize,
+  ExportSettingsChangeMetadata,
   ExportSettingsState,
   StyleState,
   VectorTuple,
@@ -77,6 +78,7 @@ export function CommonControlsPanel({
   exportSettings,
   hasPolyhedra,
   isExporting,
+  isLoadingStructure = false,
   onComponentOpacityChange,
   onComponentOpacityReset,
   onComponentVisibilityChange,
@@ -104,6 +106,7 @@ export function CommonControlsPanel({
   exportSettings: ExportSettingsState;
   hasPolyhedra: boolean;
   isExporting: boolean;
+  isLoadingStructure?: boolean;
   onCameraPrimaryChange: (primary: CrystalCameraPrimaryDirection) => void;
   onCameraRollPreviewChange: (rollDegrees: number) => void;
   onCameraRollPreviewStart: () => void;
@@ -115,7 +118,10 @@ export function CommonControlsPanel({
   onComponentOpacityReset: () => void;
   onComponentVisibilityChange: (key: keyof ComponentVisibilityState, value: boolean) => void;
   onExport: () => void;
-  onExportSettingsChange: (settings: ExportSettingsState) => void;
+  onExportSettingsChange: (
+    settings: ExportSettingsState,
+    metadata?: ExportSettingsChangeMetadata,
+  ) => void;
   onStyleChange: Dispatch<SetStateAction<StyleState>>;
   style: StyleState;
 }) {
@@ -367,6 +373,7 @@ export function CommonControlsPanel({
                 connectivityIntent={connectivityIntent}
                 connectivityStatus={connectivityStatus}
                 hasPolyhedra={hasPolyhedra}
+                isLoadingStructure={isLoadingStructure}
                 opacity={componentOpacity}
                 onOpacityChange={onComponentOpacityChange}
                 onOpacityReset={onComponentOpacityReset}

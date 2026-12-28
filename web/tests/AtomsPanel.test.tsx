@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { useEffect, useState } from "react";
 
 import type { AtomSpec, SceneSpec } from "../src/api/scene";
@@ -13,8 +13,13 @@ import {
   setElementOverrideProperty,
   type StyleState,
 } from "../src/model";
+import { MotionProvider } from "../src/motion/MotionProvider";
+import { MOTION_STORAGE_KEY } from "../src/motion/motionPreference";
 
 describe("AtomsPanel", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
   test("keeps global radius model and scale above the object controls", async () => {
     const user = userEvent.setup();
     render(
@@ -316,6 +321,63 @@ describe("AtomsPanel", () => {
       'input[aria-label="Na:0 opacity"]',
     );
     expect(collapsingInput?.value).toBe("42");
+  });
+
+  test("S4: clears SelectedAtomWorkspace immediately under Reduced Motion without waiting for transitionend, and handles transitionCancel under full motion", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(MOTION_STORAGE_KEY, "reduce");
+
+    const { unmount } = render(
+      <MotionProvider>
+        <AtomsPanelHarness
+          initialSelectedAtomId="Na-0"
+          initialStyle={createDefaultStyle()}
+        />
+      </MotionProvider>,
+    );
+
+    expect(
+      document.querySelector('[data-slot="selected-atom-workspace"]'),
+    ).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Deselect atom" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="selected-atom-workspace"]'),
+      ).toBeNull(),
+    );
+    unmount();
+
+    window.localStorage.setItem(MOTION_STORAGE_KEY, "full");
+    render(
+      <MotionProvider>
+        <AtomsPanelHarness
+          initialSelectedAtomId="Na-0"
+          initialStyle={createDefaultStyle()}
+        />
+      </MotionProvider>,
+    );
+    const workspace = document.querySelector<HTMLElement>(
+      '[data-slot="selected-atom-workspace"]',
+    );
+    expect(workspace).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Deselect atom" }));
+    await waitFor(() =>
+      expect(workspace?.getAttribute("aria-hidden")).toBe("true"),
+    );
+
+    // Bubbling child transitionCancel must not unmount prematurely.
+    fireEvent.transitionCancel(workspace!.firstElementChild as HTMLElement);
+    expect(
+      document.querySelector('[data-slot="selected-atom-workspace"]'),
+    ).not.toBeNull();
+
+    // Container transitionCancel cleans up the collapsed workspace.
+    fireEvent.transitionCancel(workspace!);
+    expect(
+      document.querySelector('[data-slot="selected-atom-workspace"]'),
+    ).toBeNull();
   });
 });
 

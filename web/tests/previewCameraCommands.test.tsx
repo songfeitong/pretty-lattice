@@ -141,4 +141,48 @@ describe("usePreviewCameraCommands reciprocal basis preservation (S3)", () => {
     expect(result.current.camera.direct).toEqual([1, 0, 0]);
     expect(result.current.cameraCommand.kind).toBe("animate");
   });
+
+  test("B5: committing roll after interrupting a gizmo animation unfreezes cameraControlsPanelState", () => {
+    const scene = triclinicScene();
+    const cameraInteractionStore = createCameraInteractionStore();
+    const previewFpsStore = createPreviewFpsStore();
+
+    const { result } = renderHook(() =>
+      usePreviewCameraCommands({
+        cameraInteractionStore,
+        previewFpsStore,
+        scene,
+      }),
+    );
+
+    // Put camera at an initial roll of -90 degrees.
+    act(() => {
+      result.current.handleCameraRollChange(-90);
+    });
+    expect(result.current.cameraControlsPanelState.rollDegrees).toBeCloseTo(-90, 2);
+
+    // Start gizmo animation: panel freezes at the pre-animation snapshot (-90 deg).
+    act(() => {
+      result.current.handleGizmoAxisClick("a");
+    });
+    act(() => {
+      result.current.handleCameraCommandAnimationActiveChange(true);
+    });
+    expect(result.current.cameraControlsPanelState.rollDegrees).toBeCloseTo(-90, 2);
+
+    // Begin dragging Roll while animation is still active; preview cancels the animation.
+    act(() => {
+      result.current.handleCameraRollPreviewStart();
+      result.current.handleCameraRollPreviewChange(50);
+      result.current.handleCameraCommandAnimationActiveChange(false);
+    });
+
+    // Commit Roll at 50 degrees: panel must unfreeze and display 50 deg (not stuck at -90 deg).
+    act(() => {
+      result.current.handleCameraRollChange(50);
+    });
+    expect(result.current.isCameraRollInteractionActive).toBe(false);
+    expect(result.current.isCameraCommandAnimationActive).toBe(false);
+    expect(result.current.cameraControlsPanelState.rollDegrees).toBeCloseTo(50, 2);
+  });
 });

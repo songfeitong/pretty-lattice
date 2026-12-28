@@ -102,6 +102,7 @@ export async function renderCombinedExportRaster({
 
     const structureCanvas: RasterExportCanvas = await renderStructureLayer({
       cameraPose,
+      colorSourceAtoms: scene.atoms,
       componentOpacity,
       componentVisibility,
       lightStrength,
@@ -130,7 +131,7 @@ export async function renderCombinedExportRaster({
   if (settings.components.legend) {
     const renderedLegend = await renderLegendCanvas({
       background: "transparent",
-      entries: deriveExportLegendEntries(visibleScene, style),
+      entries: deriveExportLegendEntries(visibleScene, style, scene.atoms),
       includeText: settings.format !== "pdf",
       layout: settings.legendLayout,
       style: legendExportStyle(settings, accessoryReferenceSize),

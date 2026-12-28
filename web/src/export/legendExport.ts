@@ -1,4 +1,4 @@
-import type { SceneSpec } from "../api/scene";
+import type { AtomSpec, SceneSpec } from "../api/scene";
 import {
   baseColorSchemeForStyle,
   deriveElementLegendEntries,
@@ -41,6 +41,7 @@ export interface LegendExportStyle {
 export function deriveExportLegendEntries(
   visibleScene: SceneSpec | null,
   style: StyleState,
+  colorSourceAtoms?: readonly AtomSpec[],
 ): ElementLegendEntry[] {
   if (!visibleScene) {
     return [];
@@ -48,7 +49,7 @@ export function deriveExportLegendEntries(
 
   const colorScheme = baseColorSchemeForStyle(style);
   const elementColorOverrides = elementColorOverridesForStyle(
-    visibleScene.atoms,
+    colorSourceAtoms ?? visibleScene.atoms,
     style,
   );
   return deriveElementLegendEntries(

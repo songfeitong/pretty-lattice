@@ -12,6 +12,12 @@ export interface ExportComponentSelection {
   structure: boolean;
 }
 
+export type ExportDimension = "height" | "width";
+
+export interface ExportSettingsChangeMetadata {
+  editedDimension?: ExportDimension;
+}
+
 export interface ExportProjectedSize {
   height: number;
   width: number;
@@ -139,6 +145,7 @@ export function deriveExportProjectedScale(
   nextSettings: ExportSettingsState,
   projectedSize?: ExportProjectedSize | null,
   currentScale: number | null = null,
+  editedDimension?: ExportDimension,
 ): number | null {
   if (!nextSettings.aspectRatioLocked) {
     return null;
@@ -153,6 +160,13 @@ export function deriveExportProjectedScale(
     return computeExportProjectedScale(previousSettings, safeProjectedSize);
   }
 
+  if (editedDimension === "width") {
+    return nextSettings.width / safeProjectedSize.width;
+  }
+  if (editedDimension === "height") {
+    return nextSettings.height / safeProjectedSize.height;
+  }
+
   if (
     nextSettings.width !== previousSettings.width ||
     nextSettings.height !== previousSettings.height
@@ -163,10 +177,7 @@ export function deriveExportProjectedScale(
     if (nextSettings.width === previousSettings.width) {
       return nextSettings.height / safeProjectedSize.height;
     }
-    return (
-      nextSettings.width / safeProjectedSize.width +
-      nextSettings.height / safeProjectedSize.height
-    ) / 2;
+    return nextSettings.width / safeProjectedSize.width;
   }
 
   return currentScale ?? computeExportProjectedScale(nextSettings, safeProjectedSize);
@@ -174,7 +185,7 @@ export function deriveExportProjectedScale(
 
 export function setExportDimension(
   settings: ExportSettingsState,
-  dimension: "height" | "width",
+  dimension: ExportDimension,
   value: number,
   projectedSize?: ExportProjectedSize,
 ): ExportSettingsState {

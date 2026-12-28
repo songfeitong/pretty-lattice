@@ -45,6 +45,7 @@ export async function createStructureExportResult({
 
   const rasterImage = await renderExportRaster({
     cameraPose,
+    colorSourceAtoms: scene.atoms,
     componentOpacity,
     componentVisibility,
     lightStrength,

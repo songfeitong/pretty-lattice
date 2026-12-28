@@ -70,17 +70,9 @@ export function PreviewCameraController({
     onCameraCommandAnimationActiveChange,
   );
   const cameraPoseRef = useRef(cameraPose);
-  const hasAppliedInitialPoseRef = useRef(false);
-  const lastCameraCommandIdRef = useRef(cameraCommand.id);
+  const lastAppliedCommandIdRef = useRef<number | null>(null);
   const lastFrameCameraQuaternionRef = useRef(new Quaternion());
-  const lastLayoutSpanRef = useRef(layout.span);
-  const lastResetCommandIdRef = useRef(
-    cameraCommand.kind === "reset" ? cameraCommand.id : 0,
-  );
-  if (cameraCommand.kind === "reset") {
-    lastResetCommandIdRef.current = cameraCommand.id;
-  }
-  const controlsResetId = lastResetCommandIdRef.current;
+  const lastLayoutSpanRef = useRef<number | null>(null);
   const syncedViewScaleRef = useRef(cameraInteractionStore.getViewScaleSnapshot());
   const effectiveMouseInertia = mouseInertia && !reducedMotion;
 
@@ -102,6 +94,18 @@ export function PreviewCameraController({
       ),
     [effectiveSafeArea, layout.cameraFitBounds, size.height, size.width],
   );
+  const frustumContextRef = useRef({
+    effectiveSafeArea,
+    fitZoom,
+    height: size.height,
+    width: size.width,
+  });
+  frustumContextRef.current = {
+    effectiveSafeArea,
+    fitZoom,
+    height: size.height,
+    width: size.width,
+  };
 
   const invalidateRef = useRef(invalidate);
   invalidateRef.current = invalidate;
@@ -173,6 +177,7 @@ export function PreviewCameraController({
   const {
     clearTrackballPending,
     hasPendingTrackballInertia,
+    resetControlsInstance,
     settleCameraControlsInteraction,
     syncTargetAndUpdate,
     updateControlsForFrame,
@@ -189,25 +194,40 @@ export function PreviewCameraController({
     onCameraControlsInteractionActiveChange,
     onControlsChange: handleControlsChange,
     requestFrame,
-    resetCounter: controlsResetId,
     viewportHeight: size.height,
     viewportWidth: size.width,
   });
 
   useLayoutEffect(() => {
-    const commandChanged = cameraCommand.id !== lastCameraCommandIdRef.current;
+    const isInitialMount = lastAppliedCommandIdRef.current === null;
+    const commandChanged =
+      isInitialMount || cameraCommand.id !== lastAppliedCommandIdRef.current;
     const layoutSpanChanged =
+      lastLayoutSpanRef.current !== null &&
       Math.abs(layout.span - lastLayoutSpanRef.current) > 1e-8;
+
+    if (!commandChanged && !layoutSpanChanged) {
+      // Only snap-complete an active in-flight animation when reduced motion
+      // flips on; never re-apply an already-consumed command over manual poses.
+      if (reducedMotion && cameraAnimationRef.current !== null) {
+        cameraAnimationRef.current = null;
+        setCameraAnimationActive(false);
+        applyCameraPose(camera, cameraPoseRef.current, layout.span);
+        syncTargetAndUpdate();
+        requestFrame();
+      }
+      return;
+    }
+
     const shouldAnimate =
-      hasAppliedInitialPoseRef.current &&
+      !isInitialMount &&
       commandChanged &&
       cameraCommand.kind === "animate" &&
       !layoutSpanChanged &&
       !reducedMotion;
 
-    lastCameraCommandIdRef.current = cameraCommand.id;
+    lastAppliedCommandIdRef.current = cameraCommand.id;
     lastLayoutSpanRef.current = layout.span;
-    hasAppliedInitialPoseRef.current = true;
 
     clearTrackballPending();
 
@@ -225,8 +245,34 @@ export function PreviewCameraController({
     cameraAnimationRef.current = null;
     setCameraAnimationActive(
       false,
-      commandChanged && cameraCommand.kind === "animate",
+      !isInitialMount && commandChanged && cameraCommand.kind === "animate",
     );
+
+    if (!isInitialMount && commandChanged && cameraCommand.kind === "reset") {
+      resetControlsInstance(() => {
+        applyCameraPose(camera, cameraPoseRef.current, layout.span);
+        if (camera instanceof OrthographicCamera) {
+          const nextViewScale = cameraInteractionStore.getViewScaleSnapshot();
+          const {
+            effectiveSafeArea: currentSafeArea,
+            fitZoom: currentFitZoom,
+            height,
+            width,
+          } = frustumContextRef.current;
+          syncedViewScaleRef.current = nextViewScale;
+          syncOrthographicFrustumToZoom(
+            camera,
+            width,
+            height,
+            currentFitZoom * nextViewScale,
+            currentSafeArea,
+          );
+        }
+      });
+      requestFrame();
+      return;
+    }
+
     applyCameraPose(camera, cameraPoseRef.current, layout.span);
     syncTargetAndUpdate();
     requestFrame();
@@ -234,10 +280,12 @@ export function PreviewCameraController({
     camera,
     cameraCommand.id,
     cameraCommand.kind,
+    cameraInteractionStore,
     clearTrackballPending,
     layout.span,
     reducedMotion,
     requestFrame,
+    resetControlsInstance,
     setCameraAnimationActive,
     syncTargetAndUpdate,
   ]);

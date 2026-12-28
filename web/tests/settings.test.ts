@@ -193,8 +193,64 @@ describe("settings", () => {
     const wideWidth3000 = setExportDimension(lockedSettings, "width", 3000, wideProjectedSize);
     expect(wideWidth3000).toMatchObject({ height: 1500, width: 3000 });
     expect(
-      deriveExportProjectedScale(lockedSettings, wideWidth3000, wideProjectedSize, lockedScale),
+      deriveExportProjectedScale(
+        lockedSettings,
+        wideWidth3000,
+        wideProjectedSize,
+        lockedScale,
+        "width",
+      ),
     ).toBe(1500);
+
+    // B1 regression: 10:1 width=1004 stays 1004x100 and 2:1 clamped width=64 stays 64x64.
+    const tenToOneProjected = { height: 1, width: 10 };
+    const tenToOneLocked = setExportAspectRatioLocked(
+      defaultSettings,
+      true,
+      tenToOneProjected,
+    );
+    const width1004 = setExportDimension(
+      tenToOneLocked,
+      "width",
+      1004,
+      tenToOneProjected,
+    );
+    expect(width1004).toMatchObject({ height: 100, width: 1004 });
+    const scale1004 = deriveExportProjectedScale(
+      tenToOneLocked,
+      width1004,
+      tenToOneProjected,
+      200,
+      "width",
+    );
+    expect(scale1004).toBeCloseTo(100.4, 10);
+    expect(
+      syncExportSettingsProjectedSize(width1004, tenToOneProjected, scale1004),
+    ).toMatchObject({ height: 100, width: 1004 });
+
+    const twoToOneLocked = setExportAspectRatioLocked(
+      defaultSettings,
+      true,
+      wideProjectedSize,
+    );
+    const width64 = setExportDimension(
+      twoToOneLocked,
+      "width",
+      64,
+      wideProjectedSize,
+    );
+    expect(width64).toMatchObject({ height: 64, width: 64 });
+    const scale64 = deriveExportProjectedScale(
+      twoToOneLocked,
+      width64,
+      wideProjectedSize,
+      1000,
+      "width",
+    );
+    expect(scale64).toBe(32);
+    expect(
+      syncExportSettingsProjectedSize(width64, wideProjectedSize, scale64),
+    ).toMatchObject({ height: 64, width: 64 });
 
     expect(
       syncExportSettingsProjectedSize(lockedSettings, squareProjectedSize, lockedScale),

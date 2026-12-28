@@ -29,6 +29,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useMotion } from "@/motion/MotionProvider";
 
 import type { AtomSpec } from "../../api/scene";
 import {
@@ -284,9 +285,10 @@ function SelectedAtomWorkspace({
 }: {
   workspace: SelectedAtomWorkspaceModel | null;
 }) {
+  const { reducedMotion } = useMotion();
   const [displayedWorkspace, setDisplayedWorkspace] = useState(workspace);
   const [expanded, setExpanded] = useState(workspace !== null);
-  const activeWorkspace = workspace ?? displayedWorkspace;
+  const activeWorkspace = workspace ?? (reducedMotion ? null : displayedWorkspace);
 
   useEffect(() => {
     if (workspace) {
@@ -304,10 +306,20 @@ function SelectedAtomWorkspace({
       setExpanded(true);
     } else {
       setExpanded(false);
+      if (reducedMotion) {
+        setDisplayedWorkspace(null);
+      }
     }
-  }, [workspace]);
+  }, [reducedMotion, workspace]);
 
   if (!activeWorkspace) return null;
+  const handleCollapseTransitionComplete = (
+    event: React.TransitionEvent<HTMLDivElement>,
+  ) => {
+    if (event.target === event.currentTarget && !expanded && !workspace) {
+      setDisplayedWorkspace(null);
+    }
+  };
   return (
     <div
       data-slot="selected-atom-workspace"
@@ -319,10 +331,8 @@ function SelectedAtomWorkspace({
           ? "grid-rows-[1fr] opacity-100"
           : "pointer-events-none grid-rows-[0fr] opacity-0",
       )}
-      onTransitionEnd={(event) => {
-        if (event.target === event.currentTarget && !expanded && !workspace)
-          setDisplayedWorkspace(null);
-      }}
+      onTransitionCancel={handleCollapseTransitionComplete}
+      onTransitionEnd={handleCollapseTransitionComplete}
     >
       <div className="min-h-0 overflow-hidden">
         <SelectedAtomWorkspaceContent {...activeWorkspace} />

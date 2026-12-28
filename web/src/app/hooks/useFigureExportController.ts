@@ -13,10 +13,13 @@ import {
   downloadFigureExportFiles,
 } from "../exportFigure";
 import {
+  computeExportProjectedScale,
   deriveExportProjectedScale,
   syncExportSettingsProjectedSize,
   type ComponentOpacityState,
   type ComponentVisibilityState,
+  type ExportProjectedSize,
+  type ExportSettingsChangeMetadata,
   type ExportSettingsState,
   type StyleState,
   type StructureLineWidthState,
@@ -88,24 +91,66 @@ export function useFigureExportController({
     visibleScene,
   ]);
 
-  const prepareExportSettings = useCallback(() => {
+  const syncProjectedSize = useCallback((): ExportSettingsState => {
     const projectedSize = computeCurrentExportProjectedSize();
     if (projectedSize === null) {
+      store.update((current) =>
+        current.exportProjection.projectedSize === null
+          ? current
+          : {
+              ...current,
+              exportProjection: {
+                ...current.exportProjection,
+                projectedSize: null,
+              },
+            },
+      );
       return store.getState().figure.export;
     }
 
     let resolvedSettings = store.getState().figure.export;
     store.update((current) => {
-      const nextExportSettings = syncExportSettingsProjectedSize(
-        current.figure.export,
+      const previousProjection = current.exportProjection;
+      const projectedSizeChanged = !areExportProjectedSizesEqual(
+        previousProjection.projectedSize,
         projectedSize,
-        current.exportProjection.pixelsPerProjectedUnit,
       );
+      const hasValidScale =
+        previousProjection.pixelsPerProjectedUnit !== null &&
+        Number.isFinite(previousProjection.pixelsPerProjectedUnit) &&
+        previousProjection.pixelsPerProjectedUnit > 0;
+      const nextPixelsPerProjectedUnit = current.figure.export.aspectRatioLocked
+        ? hasValidScale
+          ? previousProjection.pixelsPerProjectedUnit
+          : computeExportProjectedScale(current.figure.export, projectedSize)
+        : null;
+      const scaleChanged =
+        nextPixelsPerProjectedUnit !== previousProjection.pixelsPerProjectedUnit;
+
+      // Avoid re-rounding user-entered dimensions when projected bounds did not
+      // change and the locked scale is already initialized.
+      const nextExportSettings =
+        projectedSizeChanged || scaleChanged
+          ? syncExportSettingsProjectedSize(
+              current.figure.export,
+              projectedSize,
+              nextPixelsPerProjectedUnit,
+            )
+          : current.figure.export;
       resolvedSettings = nextExportSettings;
+
+      if (
+        !projectedSizeChanged &&
+        !scaleChanged &&
+        nextExportSettings === current.figure.export
+      ) {
+        return current;
+      }
+
       return {
         ...current,
         exportProjection: {
-          ...current.exportProjection,
+          pixelsPerProjectedUnit: nextPixelsPerProjectedUnit,
           projectedSize,
         },
         figure:
@@ -120,41 +165,24 @@ export function useFigureExportController({
     return resolvedSettings;
   }, [computeCurrentExportProjectedSize, store]);
 
+  const prepareExportSettings = useCallback(
+    () => syncProjectedSize(),
+    [syncProjectedSize],
+  );
+
   const visibleExportProjectedSize = visibleScene
     ? exportProjection.projectedSize
     : null;
 
   const syncProjectedSizeForExportTab = useCallback(() => {
-    const projectedSize = computeCurrentExportProjectedSize();
-    if (projectedSize === null) {
-      return;
-    }
-
-    store.update((current) => {
-      const nextExportSettings = syncExportSettingsProjectedSize(
-        current.figure.export,
-        projectedSize,
-        current.exportProjection.pixelsPerProjectedUnit,
-      );
-      return {
-        ...current,
-        exportProjection: {
-          ...current.exportProjection,
-          projectedSize,
-        },
-        figure:
-          nextExportSettings === current.figure.export
-            ? current.figure
-            : {
-                ...current.figure,
-                export: nextExportSettings,
-              },
-      };
-    });
-  }, [computeCurrentExportProjectedSize, store]);
+    syncProjectedSize();
+  }, [syncProjectedSize]);
 
   const handleExportSettingsChange = useCallback(
-    (nextExportSettings: ExportSettingsState) => {
+    (
+      nextExportSettings: ExportSettingsState,
+      metadata?: ExportSettingsChangeMetadata,
+    ) => {
       store.update((current) => ({
         ...current,
         exportError: null,
@@ -165,6 +193,7 @@ export function useFigureExportController({
             nextExportSettings,
             current.exportProjection.projectedSize,
             current.exportProjection.pixelsPerProjectedUnit,
+            metadata?.editedDimension,
           ),
         },
         figure: {
@@ -236,4 +265,17 @@ export function useFigureExportController({
     isExporting,
     syncProjectedSizeForExportTab,
   };
+}
+
+function areExportProjectedSizesEqual(
+  left: ExportProjectedSize | null,
+  right: ExportProjectedSize | null,
+): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return Math.abs(left.width - right.width) <= 1e-9 && Math.abs(left.height - right.height) <= 1e-9;
 }

@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo } from "react";
 import { OrthographicCamera, Quaternion, Vector3 } from "three";
 import { useThree } from "@react-three/fiber";
 
-import type { SceneSpec } from "../api/scene";
+import type { AtomSpec, SceneSpec } from "../api/scene";
 import type {
   ComponentOpacityState,
   StyleState,
@@ -20,6 +20,7 @@ import type { VectorTuple } from "./viewMath";
 export function ExportSceneContent({
   backgroundColor,
   cameraPose,
+  colorSourceAtoms,
   componentOpacity,
   exportFramePlan,
   layout,
@@ -36,6 +37,7 @@ export function ExportSceneContent({
 }: {
   backgroundColor: string | null;
   cameraPose: CameraPoseSnapshot;
+  colorSourceAtoms?: readonly AtomSpec[];
   componentOpacity: ComponentOpacityState;
   exportFramePlan: StructureExportFramePlan;
   layout: SceneLayout;
@@ -88,6 +90,7 @@ export function ExportSceneContent({
         />
       ) : null}
       <MemoizedStructureSceneObjects
+        colorSourceAtoms={colorSourceAtoms}
         componentOpacity={componentOpacity}
         groupPosition={layout.groupPosition}
         materialFamilies={materialFamilies}

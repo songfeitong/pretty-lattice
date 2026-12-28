@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Quaternion, Vector3 } from "three";
 
 import { readPrettyLatticeVersion } from "../projectMetadata";
-import type { AtomSpec, SceneSpec } from "../src/api/scene";
+import type { AtomSpec, BondAlgorithm, SceneSpec } from "../src/api/scene";
 import type {
   CreateFigureExportOptions,
   FigureExportFile,
@@ -2718,7 +2718,14 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Sidebar" }));
     const sidebar = screen.getByRole("complementary", { name: "Sidebar" });
     await openBondObjectsTab(user, sidebar);
-    queueFetchResponse(jsonResponse(sceneWithPeriodicImages({ atomCount: 6 })));
+    queueFetchResponse(
+      jsonResponse(
+        sceneWithPeriodicImages({
+          atomCount: 6,
+          bondAlgorithm: "minimum-distance",
+        }),
+      ),
+    );
 
     await user.click(screen.getByRole("combobox", { name: "Bonding algorithm" }));
     await user.click(await screen.findByRole("option", { name: "Minimum distance" }));
@@ -2734,13 +2741,17 @@ describe("App", () => {
     const commonControls = screen.getByRole("complementary", { name: "Common controls" });
     await user.click(within(commonControls).getByRole("checkbox", { name: "Atoms" }));
     await user.click(within(commonControls).getByRole("tab", { name: "Style" }));
-    queueFetchResponse(jsonResponse(sceneWithPeriodicImages()));
+    queueFetchResponse(
+      jsonResponse(sceneWithPeriodicImages({ bondAlgorithm: "crystal-nn" })),
+    );
 
     await openPreviewContextMenu();
     await user.click(await screen.findByRole("menuitem", { name: "Reset all" }));
 
     await waitFor(() => expect(fetchCalls).toHaveLength(3));
-    expect(fetchCalls[2]?.input).toBe("/api/structure-preview?includeConnectivity=true");
+    expect(fetchCalls[2]?.input).toBe(
+      "/api/structure-preview?bondAlgorithm=crystal-nn&includeConnectivity=true",
+    );
     expect(fetchCalls[2]?.init?.body).toBeInstanceOf(File);
 
     expect(screen.getByRole("button", { name: "Sidebar" }).getAttribute("aria-expanded")).toBe(
@@ -3109,9 +3120,11 @@ describe("App", () => {
 
 function sceneWithPeriodicImages({
   atomCount = 2,
+  bondAlgorithm = "crystal-nn",
   polyhedra = true,
 }: {
   atomCount?: number;
+  bondAlgorithm?: BondAlgorithm;
   polyhedra?: boolean;
 } = {}): SceneSpec {
   return {
@@ -3127,7 +3140,7 @@ function sceneWithPeriodicImages({
         [["oneHopBondedAtoms"]],
       ),
     ],
-    bondAlgorithm: "crystal-nn",
+    bondAlgorithm,
     bonds: [
       bond(0, 2, [], []),
       bond(0, 3, ["oneHopBondedAtoms"], [["oneHopBondedAtoms"]]),

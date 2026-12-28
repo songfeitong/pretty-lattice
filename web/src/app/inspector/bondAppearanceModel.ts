@@ -34,34 +34,15 @@ export function buildCanonicalAtomByElement(
   return byElement;
 }
 
-export function createBondAppearanceModel({
-  bondsVisible,
-  canonicalAtomByElement,
-  colorOverrides,
-  colorScheme,
-  scene,
-  style,
-}: {
-  bondsVisible: boolean;
-  canonicalAtomByElement?: ReadonlyMap<string, AtomSpec>;
-  colorOverrides?: ElementColorOverrides;
-  colorScheme?: StyleState["colorScheme"];
-  scene: SceneSpec;
-  style: StyleState;
-}): BondAppearanceModel {
-  const resolvedCanonicalByElement =
-    canonicalAtomByElement ?? buildCanonicalAtomByElement(scene.atoms);
-  const resolvedColorScheme = colorScheme ?? baseColorSchemeForStyle(style);
-  const resolvedColorOverrides =
-    colorOverrides !== undefined
-      ? colorOverrides
-      : elementColorOverridesForStyle(scene.atoms, style);
-
+export function collectHiddenBonds(
+  bonds: readonly BondSpec[],
+  objectStyles: StyleState["objectStyles"],
+): BondSpec[] {
   const hiddenBonds: BondSpec[] = [];
   const seenHiddenRelations = new Set<string>();
-  for (const bond of scene.bonds) {
+  for (const bond of bonds) {
     if (
-      !bondHasExplicitHiddenOverride(style.objectStyles, bond) ||
+      !bondHasExplicitHiddenOverride(objectStyles, bond) ||
       seenHiddenRelations.has(bond.relationId)
     ) {
       continue;
@@ -69,6 +50,36 @@ export function createBondAppearanceModel({
     seenHiddenRelations.add(bond.relationId);
     hiddenBonds.push(bond);
   }
+  return hiddenBonds;
+}
+
+export function createBondAppearanceModel({
+  bondsVisible,
+  canonicalAtomByElement,
+  colorOverrides,
+  colorScheme,
+  hiddenBonds,
+  scene,
+  style,
+}: {
+  bondsVisible: boolean;
+  canonicalAtomByElement?: ReadonlyMap<string, AtomSpec>;
+  /** Pass `null` when overrides were already computed with zero conflicts. */
+  colorOverrides?: ElementColorOverrides | null;
+  colorScheme?: StyleState["colorScheme"];
+  hiddenBonds?: readonly BondSpec[];
+  scene: SceneSpec;
+  style: StyleState;
+}): BondAppearanceModel {
+  const resolvedCanonicalByElement =
+    canonicalAtomByElement ?? buildCanonicalAtomByElement(scene.atoms);
+  const resolvedColorScheme = colorScheme ?? baseColorSchemeForStyle(style);
+  const resolvedColorOverrides =
+    colorOverrides === undefined
+      ? elementColorOverridesForStyle(scene.atoms, style)
+      : (colorOverrides ?? undefined);
+  const resolvedHiddenBonds =
+    hiddenBonds ?? collectHiddenBonds(scene.bonds, style.objectStyles);
 
   const resolveAtomColor = (atom: AtomSpec | undefined): string => {
     if (!atom) {
@@ -96,7 +107,7 @@ export function createBondAppearanceModel({
     canonicalAtomByElement: resolvedCanonicalByElement,
     colorOverrides: resolvedColorOverrides,
     colorScheme: resolvedColorScheme,
-    hiddenBonds,
+    hiddenBonds: resolvedHiddenBonds,
     resolveAtomColor,
     resolveBondVisible,
     resolveElementColor,

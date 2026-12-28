@@ -146,7 +146,7 @@ describe("exportFigure", () => {
     const [structureLi] = createAtomRenderItems({
       atomOpacity: 100,
       atoms: visibleScene.atoms,
-      colorOverrides: elementColorOverridesForStyle(visibleScene.atoms, style),
+      colorOverrides: elementColorOverridesForStyle(scene.atoms, style),
       colorScheme: baseColorSchemeForStyle(style),
       style,
     });

@@ -578,6 +578,7 @@ function AppContent() {
               exportSettings={exportSettings}
               hasPolyhedra={hasPolyhedra(scene)}
               isExporting={isExporting}
+              isLoadingStructure={previewStatus === "loading"}
               onActiveTabChange={handleActiveCommonPanelTabChange}
               onCameraPrimaryChange={handleCameraPrimaryChange}
               onCameraRollPreviewChange={handleCameraRollPreviewChange}

@@ -45,10 +45,12 @@ import {
   validateExportSettings,
   type ExportBackground,
   type ExportComponentId,
+  type ExportDimension,
   type ExportFormat,
   type ExportLegendLayout,
   type ExportMeshQuality,
   type ExportProjectedSize,
+  type ExportSettingsChangeMetadata,
   type ExportSettingsState,
   type ExportSupersampling,
 } from "../../../model";
@@ -94,7 +96,10 @@ export function ExportTabContent({
   exportProjectedSize?: ExportProjectedSize;
   isExporting: boolean;
   onExport: () => void;
-  onSettingsChange: (settings: ExportSettingsState) => void;
+  onSettingsChange: (
+    settings: ExportSettingsState,
+    metadata?: ExportSettingsChangeMetadata,
+  ) => void;
   settings: ExportSettingsState;
 }) {
   const { t } = useTranslation();
@@ -104,8 +109,11 @@ export function ExportTabContent({
     format: EXPORT_FORMAT_LABELS[settings.format],
   });
 
-  function setDimension(dimension: "height" | "width", value: number) {
-    onSettingsChange(setExportDimension(settings, dimension, value, exportProjectedSize));
+  function setDimension(dimension: ExportDimension, value: number) {
+    onSettingsChange(
+      setExportDimension(settings, dimension, value, exportProjectedSize),
+      { editedDimension: dimension },
+    );
   }
 
   const [resetFeedbackPhase, setResetFeedbackPhase] = useState<"a" | "b" | null>(null);

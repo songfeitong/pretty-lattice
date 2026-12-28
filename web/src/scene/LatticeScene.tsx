@@ -251,6 +251,7 @@ export function LatticeScene({
         safeArea={safeArea}
       />
       <PreviewSceneContent
+        colorSourceAtoms={layoutSourceScene.atoms}
         componentOpacity={componentOpacity}
         fogColor={previewTheme.fog}
         layout={layout}

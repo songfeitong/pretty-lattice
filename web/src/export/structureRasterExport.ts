@@ -1,4 +1,4 @@
-import type { SceneSpec } from "../api/scene";
+import type { AtomSpec, SceneSpec } from "../api/scene";
 import type { CameraPoseSnapshot } from "../scene/cameraPose";
 import type {
   RasterExportCanvas,
@@ -21,6 +21,7 @@ const DARK_BACKGROUND_UNIT_CELL_LINE_COLOR = "#bbbbbb";
 
 export interface RenderExportStructureOptions {
   cameraPose: CameraPoseSnapshot;
+  colorSourceAtoms?: readonly AtomSpec[];
   componentOpacity: ComponentOpacityState;
   componentVisibility: ComponentVisibilityState;
   lightStrength: number;
@@ -33,6 +34,7 @@ export interface RenderExportStructureOptions {
 
 export async function renderExportCanvas({
   cameraPose,
+  colorSourceAtoms,
   componentOpacity,
   componentVisibility,
   lightStrength,
@@ -47,6 +49,7 @@ export async function renderExportCanvas({
   return renderStructureRasterCanvas({
     backgroundColor: exportBackgroundColor(settings.background),
     cameraPose,
+    colorSourceAtoms,
     componentOpacity,
     height: settings.height,
     lightStrength,
@@ -72,6 +75,7 @@ export async function renderExportRaster(
   return renderStructureRasterImage({
     backgroundColor: exportBackgroundColor(options.settings.background),
     cameraPose: options.cameraPose,
+    colorSourceAtoms: options.colorSourceAtoms,
     componentOpacity: options.componentOpacity,
     height: options.settings.height,
     imageFormat: rasterFormatForExportFormat(options.settings.format),

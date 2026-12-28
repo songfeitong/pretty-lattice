@@ -1110,6 +1110,229 @@ describe("LatticeScene camera commands", () => {
     expect(parsed.recordedAngle).toBeGreaterThan(0);
     expect(parsed.residualAngle).toBeCloseTo(0, 10);
   });
+
+  test("B2: toggling reducedMotion after manual rotation preserves camera orientation with zero jump, while snap-completing an active animation", () => {
+    let now = 0;
+    const nowSpy = spyOn(performance, "now").mockImplementation(() => now);
+    const scene = orthogonalScene();
+    const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
+    const aCamera = stateWithDirectAxis(scene.cell.vectors, defaultCamera, "a");
+    const baseProps = {
+      cameraCommand: { camera: defaultCamera, id: 0, kind: "reset" as const },
+      cameraInteractionStore: createCameraInteractionStore(),
+      componentOpacity: createDefaultComponentOpacity(),
+      interactionLocked: false,
+      interactionMode: "trackball" as const,
+      mouseInertia: true,
+      reducedMotion: false,
+      scene,
+      style: createDefaultStyle(),
+    };
+
+    try {
+      const { rerender } = render(<LatticeScene {...baseProps} />);
+
+      // Simulate manual user rotation (~90+ degrees away from stale cameraCommand.camera).
+      mockCamera.position.set(0, 16, 0);
+      mockCamera.up.set(1, 0, 0);
+      mockCamera.lookAt(0, 0, 0);
+      const manualQuaternion = mockCamera.quaternion.clone();
+      const manualPosition = mockCamera.position.clone();
+
+      // Toggle reducedMotion ON: must NOT re-apply stale cameraCommand (0 deg jump).
+      rerender(<LatticeScene {...baseProps} reducedMotion={true} />);
+      expect(mockCamera.quaternion.angleTo(manualQuaternion)).toBeCloseTo(0, 10);
+      expectVectorClose(mockCamera.position, manualPosition);
+
+      // Toggle reducedMotion OFF: still 0 deg jump.
+      rerender(<LatticeScene {...baseProps} reducedMotion={false} />);
+      expect(mockCamera.quaternion.angleTo(manualQuaternion)).toBeCloseTo(0, 10);
+      expectVectorClose(mockCamera.position, manualPosition);
+
+      // Start an active animated camera command, advance partway, then toggle reducedMotion ON:
+      // only the active in-flight animation should snap-complete to its target pose.
+      const animationChanges: boolean[] = [];
+      rerender(
+        <LatticeScene
+          {...baseProps}
+          cameraCommand={{ camera: aCamera, id: 1, kind: "animate" }}
+          onCameraCommandAnimationActiveChange={(isActive) => {
+            animationChanges.push(isActive);
+          }}
+          reducedMotion={false}
+        />,
+      );
+      now = 80;
+      act(() => latestFrameCallback?.());
+      expect(animationChanges).toEqual([true]);
+
+      rerender(
+        <LatticeScene
+          {...baseProps}
+          cameraCommand={{ camera: aCamera, id: 1, kind: "animate" }}
+          onCameraCommandAnimationActiveChange={(isActive) => {
+            animationChanges.push(isActive);
+          }}
+          reducedMotion={true}
+        />,
+      );
+      expect(animationChanges).toEqual([true, false]);
+      expect(mockCamera.position.x).toBeGreaterThan(0);
+      expect(Math.abs(mockCamera.position.y)).toBeLessThan(1e-8);
+      expect(Math.abs(mockCamera.position.z)).toBeLessThan(1e-8);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  test("B6: Reset View and Reset All during active real TrackballControls wheel inertia both land at exact viewScale === 1", () => {
+    // Run in a fresh Bun process so Three.js TrackballControls is unmocked.
+    const script = `
+      import { GlobalRegistrator } from "@happy-dom/global-registrator";
+      GlobalRegistrator.register({ url: "http://127.0.0.1:5173" });
+      import React from "react";
+      import { render, act } from "@testing-library/react";
+      import { OrthographicCamera } from "three";
+      import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
+      import { mock } from "bun:test";
+
+      const camera = new OrthographicCamera(-10, 10, 10, -10, 0.01, 1000);
+      const domElement = document.createElement("canvas");
+      domElement.getBoundingClientRect = () => ({
+        left: 0, top: 0, width: 1000, height: 800, right: 1000, bottom: 800, x: 0, y: 0, toJSON() {}
+      });
+      domElement.setPointerCapture = () => {};
+      domElement.releasePointerCapture = () => {};
+      document.body.appendChild(domElement);
+
+      let frameCallback = null;
+      mock.module("@react-three/fiber", () => ({
+        useFrame: (cb) => { frameCallback = cb; },
+        useThree: () => ({
+          camera,
+          gl: { domElement },
+          invalidate: () => {},
+          size: { width: 1000, height: 800 },
+        }),
+      }));
+
+      const { PreviewCameraController } = await import("./src/scene/PreviewCameraController");
+      const { createCameraInteractionStore } = await import("./src/model/cameraInteractionStore");
+      const { computeSceneLayout, previewSafeAreaForViewport } = await import("./src/scene/sceneLayout");
+      const { createDefaultCrystalCameraState } = await import("./src/scene/crystalCamera");
+      const { computeCameraFitZoom } = await import("./src/scene/viewMath");
+
+      const scene = {
+        atoms: [{
+          element: "Si", fractionalPosition: [0, 0, 0], id: "Si-0", imageOffset: [0, 0, 0],
+          imageReasons: [], isPeriodicImage: false, position: [0, 0, 0], siteId: "Si-0",
+          siteIndex: 0, visibilityDependencies: [], visibilityDependencyGroups: [],
+        }],
+        bondAlgorithm: "crystal-nn",
+        bonds: [],
+        bondFamilies: [],
+        cell: { vectors: [[2, 0, 0], [0, 3, 0], [0, 0, 4]] },
+        connectivity: "ready",
+        polyhedra: [],
+        summary: {
+          atomCount: 1,
+          cell: { a: "2", alpha: "90", b: "3", beta: "90", c: "4", gamma: "90" },
+          formula: "Si",
+          symmetry: { available: false, crystalSystem: null, latticeSystem: null, pointGroup: null, pointGroupSchoenflies: null, spaceGroup: null, spaceGroupNumber: null },
+        },
+      };
+      const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
+      const layout = computeSceneLayout(scene);
+      const safeArea = { bottom: 0, left: 0, right: 0, top: 0 };
+      const fitZoom = computeCameraFitZoom(
+        layout.cameraFitBounds,
+        1000,
+        800,
+        previewSafeAreaForViewport(safeArea, 1000),
+      );
+      const store = createCameraInteractionStore();
+
+      function makeProps(commandId) {
+        return {
+          cameraCommand: { camera: defaultCamera, id: commandId, kind: "reset" },
+          cameraInteractionStore: store,
+          cameraPose: layout.cameraPose,
+          cellVectors: scene.cell.vectors,
+          dragSensitivity: 1,
+          interactionLocked: false,
+          interactionMode: "trackball",
+          layout,
+          mouseInertia: true,
+          reducedMotion: false,
+          safeArea,
+        };
+      }
+
+      const { rerender, unmount } = render(React.createElement(PreviewCameraController, makeProps(0)));
+
+      // 1. Simulate active wheel inertia, then trigger Reset View.
+      domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: 240, bubbles: true }));
+      act(() => frameCallback?.());
+      const scaleDuringInertia1 = store.getViewScaleSnapshot();
+
+      act(() => {
+        store.requestViewScale(1);
+        rerender(React.createElement(PreviewCameraController, makeProps(1)));
+      });
+      for (let i = 0; i < 10; i += 1) {
+        act(() => frameCallback?.());
+      }
+      const scaleAfterResetView = store.getViewScaleSnapshot();
+      const cameraScaleAfterResetView = camera.zoom / fitZoom;
+
+      // 2. Simulate active wheel inertia again, then trigger Reset All.
+      domElement.dispatchEvent(new WheelEvent("wheel", { deltaY: -240, bubbles: true }));
+      act(() => frameCallback?.());
+      const scaleDuringInertia2 = store.getViewScaleSnapshot();
+
+      act(() => {
+        store.requestViewScale(1);
+        rerender(React.createElement(PreviewCameraController, makeProps(2)));
+      });
+      for (let i = 0; i < 10; i += 1) {
+        act(() => frameCallback?.());
+      }
+      const scaleAfterResetAll = store.getViewScaleSnapshot();
+      const cameraScaleAfterResetAll = camera.zoom / fitZoom;
+
+      unmount();
+      console.log(JSON.stringify({
+        scaleDuringInertia1,
+        scaleAfterResetView,
+        cameraScaleAfterResetView,
+        scaleDuringInertia2,
+        scaleAfterResetAll,
+        cameraScaleAfterResetAll,
+      }));
+    `;
+    const proc = Bun.spawnSync(["bun", "-e", script], {
+      cwd: `${import.meta.dir}/..`,
+      stderr: "pipe",
+      stdout: "pipe",
+    });
+    if (proc.exitCode !== 0) {
+      throw new Error(proc.stderr.toString());
+    }
+    const parsed = JSON.parse(proc.stdout.toString().trim()) as {
+      scaleDuringInertia1: number;
+      scaleAfterResetView: number;
+      cameraScaleAfterResetView: number;
+      scaleDuringInertia2: number;
+      scaleAfterResetAll: number;
+      cameraScaleAfterResetAll: number;
+    };
+    expect(parsed.scaleDuringInertia1).not.toBeCloseTo(1, 2);
+    expect(parsed.scaleAfterResetView).toBeCloseTo(1, 10);
+    expect(parsed.cameraScaleAfterResetView).toBeCloseTo(1, 10);
+    expect(parsed.scaleDuringInertia2).not.toBeCloseTo(1, 2);
+    expect(parsed.scaleAfterResetAll).toBeCloseTo(1, 10);
+    expect(parsed.cameraScaleAfterResetAll).toBeCloseTo(1, 10);
+  });
 });
 
 function orthogonalScene(): SceneSpec {

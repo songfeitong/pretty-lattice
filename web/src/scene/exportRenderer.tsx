@@ -9,7 +9,7 @@ import { Component, type ReactNode, useEffect } from "react";
 import * as THREE from "three";
 import { OrthographicCamera, Quaternion, Vector3 } from "three";
 
-import type { SceneSpec } from "../api/scene";
+import type { AtomSpec, SceneSpec } from "../api/scene";
 import {
   assertExportCanvasSize,
   awaitDocumentFontsReady,
@@ -104,6 +104,7 @@ export interface RasterExportTextItem {
 export interface RenderStructureCanvasOptions {
   backgroundColor: string | null;
   cameraPose: CameraPoseSnapshot;
+  colorSourceAtoms?: readonly AtomSpec[];
   componentOpacity: ComponentOpacityState;
   height: number;
   lightStrength: number;
@@ -488,6 +489,7 @@ export async function disposeOffscreenExportRenderer(): Promise<void> {
 export async function renderStructureRasterCanvas({
   backgroundColor,
   cameraPose,
+  colorSourceAtoms,
   componentOpacity,
   height,
   lightStrength,
@@ -556,6 +558,7 @@ export async function renderStructureRasterCanvas({
         <ExportSceneContent
           backgroundColor={backgroundColor}
           cameraPose={cameraPose}
+          colorSourceAtoms={colorSourceAtoms}
           componentOpacity={componentOpacity}
           exportFramePlan={exportFramePlan}
           layout={layout}

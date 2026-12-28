@@ -53,7 +53,7 @@ export function useCameraControls({
   onCameraControlsInteractionActiveChange,
   onControlsChange,
   requestFrame,
-  resetCounter,
+  resetCounter = 0,
   viewportHeight,
   viewportWidth,
 }: {
@@ -72,11 +72,12 @@ export function useCameraControls({
   ) => void;
   onControlsChange: (camera: OrthographicCamera) => void;
   requestFrame: () => void;
-  resetCounter: number;
+  resetCounter?: number;
   viewportHeight: number;
   viewportWidth: number;
 }) {
   const controlsRef = useRef<CameraControls | null>(null);
+  const cleanupControlsRef = useRef<(() => void) | null>(null);
   const cameraControlsInteractionRef = useRef<CameraControlsInteractionState>({
     active: false,
     idleFrames: 0,
@@ -89,6 +90,10 @@ export function useCameraControls({
   );
   onCameraControlsInteractionActiveChangeRef.current =
     onCameraControlsInteractionActiveChange;
+  const onCancelAnimationRef = useRef(onCancelAnimation);
+  onCancelAnimationRef.current = onCancelAnimation;
+  const onControlsChangeRef = useRef(onControlsChange);
+  onControlsChangeRef.current = onControlsChange;
 
   const dragSensitivityRef = useRef(dragSensitivity);
   const effectiveMouseInertiaRef = useRef(effectiveMouseInertia);
@@ -98,6 +103,7 @@ export function useCameraControls({
   effectiveMouseInertiaRef.current = effectiveMouseInertia;
   fitZoomRef.current = fitZoom;
   interactionLockedRef.current = interactionLocked;
+  void effectiveSafeArea;
 
   const trackballDirectFlushPendingRef = useRef(false);
   const trackballInertiaPendingRef = useRef(false);
@@ -199,7 +205,22 @@ export function useCameraControls({
     controls.update();
   }, [clearTrackballPending]);
 
-  useEffect(() => {
+  const disposeControlsInstance = useCallback((notifyInteractionEnd = true) => {
+    if (!notifyInteractionEnd) {
+      const interaction = cameraControlsInteractionRef.current;
+      interaction.active = false;
+      interaction.idleFrames = 0;
+      interaction.waitingForIdle = false;
+    }
+
+    const cleanup = cleanupControlsRef.current;
+    cleanupControlsRef.current = null;
+    cleanup?.();
+  }, []);
+
+  const createControlsInstance = useCallback(() => {
+    disposeControlsInstance(true);
+
     const controls =
       interactionMode === "trackball"
         ? new TrackballControls(camera, domElement)
@@ -209,12 +230,17 @@ export function useCameraControls({
       if (isCameraDirectionControlsInteraction(controls)) {
         startCameraControlsInteraction();
       }
-      onCancelAnimation();
+      onCancelAnimationRef.current();
       requestFrame();
     }
     function handleControlsEnd() {
       requestCameraControlsInteractionFinish();
       requestFrame();
+    }
+    function handleControlsChange() {
+      if (camera instanceof OrthographicCamera) {
+        onControlsChangeRef.current(camera);
+      }
     }
 
     const activePointerIds = new Set<number>();
@@ -293,6 +319,7 @@ export function useCameraControls({
     resizeCameraControls(controls);
     controls.addEventListener("start", handleControlsStart);
     controls.addEventListener("end", handleControlsEnd);
+    controls.addEventListener("change", handleControlsChange);
     domElement.addEventListener("lostpointercapture", handleLostPointerCapture);
     domElement.addEventListener("pointercancel", handlePointerEnd);
     domElement.addEventListener("pointerdown", handlePointerDown);
@@ -303,9 +330,10 @@ export function useCameraControls({
     requestFrame();
     controlsRef.current = controls;
 
-    return () => {
+    cleanupControlsRef.current = () => {
       controls.removeEventListener("start", handleControlsStart);
       controls.removeEventListener("end", handleControlsEnd);
+      controls.removeEventListener("change", handleControlsChange);
       domElement.removeEventListener("lostpointercapture", handleLostPointerCapture);
       domElement.removeEventListener("pointercancel", handlePointerEnd);
       domElement.removeEventListener("pointerdown", handlePointerDown);
@@ -321,14 +349,35 @@ export function useCameraControls({
   }, [
     camera,
     clearTrackballPending,
+    disposeControlsInstance,
     domElement,
     finishCameraControlsInteraction,
     interactionMode,
-    onCancelAnimation,
     requestCameraControlsInteractionFinish,
     requestFrame,
-    resetCounter,
     startCameraControlsInteraction,
+  ]);
+
+  // Synchronously replace controls before applying reset poses so active
+  // Trackball inertia cannot run during layout-effect updates.
+  const resetControlsInstance = useCallback(
+    (beforeCreate?: () => void) => {
+      disposeControlsInstance(false);
+      beforeCreate?.();
+      createControlsInstance();
+    },
+    [createControlsInstance, disposeControlsInstance],
+  );
+
+  useEffect(() => {
+    createControlsInstance();
+    return () => {
+      disposeControlsInstance(true);
+    };
+  }, [
+    createControlsInstance,
+    disposeControlsInstance,
+    resetCounter,
     trackballInertiaKey,
   ]);
 
@@ -365,31 +414,6 @@ export function useCameraControls({
     resizeCameraControls(controlsRef.current);
     requestFrame();
   }, [requestFrame, viewportHeight, viewportWidth]);
-
-  useEffect(() => {
-    const controls = controlsRef.current;
-    if (!controls || !(camera instanceof OrthographicCamera)) {
-      return;
-    }
-    const orthographicCamera = camera;
-
-    function handleControlsChange() {
-      onControlsChange(orthographicCamera);
-    }
-
-    controls.addEventListener("change", handleControlsChange);
-    return () => controls.removeEventListener("change", handleControlsChange);
-  }, [
-    camera,
-    effectiveSafeArea,
-    fitZoom,
-    interactionMode,
-    onControlsChange,
-    resetCounter,
-    trackballInertiaKey,
-    viewportHeight,
-    viewportWidth,
-  ]);
 
   const updateControlsForFrame = useCallback((): boolean => {
     const controls = controlsRef.current;
@@ -431,6 +455,7 @@ export function useCameraControls({
     clearTrackballPending,
     controlsRef,
     hasPendingTrackballInertia,
+    resetControlsInstance,
     settleCameraControlsInteraction,
     syncTargetAndUpdate,
     updateControlsForFrame,

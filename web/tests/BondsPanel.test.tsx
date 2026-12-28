@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -15,8 +15,14 @@ import {
   setBondRelationVisible,
   type StyleState,
 } from "../src/model";
+import * as autoDistinctModule from "../src/model/colorSchemes/autoDistinct";
+import { MotionProvider } from "../src/motion/MotionProvider";
+import { MOTION_STORAGE_KEY } from "../src/motion/motionPreference";
 
 describe("BondsPanel", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+  });
   test("uses atom-style family controls and keeps hidden relations in recovery", async () => {
     const user = userEvent.setup();
     render(<BondsPanelHarness />);
@@ -165,13 +171,86 @@ describe("BondsPanel", () => {
     expect(model.resolveAtomColor(scene.atoms[1])).toBe("#123456");
     expect(model.resolveElementColor("Missing")).toBe("#808080");
   });
+
+  test("S3: does not recompute color overrides on unrelated bond edits in a conflict-free scene", async () => {
+    const user = userEvent.setup();
+    const autoDistinctSpy = spyOn(
+      autoDistinctModule,
+      "createAutoDistinctElementColorOverrides",
+    );
+
+    try {
+      render(<BondsPanelHarness selected={false} />);
+      // Initial mount computes once (NaCl has zero conflicts -> returns undefined -> memoized as null).
+      expect(autoDistinctSpy).toHaveBeenCalledTimes(1);
+
+      const radius = screen.getByRole("textbox", { name: "Na–Cl radius" });
+      await user.clear(radius);
+      await user.type(radius, "0.24{Enter}");
+      expect(radius.getAttribute("value")).toBe("0.24");
+
+      const opacity = screen.getByRole("textbox", { name: "Na–Cl opacity" });
+      await user.clear(opacity);
+      await user.type(opacity, "75{Enter}");
+      expect(opacity.getAttribute("value")).toBe("75");
+
+      // Unrelated radius and opacity edits must never re-run autoDistinct calculation.
+      expect(autoDistinctSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      autoDistinctSpy.mockRestore();
+    }
+  });
+
+  test("S4: clears SelectedBondWorkspace immediately under Reduced Motion without waiting for transitionend, and handles transitionCancel under full motion", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(MOTION_STORAGE_KEY, "reduce");
+
+    const { unmount } = render(
+      <MotionProvider>
+        <BondsPanelHarness selected />
+      </MotionProvider>,
+    );
+
+    expect(
+      document.querySelector('[data-slot="selected-bond-workspace"]'),
+    ).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Na:0–Cl:1 visibility" }));
+    // Under reduced motion, collapsed workspace clears immediately with no transitionend event.
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="selected-bond-workspace"]'),
+      ).toBeNull(),
+    );
+    unmount();
+
+    // Under full motion, transitionCancel on the container also cleans up the snapshot.
+    window.localStorage.setItem(MOTION_STORAGE_KEY, "full");
+    render(
+      <MotionProvider>
+        <BondsPanelHarness selected />
+      </MotionProvider>,
+    );
+    const workspace = document.querySelector<HTMLElement>(
+      '[data-slot="selected-bond-workspace"]',
+    );
+    expect(workspace).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Na:0–Cl:1 visibility" }));
+    await waitFor(() =>
+      expect(workspace?.getAttribute("aria-hidden")).toBe("true"),
+    );
+    fireEvent.transitionCancel(workspace!);
+    expect(
+      document.querySelector('[data-slot="selected-bond-workspace"]'),
+    ).toBeNull();
+  });
 });
 
 function BondsPanelHarness({ cutoffEditing = false, selected = true }: {
   cutoffEditing?: boolean;
   selected?: boolean;
 }) {
-  const scene = bondScene();
+  const [scene] = useState(bondScene);
   const [style, setStyle] = useState<StyleState>(createDefaultStyle());
   const [selectedBondId, setSelectedBondId] = useState<string | null>(
     selected ? "bond:one" : null,

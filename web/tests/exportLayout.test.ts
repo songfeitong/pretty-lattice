@@ -19,6 +19,7 @@ import {
   DEFAULT_STRUCTURE_LINE_WIDTH,
   EXPORT_RENDER_DIMENSION_MAX,
   baseColorSchemeForStyle,
+  createCustomColormapFromStyle,
   createDefaultComponentOpacity,
   createDefaultComponentVisibility,
   createDefaultExportSettings,
@@ -324,29 +325,36 @@ describe("combined export layout", () => {
       style.objectStyles,
     )!;
 
-    // StructureSceneObjects derives autoDistinct overrides from visibleScene.atoms.
-    const structureColorOverrides = elementColorOverridesForStyle(
-      visibleScene.atoms,
+    // Both preview/export structure objects and export legend derive autoDistinct
+    // overrides from full canonical scene.atoms so hiding an element never shifts
+    // remaining element colors.
+    const canonicalColorOverrides = elementColorOverridesForStyle(
+      fullScene.atoms,
       style,
     );
     const [renderedLiAtom] = createAtomRenderItems({
       atomOpacity: 100,
       atoms: visibleScene.atoms,
-      colorOverrides: structureColorOverrides,
+      colorOverrides: canonicalColorOverrides,
       colorScheme: baseColorSchemeForStyle(style),
       style,
     });
     expect(renderedLiAtom).toBeDefined();
 
-    // Unfiltered scene.atoms would have shifted Li to a different autoDistinct color.
-    const unfilteredOverrides = elementColorOverridesForStyle(
-      fullScene.atoms,
+    // Filtering atoms before autoDistinct would have shifted Li to a different color.
+    const filteredOverrides = elementColorOverridesForStyle(
+      visibleScene.atoms,
       style,
     );
-    expect(unfilteredOverrides?.Li).not.toBe(renderedLiAtom!.color);
+    expect(filteredOverrides?.Li).toBeUndefined();
+    expect(canonicalColorOverrides?.Li).toBe(renderedLiAtom!.color);
 
-    // Export legend helper matches structure atom color identically.
-    const legendEntries = deriveExportLegendEntries(visibleScene, style);
+    // Export legend helper includes only visible elements with canonical colors.
+    const legendEntries = deriveExportLegendEntries(
+      visibleScene,
+      style,
+      fullScene.atoms,
+    );
     expect(legendEntries).toEqual([
       { color: renderedLiAtom!.color, element: "Li" },
     ]);
@@ -399,6 +407,7 @@ describe("combined export layout", () => {
       callback(new Blob(["encoded"], { type: type ?? "image/png" }));
     });
 
+    let capturedColorSourceAtoms: readonly SceneSpec["atoms"][number][] | undefined;
     try {
       await renderCombinedExportRaster({
         cameraPose: createCameraPoseSnapshot(new Quaternion()),
@@ -411,11 +420,14 @@ describe("combined export layout", () => {
             height: 64,
             width: 64,
           }),
-          renderStructureCanvas: async () => ({
-            canvas: document.createElement("canvas"),
-            height: 300,
-            width: 400,
-          }),
+          renderStructureCanvas: async (options) => {
+            capturedColorSourceAtoms = options.colorSourceAtoms;
+            return {
+              canvas: document.createElement("canvas"),
+              height: 300,
+              width: 400,
+            };
+          },
         },
         scene: fullScene,
         settings: {
@@ -425,7 +437,7 @@ describe("combined export layout", () => {
           components: {
             crystalAxes: false,
             legend: true,
-            structure: false,
+            structure: true,
           },
           format: "png",
           height: 300,
@@ -439,11 +451,109 @@ describe("combined export layout", () => {
         visibleScene,
       });
 
+      expect(capturedColorSourceAtoms).toBe(fullScene.atoms);
       expect(drawnSwatchColors).toEqual([renderedLiAtom!.color]);
     } finally {
       getContextSpy.mockRestore();
       toBlobSpy.mockRestore();
     }
+  });
+
+  test("S2: hiding O and then editing C in an O/V/C/N vesta-soft structure preserves V color identically across preview, export, and legend", () => {
+    const fullScene = ovcnScene();
+    const baseStyle = {
+      ...createDefaultStyle(),
+      colorScheme: "vesta-soft" as const,
+      distinguishSimilarColors: true,
+    };
+
+    const initialOverrides = elementColorOverridesForStyle(fullScene.atoms, baseStyle);
+    const initialVColor = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms: fullScene.atoms,
+      colorOverrides: initialOverrides,
+      colorScheme: baseColorSchemeForStyle(baseStyle),
+      style: baseStyle,
+    }).find((item) => item.atom.element === "V")!.color;
+
+    // Hide O: visibleScene omits O, but canonical colorSourceAtoms keeps V unchanged.
+    const hiddenOStyle = {
+      ...baseStyle,
+      objectStyles: setElementOverrideProperty(
+        baseStyle.objectStyles,
+        "O",
+        "visible",
+        false,
+      ),
+    };
+    const visibility = createDefaultComponentVisibility(fullScene);
+    const visibleScene = visibleSceneForComponents(
+      fullScene,
+      visibility,
+      hiddenOStyle.objectStyles,
+    )!;
+    const hiddenOOverrides = elementColorOverridesForStyle(
+      fullScene.atoms,
+      hiddenOStyle,
+    );
+    const previewVColorAfterHideO = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms: visibleScene.atoms,
+      colorOverrides: hiddenOOverrides,
+      colorScheme: baseColorSchemeForStyle(hiddenOStyle),
+      style: hiddenOStyle,
+    }).find((item) => item.atom.element === "V")!.color;
+    const exportLegendAfterHideO = deriveExportLegendEntries(
+      visibleScene,
+      hiddenOStyle,
+      fullScene.atoms,
+    );
+
+    expect(previewVColorAfterHideO).toBe(initialVColor);
+    expect(exportLegendAfterHideO.map((entry) => entry.element)).toEqual([
+      "V",
+      "C",
+      "N",
+    ]);
+    expect(
+      exportLegendAfterHideO.find((entry) => entry.element === "V")?.color,
+    ).toBe(initialVColor);
+
+    // First-edit Custom colormap on C keeps V at the exact same color (no snap-back).
+    const customDraft = createCustomColormapFromStyle(fullScene.atoms, hiddenOStyle);
+    const editedCStyle = {
+      ...hiddenOStyle,
+      colorSchemeMode: "custom" as const,
+      colorScheme: customDraft.baseColorScheme,
+      customColormap: {
+        baseColorScheme: customDraft.baseColorScheme,
+        elements: { ...customDraft.elements, C: "#123456" },
+      },
+    };
+    const editedCOverrides = elementColorOverridesForStyle(
+      fullScene.atoms,
+      editedCStyle,
+    );
+    const previewVColorAfterEditC = createAtomRenderItems({
+      atomOpacity: 100,
+      atoms: visibleScene.atoms,
+      colorOverrides: editedCOverrides,
+      colorScheme: baseColorSchemeForStyle(editedCStyle),
+      style: editedCStyle,
+    }).find((item) => item.atom.element === "V")!.color;
+    const exportLegendAfterEditC = deriveExportLegendEntries(
+      visibleScene,
+      editedCStyle,
+      fullScene.atoms,
+    );
+
+    expect(previewVColorAfterEditC).toBe(initialVColor);
+    expect(
+      exportLegendAfterEditC.find((entry) => entry.element === "V")?.color,
+    ).toBe(initialVColor);
+    expect(
+      exportLegendAfterEditC.find((entry) => entry.element === "C")?.color,
+    ).toBe("#123456");
   });
 });
 
@@ -463,6 +573,28 @@ function liclScene(): SceneSpec {
     summary: {
       ...base.summary,
       formula: "LiCl",
+    },
+  };
+}
+
+function ovcnScene(): SceneSpec {
+  const base = twoElementScene();
+  const elements = ["O", "V", "C", "N"] as const;
+  return {
+    ...base,
+    atoms: elements.map((element, index) => ({
+      ...base.atoms[0]!,
+      element,
+      fractionalPosition: [index * 0.2, 0, 0] as [number, number, number],
+      id: `${element}-${index}`,
+      position: [index * 0.8, 0, 0] as [number, number, number],
+      siteId: `${element}-${index}`,
+      siteIndex: index,
+    })),
+    summary: {
+      ...base.summary,
+      atomCount: elements.length,
+      formula: "OVCN",
     },
   };
 }
