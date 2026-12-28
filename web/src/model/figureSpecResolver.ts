@@ -396,6 +396,7 @@ export function serializeFigureDocumentToSpec(
       format: figure.export.format,
       background: figure.export.background,
       supersampling: figure.export.supersampling,
+      legendLayout: figure.export.legendLayout,
       meshQuality: figure.export.meshQuality,
       combineComponents: figure.export.combineComponents,
       components: { ...figure.export.components },

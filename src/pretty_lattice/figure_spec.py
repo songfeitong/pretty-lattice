@@ -71,11 +71,11 @@ ExportSupersampling = Literal[1, 2, 4]
 MESH_QUALITIES: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 MeshQuality = Literal["low", "medium", "high", "xhigh"]
 
-ATOM_RADIUS_MODELS: tuple[str, ...] = ("atomic", "vdw", "custom")
-AtomRadiusModel = Literal["atomic", "vdw", "custom"]
+ATOM_RADIUS_MODELS: tuple[str, ...] = ("uniform", "atomic", "vdw", "ionic")
+AtomRadiusModel = Literal["uniform", "atomic", "vdw", "ionic"]
 
-BOND_COLOR_MODES: tuple[str, ...] = ("bicolor", "uniform")
-BondColorMode = Literal["bicolor", "uniform"]
+BOND_COLOR_MODES: tuple[str, ...] = ("bicolor", "unicolor")
+BondColorMode = Literal["bicolor", "unicolor"]
 
 UNIT_CELL_LINE_STYLES: tuple[str, ...] = ("solid", "dashed")
 UnitCellLineStyle = Literal["solid", "dashed"]
@@ -88,7 +88,7 @@ CameraBasis = Literal["direct", "reciprocal"]
 
 _HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
 _SHA256_PATTERN = r"^[0-9a-fA-F]{64}$"
-_NON_ZERO_VECTOR_EPSILON = 1e-12
+_NON_ZERO_VECTOR_EPSILON = 1e-10
 
 
 def _reject_bool_for_int(value: Any) -> Any:
@@ -119,7 +119,7 @@ def _validate_non_zero_vector3(value: tuple[float, float, float]) -> tuple[float
     x, y, z = value
     if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
         raise ValueError("Vector components must be finite numbers.")
-    if math.sqrt(x * x + y * y + z * z) <= _NON_ZERO_VECTOR_EPSILON:
+    if max(abs(x), abs(y), abs(z)) < _NON_ZERO_VECTOR_EPSILON:
         raise ValueError("Vector must be non-zero.")
     return value
 
@@ -418,18 +418,18 @@ class StructureLineWidthSpec(_StrictFigureModel):
         StrictFloat | None,
         Field(
             default=None,
-            ge=0.25,
-            le=4.0,
-            description="Unit-cell line width multiplier (0.25-4.0).",
+            ge=0.5,
+            le=5.0,
+            description="Unit-cell line width multiplier (0.5-5.0).",
         ),
     ] = None
-    polyhedronEdge: Annotated[
+    polyhedra: Annotated[
         StrictFloat | None,
         Field(
             default=None,
-            ge=0.25,
-            le=4.0,
-            description="Polyhedron edge line width multiplier (0.25-4.0).",
+            ge=0.5,
+            le=5.0,
+            description="Polyhedron edge line width multiplier (0.5-5.0).",
         ),
     ] = None
 
@@ -532,7 +532,7 @@ class FigureStyleSpec(_StrictFigureModel):
     ] = None
     atomRadius: Annotated[
         StrictFloat | None,
-        Field(default=None, ge=0.0, le=200.0, description="Global atom radius scale (0-200)."),
+        Field(default=None, ge=0.0, le=100.0, description="Global atom radius scale (0-100)."),
     ] = None
     bondThickness: Annotated[
         StrictFloat | None,
@@ -540,13 +540,13 @@ class FigureStyleSpec(_StrictFigureModel):
     ] = None
     bondColorMode: Annotated[
         BondColorMode | None,
-        Field(default=None, description="Bond coloring mode ('bicolor' or 'uniform')."),
+        Field(default=None, description="Bond coloring mode ('bicolor' or 'unicolor')."),
     ] = None
     bondUniformColor: Annotated[
         HexColor | None,
         Field(
             default=None,
-            description="Uniform bond color (#RRGGBB) used when bondColorMode is 'uniform'.",
+            description="Uniform bond color (#RRGGBB) used when bondColorMode is 'unicolor'.",
         ),
     ] = None
     fogEnabled: Annotated[
@@ -634,6 +634,7 @@ class FigureExportComponentsSpec(_StrictFigureModel):
 
 
 class FigureExportSpec(_StrictFigureModel):
+    legendLayout: Literal["horizontal", "vertical"] | None = None
     width: Annotated[
         StrictInt | None,
         Field(default=None, ge=64, le=6000, description="Export image width in pixels (64-6000)."),
@@ -818,7 +819,7 @@ def load_figure_spec(path: str | Path) -> FigureSpec:
     spec_path = Path(path)
     try:
         raw_text = spec_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise FigureSpecValidationError(
             f"Could not read FigureSpec file {spec_path}: {exc}",
             errors=[{"pointer": "/", "message": str(exc)}],

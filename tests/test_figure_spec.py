@@ -43,8 +43,8 @@ def test_python_catalogs_stay_synced_with_frontend_json() -> None:
     assert list(EXPORT_FORMATS) == ["png", "jpg", "pdf"]
     assert list(EXPORT_SUPERSAMPLING_VALUES) == [1, 2, 4]
     assert list(MESH_QUALITIES) == ["low", "medium", "high", "xhigh"]
-    assert list(ATOM_RADIUS_MODELS) == ["atomic", "vdw", "custom"]
-    assert list(BOND_COLOR_MODES) == ["bicolor", "uniform"]
+    assert list(ATOM_RADIUS_MODELS) == ["uniform", "atomic", "vdw", "ionic"]
+    assert list(BOND_COLOR_MODES) == ["bicolor", "unicolor"]
     assert list(UNIT_CELL_LINE_STYLES) == ["solid", "dashed"]
 
 
@@ -69,7 +69,7 @@ def test_parse_and_dump_sparse_spec_preserves_false_and_zero() -> None:
             "opacity": {"atoms": 100, "unitCell": 0, "bonds": 50, "polyhedra": 75},
             "showCrystalAxisLabels": False,
             "unitCellLineStyle": "dashed",
-            "structureLineWidth": {"unitCell": 0.25, "polyhedronEdge": 4.0},
+            "structureLineWidth": {"unitCell": 0.5, "polyhedra": 5.0},
         },
         "style": {
             "materialPreset": "modern-matte",
@@ -79,7 +79,7 @@ def test_parse_and_dump_sparse_spec_preserves_false_and_zero() -> None:
             "atomRadiusModel": "vdw",
             "atomRadius": 0,
             "bondThickness": 200,
-            "bondColorMode": "uniform",
+            "bondColorMode": "unicolor",
             "bondUniformColor": "#d2d2d2",
             "fogEnabled": False,
             "fogAffectsUnitCell": False,

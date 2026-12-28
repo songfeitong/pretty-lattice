@@ -508,6 +508,7 @@ describe("figureSpecResolver", () => {
         },
         format: "pdf",
         height: 1200,
+        legendLayout: "vertical",
         meshQuality: "xhigh",
         supersampling: 1,
         width: 1600,
