@@ -28,6 +28,11 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(result.frames[1].background).toBe(0x123abc);
   expect(result.frames[1].fog).toBe("123abc");
   expect(result.frames[1].children).toContain("LineSegments2");
+  expect(result.frames[1].passes).toEqual(expect.arrayContaining([
+    expect.objectContaining({ order: 0, depthTest: true, depthWrite: true, transparent: false }),
+    expect.objectContaining({ order: 1, depthTest: true, depthWrite: false, transparent: true }),
+    expect.objectContaining({ order: 2, depthTest: true, depthWrite: false, transparent: true, forceSinglePass: true }),
+  ]));
   expect(result.frames[4].fog).toBeNull();
   expect(result.png).toMatchObject({
     kind: "document", width: 301, height: 201, mimeType: "image/png",
@@ -39,7 +44,8 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(result.pdfDrawCount).toBe(1);
   const [text, x, y] = result.draws[0];
   expect(text).toBe("Geist");
-  expect(x).toBeCloseTo(150.5 + 0.35 * 281 / 3.3 + 2 - 2.417 * 14 / 2, 8);
+  const scale = (301 - 2 * (10 + 1)) / 3.3;
+  expect(x).toBeCloseTo(150.5 + 0.35 * scale + 2 - 2.417 * 14 / 2, 8);
   expect(y).toBe(103.5);
 
   const pdf = await PDFDocument.load(Buffer.from(result.pdf, "base64"));

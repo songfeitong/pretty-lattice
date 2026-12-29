@@ -97,3 +97,17 @@ test("matches shared Python/TS RenderDocument v1 conformance fixtures", async ()
     expect(() => validateRenderDocument(payload)).toThrow();
   }
 });
+
+test("limits distinct visible stroke styles across lines and mesh edges to 256", () => {
+  const doc = fixture({ lines: Array.from({ length: 256 }, (_, i) => ({ ...line, widthPx: i + 1 })) });
+  doc.lines.push({ ...line, color: "#ff0000" }, { ...line, widthPx: 257, opacity: 0.0001 });
+  doc.meshes = allPrimitives().meshes;
+  expect(validateRenderDocument(doc)).toBe(doc);
+  for (const patch of [{ widthPx: 257 }, { dash: { length: 1, gap: 2 } }, { opacity: 0.5 }]) {
+    doc.lines.push({ ...line, ...patch });
+    expect(() => validateRenderDocument(doc)).toThrow("distinct line styles is 256");
+    doc.lines.pop();
+  }
+  doc.meshes[0]!.edges!.widthPx = 257;
+  expect(() => validateRenderDocument(doc)).toThrow("/meshes/0/edges");
+});

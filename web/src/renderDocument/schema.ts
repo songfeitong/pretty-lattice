@@ -154,6 +154,16 @@ export type RenderDocument = ReturnType<typeof documentSchema>;
 export type DocumentMesh = RenderDocument["meshes"][number];
 export type DocumentLine = RenderDocument["lines"][number];
 export type DocumentLabel = RenderDocument["labels"][number];
+export type Stroke = NonNullable<DocumentMesh["edges"]> & { dash?: DocumentLine["dash"] };
+export const MAX_LINE_STYLE_BATCHES = 256;
+
+export function isVisible({ opacity }: { opacity: number }): boolean {
+  return opacity > 0.0001;
+}
+
+export function lineStyleKey({ widthPx, dash, opacity }: Stroke): string {
+  return [widthPx, dash?.length, dash?.gap, opacity < 1].join(":");
+}
 
 export function validateRenderDocument(value: unknown): RenderDocument {
   const doc = documentSchema(value, "");
@@ -176,10 +186,21 @@ export function validateRenderDocument(value: unknown): RenderDocument {
     });
   }
 
+  const styles = new Set<string>();
+  function checkStyle(stroke: Stroke, path: string) {
+    if (!isVisible(stroke)) return;
+    styles.add(lineStyleKey(stroke));
+    if (styles.size > MAX_LINE_STYLE_BATCHES) {
+      invalid(path, `maximum number of distinct line styles is ${MAX_LINE_STYLE_BATCHES}`);
+    }
+  }
+  doc.lines.forEach((line, index) => checkStyle(line, `/lines/${index}`));
+
   const ab = new Vector3();
   const ac = new Vector3();
   let count = 0;
-  doc.meshes.forEach(({ vertices, triangles }, index) => {
+  doc.meshes.forEach(({ vertices, triangles, edges }, index) => {
+    if (edges && triangles.length) checkStyle(edges, `/meshes/${index}/edges`);
     count += triangles.length;
     if (count > 500_000) invalid("/meshes", "total triangle budget exceeded");
     triangles.forEach(([a, b, c], i) => {

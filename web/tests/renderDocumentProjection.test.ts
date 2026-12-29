@@ -4,7 +4,7 @@ import {
   configureDocumentCamera, localPoint, prepareRenderDocument, projectPoint,
 } from "../src/renderDocument/projection";
 import type { Vec3 } from "../src/renderDocument/schema";
-import { fixture, label, line, paint, start } from "./renderDocumentFixture";
+import { allPrimitives, fixture, label, line, paint, start } from "./renderDocumentFixture";
 
 test("fit ignores labels and discarded alpha and has no implicit padding or zoom clamp", () => {
   const doc = fixture({
@@ -52,7 +52,7 @@ test("fixed projection of an oblique scene agrees with the actual camera at all 
 
 test("one zero span fits, both zero or no visible geometry fail, fixed permits empty geometry", () => {
   const doc = fixture({ spheres: [], lines: [line] });
-  expect(prepareRenderDocument(doc).projection.pixelsPerAngstrom).toBe(281 / 2);
+  expect(prepareRenderDocument(doc).projection.pixelsPerAngstrom).toBe(279 / 2);
   doc.lines = [{ ...line, end: [0, 0, 3] }];
   expect(() => prepareRenderDocument(doc)).toThrow("zero projected span");
   doc.lines = [{ ...line, opacity: 0 }];
@@ -70,7 +70,7 @@ test("local subtraction precedes float32 conversion at million-angstrom coordina
   expect(Math.fround(a[0])).toBe(Math.fround(b[0]));
   expect(Math.fround(localPoint(a, origin)[0])).toBeCloseTo(-0.01, 8);
   expect(Math.fround(localPoint(b, origin)[0])).toBeCloseTo(0.01, 8);
-  expect(projectPoint(projection, b)[0]).toBeCloseTo(291, 5);
+  expect(projectPoint(projection, b)[0]).toBeCloseTo(290, 5);
 });
 
 test("axial cylinders and arrows fit by radius but use their physical extent for fog", () => {
@@ -83,4 +83,42 @@ test("axial cylinders and arrows fit by radius but use their physical extent for
   expect(prepared.depthSpan).toBe(5);
   expect(prepared.origin).toEqual([0, 0, 2.5]);
   expect(prepared.projection.pixelsPerAngstrom).toBe(181 / 6);
+});
+
+test("only indexed vertices contribute to mesh framing and depth, including edges alone", () => {
+  const mesh = allPrimitives().meshes[0]!;
+  mesh.vertices = [start, [1, 0, 0], [0, 1, 0]];
+  mesh.triangles = [[0, 1, 2]];
+  const doc = fixture({ spheres: [], meshes: [mesh] });
+  for (const edgesOnly of [false, true]) {
+    mesh.opacity = edgesOnly ? 0 : 1;
+    mesh.edges = edgesOnly ? { ...paint, widthPx: 2 } : null;
+    const before = prepareRenderDocument(doc);
+    expect(before.projection.pixelsPerAngstrom).toBe(edgesOnly ? 179 : 181);
+    mesh.vertices.push([1e6, 0, 0], [0, 0, -1e6]);
+    const after = prepareRenderDocument(doc);
+    expect(after.projection).toEqual(before.projection);
+    expect(after.origin).toEqual(before.origin);
+    expect(after.depthSpan).toBe(0);
+    mesh.vertices.length = 3;
+  }
+});
+
+test("fit reserves half the widest visible stroke in output pixels and rejects impossible padding", () => {
+  const doc = fixture({
+    spheres: [], lines: [{ ...line, widthPx: 40 }, { ...line, widthPx: 200, opacity: 0.0001 }],
+  });
+  doc.export.supersampling = 4;
+  const { projection } = prepareRenderDocument(doc);
+  expect(projectPoint(projection, line.start)[0] - 20).toBe(10);
+  expect(projectPoint(projection, line.end)[0] + 20).toBe(291);
+
+  const mesh = allPrimitives().meshes[0]!;
+  mesh.edges = { ...paint, widthPx: 41 };
+  doc.meshes.push(mesh);
+  expect(prepareRenderDocument(doc).projection.pixelsPerAngstrom).toBe(239 / 2);
+  mesh.edges.widthPx = 182;
+  expect(() => prepareRenderDocument(doc)).toThrow("no drawable area");
+  doc.frame = { mode: "fixed", widthPx: 301, heightPx: 201, pixelsPerAngstrom: 12 };
+  expect(prepareRenderDocument(doc).projection.pixelsPerAngstrom).toBe(12);
 });
