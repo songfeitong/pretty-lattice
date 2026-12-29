@@ -7,10 +7,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
-from pretty_lattice.figure_spec import parse_figure_spec
+from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
 
 Backend = Literal["auto", "gpu", "software"]
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_RENDER_BYTES = 64 * 1024 * 1024
 MAX_RENDER_META_BYTES = 4 * 1024 * 1024
 
@@ -76,9 +76,8 @@ class RenderResult:
         if include_resolved_spec and meta.resolvedSpec is None:
             raise ValueError("Missing resolvedSpec.")
         if meta.resolvedSpec is not None:
-            if "version" not in meta.resolvedSpec:
-                raise ValueError("Missing resolvedSpec.version.")
-            parse_figure_spec(meta.resolvedSpec)
+            resolved = FigureSpec.model_validate(meta.resolvedSpec)
+            meta = meta.model_copy(update={"resolvedSpec": dump_figure_spec(resolved)})
         return cls(data, meta)
 
 
@@ -120,18 +119,10 @@ class WorkerRequest(_RenderMessage):
     spec: dict[str, Any]
     strict: bool
     zip_output: bool
-    fit: bool
     include_resolved_spec: bool
     timeout: float = Field(gt=0)
 
     def validate_input(self) -> None:
         if self.filename in (".", ".."):
             raise ValueError("Expected a structure basename.")
-        camera = self.spec.get("camera")
-        if isinstance(camera, dict) and "state" in camera and "roll" in camera:
-            # A roll override on an exact state travels separately to the TS resolver.
-            parse_figure_spec({"camera": {"roll": camera["roll"]}})
-            camera = {key: value for key, value in camera.items() if key != "roll"}
-            parse_figure_spec({**self.spec, "camera": camera})
-        else:
-            parse_figure_spec(self.spec)
+        FigureSpec.model_validate(self.spec)

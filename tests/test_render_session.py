@@ -41,7 +41,9 @@ WEBGL = dict(stage="render", message="GPU failed", code="webgl2-context-creation
 
 
 def make_job():
-    return RenderJob.create(file_name="a.cif", source_sha256="0" * 64, scene={}, spec={})
+    return RenderJob.create(
+        file_name="a.cif", source_sha256="0" * 64, scene={}, spec={"version": 1}
+    )
 
 
 @pytest.fixture
@@ -82,10 +84,9 @@ def test_cached_scene_wire_payload_matches_one_shot(builders):
     options = dict(
         file_name="a.cif",
         source_sha256=snapshot.source_sha256,
-        spec={"camera": {"view": [1, 1, 0]}},
+        spec={"version": 1, "camera": {"view": [1, 1, 0]}, "export": {"sizing": "fit"}},
         strict=True,
         zip_output=True,
-        fit_to_aspect=True,
         include_resolved_spec=True,
     )
     cached = RenderJob.create(scene=snapshot, **options)
@@ -296,7 +297,11 @@ def test_idle_exit_restarts_chrome_preserving_both_caches(chrome, builders):
     launches, ready = chrome
     parse, build = builders
     with ThreadPoolExecutor(1) as pool, RenderSession(timeout=5) as session:
-        for spec in ({}, {}, {"bonding": {"algorithm": "minimum-distance"}}):
+        for spec in (
+            {"version": 1},
+            {"version": 1},
+            {"version": 1, "bonding": {"algorithm": "minimum-distance"}},
+        ):
             future = pool.submit(session.render_bytes, b"data", filename="a.cif", spec=spec)
             assert ready.wait(3)
             job = session.next_job()

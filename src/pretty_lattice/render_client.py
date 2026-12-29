@@ -143,19 +143,14 @@ def _merge_render_spec(output: Path, base: FigureSpec | None, overrides: Mapping
         raise ValueError("Use a .png, .jpg, .jpeg, .pdf or .zip output path, or specify --format.")
 
     merged = merge_cli_overrides_into_spec(base, {**overrides, "export": export})
-    spec = dump_figure_spec(merged)
-    settings = spec["export"]
-    components = {"structure": True, **settings.get("components", {})}
-    count = sum(components.values())
-    if not count:
-        raise ValueError("Select at least one export component.")
-    if count > 1 and not settings.get("combineComponents", True) and suffix != "zip":
+    if (
+        merged.visible_component_count > 1
+        and merged.export is not None
+        and merged.export.composition == "separate"
+        and suffix != "zip"
+    ):
         raise ValueError("Separate components require -o *.zip or --combined.")
-    # Exact camera states encode orientation in both vectors. Only the TS resolver
-    # has the lattice basis needed to rotate the secondary vector for a new roll.
-    if "state" in spec.get("camera", {}) and "roll" in overrides.get("camera", {}):
-        spec["camera"]["roll"] = overrides["camera"]["roll"]
-    return spec
+    return dump_figure_spec(merged)
 
 
 def _validate_browser_options(backend: Backend, timeout: float) -> None:
@@ -193,7 +188,6 @@ def render_file(
     overrides: Mapping[str, Any],
     spec_path: Path | None = None,
     strict: bool = False,
-    fit: bool = False,
     write_spec: Path | None = None,
     browser: Path | None = None,
     backend: Backend = "auto",
@@ -210,7 +204,6 @@ def render_file(
         spec=spec,
         strict=strict,
         zip_output=output.suffix.lower() == ".zip",
-        fit=fit,
         include_resolved_spec=write_spec is not None,
         timeout=timeout,
     )

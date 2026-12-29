@@ -813,7 +813,7 @@ async def test_launch_session_endpoints_require_matching_token_and_disable_cachi
     cif_path = FIXTURE_DIR / "SrTiO3.cif"
     spec_path = tmp_path / "fig.json"
     spec_path.write_text(
-        json.dumps({"version": 1, "style": {"materialPreset": "metallic"}}),
+        json.dumps({"version": 1, "scene": {"material": "metallic"}}),
         encoding="utf-8",
     )
     session = create_launch_session(
@@ -858,7 +858,7 @@ async def test_launch_session_endpoints_require_matching_token_and_disable_cachi
     assert valid_meta.json() == {
         "fileName": "SrTiO3.cif",
         "sourceSha256": session.source_sha256,
-        "spec": {"version": 1, "style": {"materialPreset": "metallic"}},
+        "spec": {"version": 1, "scene": {"material": "metallic"}},
         "strict": True,
     }
 

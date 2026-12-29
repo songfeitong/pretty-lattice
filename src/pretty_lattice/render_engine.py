@@ -17,7 +17,14 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import uvicorn
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec, load_figure_spec
+from pretty_lattice.figure_spec import (
+    FigureSpec,
+    FigureSpecPatch,
+    load_figure_spec,
+    merge_figure_patches,
+    needs_connectivity_for_spec,
+    to_backend_bond_cutoffs,
+)
 from pretty_lattice.render_client import (
     _check_targets,
     _merge_render_spec,
@@ -225,22 +232,12 @@ def _scene_options(spec: dict) -> SceneBuildOptions:
     from pretty_lattice.structures.scene_builder import SceneBuildOptions
     from pretty_lattice.structures.schema import parse_bond_cutoff_overrides
 
-    bonding = spec.get("bonding", {})
-    cutoffs = parse_bond_cutoff_overrides(json.dumps(bonding.get("cutoffs", {})))
-    visibility = spec.get("display", {}).get("visibility", {})
-    style = spec.get("style", {})
-    # Keep in sync with launchUploadOptionsForSpec in useLaunchSession.ts.
-    needs_connectivity = (
-        bonding.get("algorithm")
-        or cutoffs
-        or any(visibility.get(key) for key in ("bonds", "polyhedra", "oneHopBondedAtoms"))
-        or style.get("bondFamilies")
-        or style.get("bonds")
-    )
     return SceneBuildOptions(
-        bond_algorithm=bonding.get("algorithm"),
-        bond_cutoff_overrides=cutoffs,
-        connectivity="always" if needs_connectivity else "auto",
+        bond_algorithm=spec.get("bonding", {}).get("algorithm"),
+        bond_cutoff_overrides=parse_bond_cutoff_overrides(
+            json.dumps(to_backend_bond_cutoffs(spec))
+        ),
+        connectivity="always" if needs_connectivity_for_spec(spec) else "auto",
     )
 
 
@@ -251,7 +248,6 @@ def render_file(
     overrides: Mapping[str, Any],
     spec_path: Path | None = None,
     strict: bool = False,
-    fit: bool = False,
     write_spec: Path | None = None,
     browser: Path | None = None,
     backend: Backend = "auto",
@@ -275,7 +271,6 @@ def render_file(
         spec=spec,
         strict=strict,
         zip_output=output.suffix.lower() == ".zip",
-        fit_to_aspect=fit,
         include_resolved_spec=write_spec is not None,
     )
     result, selected = run_browser(job, executable, backend, timeout, verbose)
@@ -300,17 +295,16 @@ class _BatchModel(BaseModel):
 class BatchRenderDefaults(_BatchModel):
     spec: _ManifestPath | None = None
     strict: bool = False
-    fit: bool = False
+    overrides: FigureSpecPatch = Field(default_factory=FigureSpecPatch)
 
 
 class BatchRenderJob(_BatchModel):
     file: _ManifestPath
     output: _ManifestPath
     spec: _ManifestPath | None = None
-    overrides: FigureSpec = Field(default_factory=FigureSpec)
+    overrides: FigureSpecPatch = Field(default_factory=FigureSpecPatch)
     writeSpec: _ManifestPath | None = None
     strict: bool | None = None
-    fit: bool | None = None
 
 
 class BatchRenderManifest(_BatchModel):
@@ -333,7 +327,6 @@ class _BatchPlan:
     write_spec: Path | None
     spec: dict
     strict: bool
-    fit: bool
 
 
 def _path_identity(path: Path) -> tuple[int, int] | str:
@@ -369,7 +362,8 @@ def _plan_batch(path: Path) -> list[_BatchPlan]:
             base = specs[spec_path]
         output = root / job.output
         try:
-            spec = _merge_render_spec(output, base, dump_figure_spec(job.overrides))
+            overrides = merge_figure_patches(defaults.overrides, job.overrides)
+            spec = _merge_render_spec(output, base, overrides)
         except ValueError as exc:
             raise ValueError(f"Batch job {index}: {exc}") from exc
         plans.append(
@@ -379,7 +373,6 @@ def _plan_batch(path: Path) -> list[_BatchPlan]:
                 write_spec=root / job.writeSpec if job.writeSpec else None,
                 spec=spec,
                 strict=defaults.strict if job.strict is None else job.strict,
-                fit=defaults.fit if job.fit is None else job.fit,
             )
         )
 
@@ -425,7 +418,6 @@ def render_batch(
                     spec=plan.spec,
                     strict=plan.strict,
                     zip_output=plan.output.suffix.lower() == ".zip",
-                    fit=plan.fit,
                     include_resolved_spec=plan.write_spec is not None,
                 )
                 results.append(_publish_figure(figure, plan.output, plan.write_spec, job_start))

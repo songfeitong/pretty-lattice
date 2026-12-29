@@ -388,6 +388,12 @@ def _vector_option(value: str) -> list[float]:
     return vector
 
 
+def _explicit_choice(flag: bool | None, enabled: str, disabled: str) -> str | None:
+    if flag is None:
+        return None
+    return enabled if flag else disabled
+
+
 def _explicit(**values: object) -> dict:
     return {key: value for key, value in values.items() if value is not None and value != {}}
 
@@ -411,7 +417,7 @@ def render(
     plane: Annotated[str | None, typer.Option(help="Reciprocal plane normal h,k,l.")] = None,
     standard: Annotated[bool, typer.Option("--standard", help="Naumann standard view.")] = False,
     roll: Annotated[float | None, typer.Option(help="Camera roll in degrees.")] = None,
-    preset: Annotated[str | None, typer.Option(help="Material preset.")] = None,
+    material: Annotated[str | None, typer.Option(help="Material preset.")] = None,
     color_scheme: Annotated[str | None, typer.Option(help="Element color scheme.")] = None,
     algorithm: Annotated[
         str | None, typer.Option(help="crystal-nn, minimum-distance or cut-off-dict.")
@@ -421,12 +427,14 @@ def render(
     ] = None,
     width: Annotated[int | None, typer.Option(min=64, max=6000)] = None,
     height: Annotated[int | None, typer.Option(min=64, max=6000)] = None,
-    fit: Annotated[bool, typer.Option("--fit", help="Fit the projected aspect ratio.")] = False,
+    fit: Annotated[
+        bool | None, typer.Option("--fit/--no-fit", help="Fit the projected aspect ratio.")
+    ] = None,
     output_format: Annotated[
         str | None, typer.Option("--format", help="png, jpg or pdf. Defaults to output extension.")
     ] = None,
     supersampling: Annotated[int | None, typer.Option(help="1, 2 or 4.")] = None,
-    quality: Annotated[str | None, typer.Option(help="low, medium, high or xhigh.")] = None,
+    mesh_quality: Annotated[str | None, typer.Option(help="low, medium, high or xhigh.")] = None,
     combined: Annotated[bool | None, typer.Option("--combined/--no-combined")] = None,
     legend: Annotated[bool | None, typer.Option("--legend/--no-legend")] = None,
     axes: Annotated[bool | None, typer.Option("--axes/--no-axes")] = None,
@@ -482,24 +490,25 @@ def render(
                         view=_vector_option(view) if view is not None else None,
                         plane=_vector_option(plane) if plane is not None else None,
                         standard=standard or None,
-                        roll=roll,
+                        rollDegrees=roll,
                     ),
                     bonding=_explicit(algorithm=algorithm),
-                    display=_explicit(
-                        visibility=_explicit(polyhedra=polyhedra, bonds=bonds, unitCell=unit_cell),
-                    ),
-                    style=_explicit(
-                        materialPreset=preset, colorScheme=color_scheme, fogEnabled=fog
-                    ),
+                    atoms=_explicit(colorScheme=color_scheme),
+                    bonds=_explicit(visible=bonds),
+                    polyhedra=_explicit(visible=polyhedra),
+                    unitCell=_explicit(visible=unit_cell),
+                    scene=_explicit(material=material, fog=_explicit(enabled=fog)),
+                    legend=_explicit(visible=legend),
+                    axes=_explicit(visible=axes),
                     export=_explicit(
-                        width=width,
-                        height=height,
+                        widthPx=width,
+                        heightPx=height,
+                        sizing=_explicit_choice(fit, "fit", "fixed"),
                         format=output_format,
                         background=background,
                         supersampling=supersampling,
-                        meshQuality=quality,
-                        combineComponents=combined,
-                        components=_explicit(legend=legend, crystalAxes=axes),
+                        meshQuality=mesh_quality,
+                        composition=_explicit_choice(combined, "combined", "separate"),
                     ),
                 )
                 if no_daemon:
@@ -512,7 +521,6 @@ def render(
                     overrides=overrides,
                     spec_path=spec,
                     strict=strict,
-                    fit=fit,
                     write_spec=write_spec,
                     browser=browser,
                     backend=backend,

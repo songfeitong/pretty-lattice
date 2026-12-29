@@ -31,7 +31,7 @@ def make_job(fmt="png", **options):
         file_name="sample.cif",
         source_sha256="a" * 64,
         scene={"atoms": []},
-        spec={"export": {"format": "png" if fmt == "zip" else fmt}},
+        spec={"version": 1, "export": {"sizing": "fit", "format": "png" if fmt == "zip" else fmt}},
         zip_output=fmt == "zip",
         **options,
     )
@@ -68,7 +68,7 @@ async def client_for(job=None):
 async def test_render_routes_are_ephemeral_and_authenticated(monkeypatch):
     app = create_app(prewarm_structure_stack=False)
     assert not hasattr(app.state, "render_job")
-    job = make_job(strict=True, fit_to_aspect=True, include_resolved_spec=True)
+    job = make_job(strict=True, include_resolved_spec=True)
     monkeypatch.setattr("pretty_lattice.server.app.start_structure_preview_prewarm", pytest.fail)
     async with client_for() as gui, client_for(job) as client:
         for method, url in (("GET", URL), ("POST", URL + "/result"), ("POST", URL + "/error")):
@@ -83,10 +83,9 @@ async def test_render_routes_are_ephemeral_and_authenticated(monkeypatch):
             "fileName": "sample.cif",
             "sourceSha256": "a" * 64,
             "scene": {"atoms": []},
-            "spec": {"export": {"format": "png"}},
+            "spec": {"version": 1, "export": {"sizing": "fit", "format": "png"}},
             "outputKind": "single",
             "strict": True,
-            "fitToAspect": True,
             "includeResolvedSpec": True,
         }
 
@@ -141,6 +140,8 @@ async def test_malformed_uploads_and_limits_do_not_consume_job(monkeypatch):
             b"[]",
             b"{}",
             make_meta(),
+            make_meta(resolvedSpec={}),
+            make_meta(resolvedSpec={"version": 1, "camera": {"standard": True}}),
             make_meta(resolvedSpec={"version": 2}),
             make_meta(resolvedSpec={"version": 1}, width=True),
             make_meta(resolvedSpec={"version": 1}, warnings=["bad"]),
@@ -335,13 +336,16 @@ def test_atomic_write_cleans_partial_file(monkeypatch, tmp_path):
     "spec,expected",
     [
         ({}, "auto"),
-        ({"display": {"visibility": {"bonds": False}}}, "auto"),
-        ({"display": {"visibility": {"bonds": True}}}, "always"),
-        ({"display": {"visibility": {"polyhedra": True}}}, "always"),
-        ({"display": {"visibility": {"oneHopBondedAtoms": True}}}, "always"),
+        ({"bonds": {"visible": False}}, "auto"),
+        ({"bonds": {"opacity": 0.3, "families": {}, "relations": {}}}, "auto"),
+        ({"structure": {"periodicImages": {"boundary": True}}}, "auto"),
+        ({"bonds": {"visible": True}}, "always"),
+        ({"polyhedra": {"visible": True}}, "always"),
+        ({"structure": {"periodicImages": {"bondedNeighbors": True}}}, "always"),
         ({"bonding": {"algorithm": "minimum-distance"}}, "always"),
-        ({"bonding": {"cutoffs": {"Ti|O": {"min": 0, "max": 2}}}}, "always"),
-        ({"style": {"bondFamilies": {"Ti|O": {"opacity": 50}}}}, "always"),
+        ({"bonding": {"cutoffs": {"O|Ti": {"minAngstrom": 0, "maxAngstrom": 2}}}}, "always"),
+        ({"bonds": {"families": {"O|Ti": {"opacity": 0.5}}}}, "always"),
+        ({"bonds": {"relations": {"id": {"visible": False}}}}, "always"),
     ],
 )
 def test_large_scene_connectivity_matches_gui(monkeypatch, spec, expected):
@@ -353,7 +357,9 @@ def test_large_scene_connectivity_matches_gui(monkeypatch, spec, expected):
     def build(structure, *, options):
         assert len(structure) == 1024
         assert options.connectivity == expected
-        assert options.bond_cutoff_overrides == spec.get("bonding", {}).get("cutoffs", {})
+        assert options.bond_cutoff_overrides == (
+            {"O|Ti": {"min": 0, "max": 2}} if "cutoffs" in spec.get("bonding", {}) else {}
+        )
         assert options.bond_algorithm == spec.get("bonding", {}).get("algorithm")
         return {}
 
@@ -374,19 +380,18 @@ def test_browser_escalation_targets_group_after_leader_exits(monkeypatch):
     assert signals == [(2345, signal.SIGTERM), (2345, 0), (2345, signal.SIGKILL)]
 
 
-def test_spec_roll_override_reaches_lattice_aware_resolver(tmp_path):
-    base = tmp_path / "spec.json"
-    state = {
-        "direct": [1, 1, 0],
-        "reciprocal": [-0.5, 0.5, 1],
-        "primary": "outward",
-        "secondary": "right",
-        "rollDegrees": 0,
+def test_separate_output_only_needs_zip_for_multiple_visible_components(tmp_path):
+    patch = {
+        "structure": {"visible": False},
+        "legend": {"visible": True},
+        "export": {"composition": "separate"},
     }
-    base.write_text(json.dumps({"camera": {"state": state}}))
-    merged = engine._render_spec(tmp_path / "figure.png", base, {"camera": {"roll": 45}})
-    assert merged["camera"]["roll"] == 45
-    assert merged["camera"]["state"]["direct"] == state["direct"]
+    output = tmp_path / "figure.png"
+    assert client._merge_render_spec(output, None, patch)["legend"]["visible"]
+    patch["axes"] = {"visible": True}
+    with pytest.raises(ValueError, match="zip"):
+        client._merge_render_spec(output, None, patch)
+    assert client._merge_render_spec(output.with_suffix(".zip"), None, patch)["axes"]["visible"]
 
 
 @pytest.mark.parametrize(
@@ -398,9 +403,10 @@ def test_spec_roll_override_reaches_lattice_aware_resolver(tmp_path):
         {"version": 2},
         {"unknown": 1},
         {"defaults": {"strict": "false"}},
-        {"defaults": {"fit": None}},
+        {"defaults": {"fit": True}},
+        {"defaults": {"overrides": None}},
         {"defaults": {"output": "out.png"}},
-        {"jobs": [{"file": "a", "output": "b", "fit": 1}]},
+        {"jobs": [{"file": "a", "output": "b", "fit": False}]},
         {"jobs": [{"file": "a", "output": "b", "overrides": {"export": None}}]},
     ],
 )
@@ -417,7 +423,7 @@ def test_strict_batch_manifest(invalid):
         ({"file": "empty.cif"}, "empty"),
         ({"spec": "broken.json"}, "Invalid JSON"),
         ({"overrides": {"camera": {"view": [0, 0, 0]}}}, "non-zero"),
-        ({"overrides": {"style": {"typo": 1}}}, "typo"),
+        ({"overrides": {"scene": {"typo": 1}}}, "typo"),
         ({"overrides": {"export": {"format": "jpg"}}}, "conflicts"),
         ({"output": "no-dir/b.png"}, "Invalid output"),
         ({"output": "./a.png"}, "Duplicate"),
@@ -438,7 +444,7 @@ def test_batch_preflight_checks_all_jobs_before_session(tmp_path, monkeypatch, s
     (tmp_path / "a.cif").write_bytes(b"structure")
     (tmp_path / "empty.cif").touch()
     (tmp_path / "broken.json").write_text("{")
-    (tmp_path / "shared.json").write_text("{}")
+    (tmp_path / "shared.json").write_text('{"version":1}')
     (tmp_path / "hardlink").hardlink_to(tmp_path / "a.cif")
     if second.get("output") == "alias/a.png":
         try:
@@ -446,7 +452,7 @@ def test_batch_preflight_checks_all_jobs_before_session(tmp_path, monkeypatch, s
         except OSError as exc:
             pytest.skip(f"Cannot create a directory symlink: {exc}")
     (tmp_path / "a.png").write_bytes(b"original")
-    (tmp_path / "a.json").write_text("{}")
+    (tmp_path / "a.json").write_text('{"version":1}')
     path = tmp_path / "manifest.json"
     jobs = [
         {"file": "a.cif", "output": "a.png", "writeSpec": "a.json"},
@@ -456,7 +462,7 @@ def test_batch_preflight_checks_all_jobs_before_session(tmp_path, monkeypatch, s
     with pytest.raises(ValueError, match=expected):
         engine.render_batch(path)
     assert (tmp_path / "a.png").read_bytes() == b"original"
-    assert (tmp_path / "a.json").read_text() == "{}"
+    assert (tmp_path / "a.json").read_text() == '{"version":1}'
 
 
 def test_batch_runtime_failure_keeps_published_files_and_closes_session(tmp_path, monkeypatch):
@@ -480,3 +486,14 @@ def test_batch_runtime_failure_keeps_published_files_and_closes_session(tmp_path
     assert (tmp_path / "0.png").read_bytes() == PNG
     assert (tmp_path / "1.png").read_text() == "original"
     assert not (tmp_path / "2.png").exists()
+
+
+def test_canonical_cutoff_controls_structure_ordered_bond_family(tmp_path):
+    session = create_launch_session(Path(__file__).parent / "fixtures/structures/SrTiO3.cif")
+    for maximum, present in [(1.5, False), (2.3, True)]:
+        patch = {"bonding": {"cutoffs": {"Ti|O": {"minAngstrom": 0, "maxAngstrom": maximum}}}}
+        spec = client._merge_render_spec(tmp_path / "figure.png", None, patch)
+        assert list(spec["bonding"]["cutoffs"]) == ["O|Ti"]
+        scene = engine._build_scene(session, spec)
+        family = next(item for item in scene["bondFamilies"] if item["key"] == "Ti|O")
+        assert (family["maxLength"] is not None) == present

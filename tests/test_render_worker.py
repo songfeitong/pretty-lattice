@@ -24,6 +24,7 @@ from pretty_lattice.render_protocol import (
     FRAME_HEADER,
     MAX_ENVELOPE_BYTES,
     OUTPUT_TYPES,
+    PROTOCOL_VERSION,
     RenderedFigure,
     RenderMeta,
     RenderResult,
@@ -49,9 +50,8 @@ META = dict(
 )
 OPTIONS = dict(
     filename="a.cif",
-    spec={"export": {"format": "png"}},
+    spec={"version": 1, "export": {"format": "png"}},
     strict=False,
-    fit=False,
     zip_output=False,
     include_resolved_spec=False,
     timeout=15.0,
@@ -147,7 +147,14 @@ def test_generation_cleanup_cannot_remove_successor():
     path = runtime.runtime_dir() / "key.json"
     path.write_text(
         json.dumps(
-            dict(version=1, fingerprint="key", pid=1, port=2, generation="new", cliToken="token")
+            dict(
+                version=PROTOCOL_VERSION,
+                fingerprint="key",
+                pid=1,
+                port=2,
+                generation="new",
+                cliToken="token",
+            )
         )
     )
     runtime.remove_state(path, "old")
@@ -207,7 +214,10 @@ async def test_control_auth_paths_and_size():
             message(filename="../file"),
             message(filename=r"C:\file"),
             message(filename=".."),
-            message(spec={"unknown": 1}),
+            message(spec={"version": 1, "unknown": 1}),
+            message(spec={}),
+            message(spec={"version": 1, "camera": {"state": {}, "roll": 0}}),
+            message(fit=False),
             message(timeout=0),
             message(strict=1),
         ):
@@ -321,7 +331,7 @@ def test_client_files_and_transport(tmp_path, monkeypatch):
         tmp_path / name for name in ("a.cif", "in.json", "out.png", "out.json")
     ]
     source.write_bytes(b"structure")
-    base.write_text('{"camera":{"view":[1,1,1]}}')
+    base.write_text('{"version":1,"camera":{"view":[1,1,1]},"export":{"sizing":"fit"}}')
     output.write_bytes(b"previous")
     recipe.write_bytes(b"previous")
     monkeypatch.setattr(client, "ensure_worker", lambda *args: {"pid": 123})
@@ -334,8 +344,10 @@ def test_client_files_and_transport(tmp_path, monkeypatch):
         assert data == b"structure" and str(tmp_path) not in raw.decode()
         options = json.loads(raw)
         assert options["filename"] == source.name
+        assert "fit" not in options
+        assert options["spec"]["export"]["sizing"] == "fixed"
         assert options["include_resolved_spec"] and options["strict"]
-        assert options["spec"]["camera"] == {"view": [1, 1, 1], "roll": 30}
+        assert options["spec"]["camera"] == {"view": [1, 1, 1], "rollDegrees": 30}
         return response
 
     monkeypatch.setattr(client, "request", exchange)
@@ -351,6 +363,7 @@ def test_client_files_and_transport(tmp_path, monkeypatch):
         "--write-spec",
         str(recipe),
         "--strict",
+        "--no-fit",
         "--roll",
         "30",
         "--json",

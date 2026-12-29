@@ -113,7 +113,6 @@ class RenderSession:
         spec: dict,
         strict: bool = False,
         zip_output: bool = False,
-        fit: bool = False,
         include_resolved_spec: bool = False,
         cancelled: threading.Event | None = None,
     ) -> RenderedFigure:
@@ -132,7 +131,6 @@ class RenderSession:
                 spec=spec,
                 strict=strict,
                 zip_output=zip_output,
-                fit_to_aspect=fit,
                 include_resolved_spec=include_resolved_spec,
                 cancelled=cancelled,
             )

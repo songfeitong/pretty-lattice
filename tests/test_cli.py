@@ -639,7 +639,7 @@ def test_cli_preload_gui_creates_launch_session_and_hash_url(
 
     spec_path = tmp_path / "fig.json"
     spec_path.write_text(
-        json.dumps({"version": 1, "style": {"materialPreset": "glossy"}}),
+        json.dumps({"version": 1, "scene": {"material": "glossy"}}),
         encoding="utf-8",
     )
 
@@ -668,7 +668,7 @@ def test_cli_preload_gui_creates_launch_session_and_hash_url(
     assert len(served_apps) == 1
     session = served_apps[0].state.launch_session  # type: ignore[attr-defined]
     assert session.file_name == "SrTiO3.cif"
-    assert session.spec_dict == {"version": 1, "style": {"materialPreset": "glossy"}}
+    assert session.spec_dict == {"version": 1, "scene": {"material": "glossy"}}
     assert session.strict is True
     expected_url = f"http://localhost:8765/#launch={session.token}"
     assert expected_url in result.output
@@ -689,7 +689,7 @@ def test_cli_preload_gui_fails_before_binding_when_spec_invalid(
     monkeypatch.setattr(launcher, "bind_listening_socket", fail_if_called)
     bad_spec = tmp_path / "bad.json"
     bad_spec.write_text(
-        json.dumps({"style": {"materialPreset": "ceramic"}}),
+        json.dumps({"version": 1, "scene": {"material": "ceramic"}}),
         encoding="utf-8",
     )
 
@@ -700,7 +700,7 @@ def test_cli_preload_gui_fails_before_binding_when_spec_invalid(
 
     assert result.exit_code == 1
     assert bind_called is False
-    assert "/style/materialPreset" in result.output
+    assert "/scene/material" in result.output
 
 
 def test_cli_schema_command_emits_valid_json_and_defers_heavy_imports() -> None:
@@ -708,6 +708,7 @@ def test_cli_schema_command_emits_valid_json_and_defers_heavy_imports() -> None:
     assert result.exit_code == 0
     schema = json.loads(result.output)
     assert schema["title"] == "Pretty Lattice FigureSpec v1"
+    assert schema["required"] == ["version"]
     assert "$defs" in schema
 
     proc = subprocess.run(
@@ -778,15 +779,17 @@ def render_calls(monkeypatch):
             "width": size,
             "height": size,
             "webglRenderer": "test renderer",
-            "warnings": [{"path": "style", "message": "test warning", "code": "test"}],
+            "warnings": [{"path": "/scene/material", "message": "test warning", "code": "test"}],
         }
         if payload["includeResolvedSpec"]:
             meta["resolvedSpec"] = {
                 "version": 1,
                 "source": {"sha256": payload["sourceSha256"]},
-                "display": {"structureLineWidth": {"polyhedra": 1, "unitCell": 1}},
-                "style": {"atomRadiusModel": "uniform", "bondColorMode": "unicolor"},
-                "export": {"legendLayout": "vertical"},
+                "polyhedra": {"edgeWidthScale": 1},
+                "unitCell": {"lineWidthScale": 1},
+                "atoms": {"radiusModel": "uniform"},
+                "bonds": {"color": "#AAAAAA"},
+                "legend": {"layout": "vertical"},
             }
         return job.validate_result(magic, mime, json.dumps(meta).encode()), "software"
 
@@ -801,9 +804,11 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
     base.write_text(
         json.dumps(
             {
-                "camera": {"standard": True},
-                "style": {"fogEnabled": True},
-                "export": {"format": "jpg", "components": {"legend": True}},
+                "version": 1,
+                "camera": {"plane": [0, 0, 1], "up": [0, 1, 0]},
+                "scene": {"fog": {"enabled": True}},
+                "legend": {"visible": True},
+                "export": {"format": "jpg"},
             }
         )
     )
@@ -824,13 +829,13 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
             "-1, 1,0",
             "--roll",
             "0",
-            "--preset",
+            "--material",
             "glossy",
             "--color-scheme",
             "jmol",
             "--algorithm",
             "minimum-distance",
-            "--bg",
+            "--background",
             "transparent",
             "--width",
             "420",
@@ -839,7 +844,7 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
             "--fit",
             "--supersampling",
             "1",
-            "--quality",
+            "--mesh-quality",
             "xhigh",
             "--combined",
             "--no-legend",
@@ -872,26 +877,33 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
         "backend": "software",
         "webglRenderer": "test renderer",
         "writtenSpec": str(written),
-        "warnings": [{"path": "style", "message": "test warning", "code": "test"}],
+        "warnings": [{"path": "/scene/material", "message": "test warning", "code": "test"}],
     }
     [(payload, browser, backend, timeout, verbose)] = render_calls
     assert (browser, backend, timeout, verbose) == (Path("/custom/chrome"), "software", 4.5, True)
-    assert payload["strict"] and payload["fitToAspect"] and payload["includeResolvedSpec"]
+    assert payload["strict"] and payload["includeResolvedSpec"]
+    assert "fitToAspect" not in payload
     assert payload["scene"]["bondAlgorithm"] == "minimum-distance"
     assert payload["spec"] == {
-        "camera": {"view": [-1, 1, 0], "roll": 0},
+        "version": 1,
+        "camera": {"view": [-1, 1, 0], "rollDegrees": 0},
         "bonding": {"algorithm": "minimum-distance"},
-        "display": {"visibility": {"polyhedra": True, "bonds": False, "unitCell": False}},
-        "style": {"fogEnabled": False, "colorScheme": "jmol", "materialPreset": "glossy"},
+        "polyhedra": {"visible": True},
+        "bonds": {"visible": False},
+        "unitCell": {"visible": False},
+        "atoms": {"colorScheme": "jmol"},
+        "scene": {"fog": {"enabled": False}, "material": "glossy"},
+        "legend": {"visible": False},
+        "axes": {"visible": True},
         "export": {
-            "width": 420,
-            "height": 300,
+            "widthPx": 420,
+            "heightPx": 300,
+            "sizing": "fit",
             "format": "png",
             "background": "transparent",
             "supersampling": 1,
             "meshQuality": "xhigh",
-            "combineComponents": True,
-            "components": {"legend": False, "crystalAxes": True},
+            "composition": "combined",
         },
     }
     assert output.read_bytes() == b"\x89PNG\r\n\x1a\n"
@@ -917,7 +929,7 @@ def test_render_cli_flags_json_and_gui_spec_reload(tmp_path, render_calls, monke
 )
 def test_render_output_inference(tmp_path, render_calls, ext, options, fmt):
     spec = tmp_path / "figure.json"
-    spec.write_text('{"export":{"format":"jpg"}}')
+    spec.write_text('{"version":1,"export":{"format":"jpg"}}')
     output = tmp_path / f"figure.{ext}"
     args = [str(spec) if arg == "base" else arg for arg in options]
     result = runner.invoke(
@@ -966,7 +978,7 @@ def test_render_cli_rejects_invalid_input_before_discovery(
 ):
     monkeypatch.setattr("pretty_lattice.render_client.discover_browser", pytest.fail)
     spec = tmp_path / "base.json"
-    spec.write_text('{"export":{"background":"transparent"}}')
+    spec.write_text('{"version":1,"export":{"background":"transparent"}}')
     args = [str(spec) if arg == "base" else arg for arg in options]
     result = runner.invoke(
         cli.app,
@@ -1066,22 +1078,27 @@ def test_batch_cli_reuses_session_and_keeps_json_clean(tmp_path, monkeypatch, re
     root.mkdir()
     (root / "out").mkdir()
     (root / "a.cif").write_bytes((FIXTURE_DIR / "SrTiO3.cif").read_bytes())
-    (root / "shared.json").write_text('{"camera":{"standard":true},"export":{"width":800}}')
-    (root / "job.json").write_text('{"export":{"width":500}}')
+    (root / "shared.json").write_text(
+        '{"version":1,"camera":{"rollDegrees":12},"export":{"widthPx":800}}'
+    )
+    (root / "job.json").write_text('{"version":1,"export":{"widthPx":500}}')
     manifest = root / "batch.json"
     manifest.write_text(
         json.dumps(
             {
                 "version": 1,
-                "defaults": {"spec": "shared.json", "strict": True, "fit": True},
+                "defaults": {
+                    "spec": "shared.json",
+                    "strict": True,
+                    "overrides": {"export": {"sizing": "fit"}},
+                },
                 "jobs": [
                     {"file": "a.cif", "output": "out/a.png", "writeSpec": "out/a.json"},
                     {
                         "file": "a.cif",
                         "output": "out/b.pdf",
-                        "fit": False,
                         "strict": False,
-                        "overrides": {"camera": {"view": [1, 1, 0]}},
+                        "overrides": {"camera": {"view": [1, 1, 0]}, "export": {"sizing": "fixed"}},
                     },
                     {"file": "a.cif", "output": "out/c.zip", "spec": "job.json"},
                 ],
@@ -1122,9 +1139,58 @@ def test_batch_cli_reuses_session_and_keeps_json_clean(tmp_path, monkeypatch, re
     assert sessions[0].state == SessionState.STOPPED
     assert all(call[2:] == ("auto", 15, True) for call in render_calls)
     first, second, third = [call[0] for call in render_calls]
-    assert first["strict"] and first["fitToAspect"] and first["includeResolvedSpec"]
-    assert first["spec"]["camera"] == {"standard": True}
-    assert not second["strict"] and not second["fitToAspect"] and not second["includeResolvedSpec"]
-    assert second["spec"]["camera"] == {"view": [1, 1, 0]}
-    assert second["spec"]["export"]["width"] == 800
-    assert third["spec"]["export"]["width"] == 500 and "camera" not in third["spec"]
+    assert all("fitToAspect" not in job for job in (first, second, third))
+    assert first["strict"] and first["includeResolvedSpec"]
+    assert first["spec"]["camera"] == {"rollDegrees": 12}
+    assert first["spec"]["export"]["sizing"] == "fit"
+    assert not second["strict"] and not second["includeResolvedSpec"]
+    assert second["spec"]["camera"] == {"view": [1, 1, 0], "rollDegrees": 12}
+    assert second["spec"]["export"] == {"widthPx": 800, "format": "pdf", "sizing": "fixed"}
+    assert third["spec"]["export"] == {"widthPx": 500, "format": "png", "sizing": "fit"}
+    assert "camera" not in third["spec"]
+
+
+@pytest.mark.parametrize(
+    "flags,camera",
+    [
+        (["--standard"], {}),
+        (["--standard", "--roll", "180"], {"rollDegrees": -180}),
+        (["--view", "1,0,0"], {"view": [1, 0, 0], "rollDegrees": 15}),
+        (["--plane", "0,0,1", "--roll", "30"], {"plane": [0, 0, 1], "rollDegrees": 30}),
+        (["--roll", "0"], {"plane": [0, 1, 0], "up": [1, 0, 0], "rollDegrees": 0}),
+    ],
+)
+def test_render_cli_camera_reset_and_inherited_sizing(tmp_path, render_calls, flags, camera):
+    path = tmp_path / "base.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "camera": {"plane": [0, 1, 0], "up": [1, 0, 0], "rollDegrees": 15},
+                "export": {"sizing": "fit"},
+            }
+        )
+    )
+    result = runner.invoke(
+        cli.app,
+        [
+            "render",
+            "--no-daemon",
+            str(FIXTURE_DIR / "SrTiO3.cif"),
+            "--spec",
+            str(path),
+            "-o",
+            str(tmp_path / "a.png"),
+            *flags,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    spec = render_calls[0][0]["spec"]
+    assert spec["camera"] == camera
+    assert spec["export"]["sizing"] == "fit"
+
+
+@pytest.mark.parametrize("flag", ["--preset", "--quality"])
+def test_retired_render_options_are_not_aliases(flag):
+    result = runner.invoke(cli.app, ["render", "a.cif", "-o", "a.png", flag, "glossy"])
+    assert result.exit_code == 2

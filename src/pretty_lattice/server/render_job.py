@@ -37,7 +37,6 @@ class RenderJob:
         spec: dict,
         strict: bool = False,
         zip_output: bool = False,
-        fit_to_aspect: bool = False,
         include_resolved_spec: bool = False,
         cancelled: Event | None = None,
     ) -> RenderJob:
@@ -48,7 +47,6 @@ class RenderJob:
             "spec": spec,
             "strict": strict,
             "outputKind": "zip" if zip_output else "single",
-            "fitToAspect": fit_to_aspect,
             "includeResolvedSpec": include_resolved_spec,
         }
         if isinstance(scene, SceneSnapshot):

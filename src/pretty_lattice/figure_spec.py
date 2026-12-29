@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import copy
 import json
 import math
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Never, get_args
 
 from pydantic import (
     AfterValidator,
@@ -13,1006 +12,547 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    StrictBool,
-    StrictInt,
-    StrictStr,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from pretty_lattice.structures.contract import (
-    BOND_ALGORITHM_LABELS,
-    BOND_FAMILY_KEY_SEPARATOR,
-    BondAlgorithm,
-)
+from pretty_lattice.structures.contract import BOND_ALGORITHM_LABELS, BondAlgorithm
 
 FIGURE_SPEC_VERSION: Literal[1] = 1
 
 # Keep synced with web/src/data/{material-presets,colormaps}/catalog.json.
-MATERIAL_PRESETS: tuple[str, ...] = (
-    "modern-matte",
-    "classic-matte",
-    "glossy",
-    "metallic",
-    "2-5d",
-    "2d",
-)
-MaterialPreset = Literal[
-    "modern-matte",
-    "classic-matte",
-    "glossy",
-    "metallic",
-    "2-5d",
-    "2d",
-]
-
-COLOR_SCHEMES: tuple[str, ...] = (
-    "vesta-soft",
-    "vesta",
-    "jmol-soft",
-    "jmol",
-)
+Material = Literal["modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"]
 ColorScheme = Literal["vesta-soft", "vesta", "jmol-soft", "jmol"]
-
-BOND_ALGORITHMS: tuple[BondAlgorithm, ...] = tuple(BOND_ALGORITHM_LABELS.keys())
-
-EXPORT_BACKGROUNDS: tuple[str, ...] = ("white", "black", "transparent")
 ExportBackground = Literal["white", "black", "transparent"]
-
-EXPORT_FORMATS: tuple[str, ...] = ("png", "jpg", "pdf")
 ExportFormat = Literal["png", "jpg", "pdf"]
-
-EXPORT_SUPERSAMPLING_VALUES: tuple[int, ...] = (1, 2, 4)
 ExportSupersampling = Literal[1, 2, 4]
-
-MESH_QUALITIES: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 MeshQuality = Literal["low", "medium", "high", "xhigh"]
-
-ATOM_RADIUS_MODELS: tuple[str, ...] = ("uniform", "atomic", "vdw", "ionic")
 AtomRadiusModel = Literal["uniform", "atomic", "vdw", "ionic"]
-
-BOND_COLOR_MODES: tuple[str, ...] = ("bicolor", "unicolor")
-BondColorMode = Literal["bicolor", "unicolor"]
-
-UNIT_CELL_LINE_STYLES: tuple[str, ...] = ("solid", "dashed")
 UnitCellLineStyle = Literal["solid", "dashed"]
 
-CAMERA_SCREEN_DIRECTIONS: tuple[str, ...] = ("right", "upward", "outward")
-CameraScreenDirection = Literal["right", "upward", "outward"]
+MATERIAL_PRESETS = get_args(Material)
+COLOR_SCHEMES = get_args(ColorScheme)
+BOND_ALGORITHMS = tuple(BOND_ALGORITHM_LABELS)
+EXPORT_BACKGROUNDS = get_args(ExportBackground)
+EXPORT_FORMATS = get_args(ExportFormat)
+EXPORT_SUPERSAMPLING_VALUES = get_args(ExportSupersampling)
+MESH_QUALITIES = get_args(MeshQuality)
+ATOM_RADIUS_MODELS = get_args(AtomRadiusModel)
+UNIT_CELL_LINE_STYLES = get_args(UnitCellLineStyle)
 
-CAMERA_BASES: tuple[str, ...] = ("direct", "reciprocal")
-CameraBasis = Literal["direct", "reciprocal"]
-
-_HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"
-_SHA256_PATTERN = r"^[0-9a-fA-F]{64}$"
-_NON_ZERO_VECTOR_EPSILON = 1e-10
+_HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
+_SYMBOL = r"[^\s|](?:[^|]*[^\s|])?"
+_PAIR = rf"^{_SYMBOL}\|{_SYMBOL}$"
+_MAX_RENDER_SIDE = 8192
 
 
-def _reject_bool_for_int(value: Any) -> Any:
-    if isinstance(value, bool):
-        raise ValueError("Expected an integer, got a boolean.")
+def _strict_integer(value: Any) -> int:
+    if type(value) is not int:
+        raise ValueError("Expected an integer.")
     return value
 
 
-def _require_true_bool(value: Any) -> Any:
-    if not isinstance(value, bool) or value is not True:
-        raise ValueError("Expected boolean true.")
-    return value
+def _nonzero(vector: list[float]) -> list[float]:
+    if max(map(abs, vector)) < 1e-10:
+        raise ValueError("Vector must be non-zero (at least one magnitude >= 1e-10).")
+    return vector
 
 
-def _validate_non_empty_str(value: str) -> str:
-    if not value.strip():
-        raise ValueError("Value must be a non-empty string.")
-    return value
+def _canonical_pairs[T](pairs: dict[str, T]) -> dict[str, T]:
+    result = {}
+    for key, value in pairs.items():
+        canonical = "|".join(sorted(key.split("|")))
+        if canonical in result:
+            raise ValueError(f"Duplicate unordered element pair {key!r}.")
+        result[canonical] = value
+    return result
 
 
-def _coerce_vector3_sequence(value: Any) -> Any:
-    if isinstance(value, list):
-        return tuple(value)
-    return value
-
-
-def _validate_non_zero_vector3(value: tuple[float, float, float]) -> tuple[float, float, float]:
-    x, y, z = value
-    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
-        raise ValueError("Vector components must be finite numbers.")
-    if max(abs(x), abs(y), abs(z)) < _NON_ZERO_VECTOR_EPSILON:
-        raise ValueError("Vector must be non-zero.")
-    return value
-
-
-def _parse_bond_family_pair(key: str) -> tuple[str, str]:
-    parts = key.split(BOND_FAMILY_KEY_SEPARATOR)
-    if len(parts) != 2 or not parts[0].strip() or not parts[1].strip():
-        raise ValueError(
-            f"Bond family key '{key}' must have the form "
-            f"'ElementA{BOND_FAMILY_KEY_SEPARATOR}ElementB'."
-        )
-    if parts[0] != parts[0].strip() or parts[1] != parts[1].strip():
-        raise ValueError(
-            f"Bond family key '{key}' must not contain leading or trailing whitespace."
-        )
-    return (parts[0], parts[1])
-
-
-def _canonical_unordered_pair(key: str) -> tuple[str, str]:
-    left, right = _parse_bond_family_pair(key)
-    return (left, right) if left <= right else (right, left)
-
-
-def _validate_bond_family_mapping(mapping: Mapping[str, Any]) -> None:
-    seen_pairs: dict[tuple[str, str], str] = {}
-    for key in mapping:
-        canonical = _canonical_unordered_pair(key)
-        existing = seen_pairs.get(canonical)
-        if existing is not None:
-            raise ValueError(
-                f"Duplicate unordered bond family pair '{key}' conflicts with '{existing}'."
-            )
-        seen_pairs[canonical] = key
-
-
-StrictFloat = Annotated[float, Field(strict=True)]
-NonEmptyStr = Annotated[StrictStr, AfterValidator(_validate_non_empty_str)]
-HexColor = Annotated[
-    StrictStr,
+Version = Annotated[Literal[1], BeforeValidator(_strict_integer)]
+Fraction = Annotated[float, Field(ge=0, le=1)]
+LineScale = Annotated[float, Field(ge=0.5, le=5)]
+Dimension = Annotated[int, Field(ge=64, le=6000)]
+Vector = Annotated[
+    list[float],
     Field(
-        pattern=_HEX_COLOR_PATTERN,
-        description="Hex RGB color string in #RRGGBB format (for example '#3b82f6').",
+        min_length=3,
+        max_length=3,
+        json_schema_extra={"contains": {"anyOf": [{"minimum": 1e-10}, {"maximum": -1e-10}]}},
     ),
+    AfterValidator(_nonzero),
 ]
-StrictVersion1 = Annotated[
-    Literal[1],
-    BeforeValidator(_reject_bool_for_int),
-]
-StrictLiteralTrue = Annotated[
-    Literal[True],
-    BeforeValidator(_require_true_bool),
-]
-StrictExportSupersampling = Annotated[
-    ExportSupersampling,
-    BeforeValidator(_reject_bool_for_int),
-]
-NonZeroVector3 = Annotated[
-    tuple[StrictFloat, StrictFloat, StrictFloat],
-    BeforeValidator(_coerce_vector3_sequence),
-    AfterValidator(_validate_non_zero_vector3),
-]
+NonEmptyKey = Annotated[str, Field(pattern=r"\S")]
+ElementPair = Annotated[str, Field(pattern=_PAIR)]
+HexColor = Annotated[str, Field(pattern=_HEX_COLOR)]
 
 
 class FigureSpecValidationError(ValueError):
-    """Raised when a FigureSpec payload or file fails schema or semantic validation."""
+    """A file or validation error with RFC 6901 locations."""
 
-    def __init__(self, message: str, *, errors: list[dict[str, str]] | None = None) -> None:
+    def __init__(self, message: str, *, errors: list[dict[str, str]]) -> None:
         super().__init__(message)
-        self.errors: list[dict[str, str]] = errors or []
+        self.errors = errors
 
 
 class _StrictFigureModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
     @field_validator("*", mode="before")
     @classmethod
     def _reject_explicit_null(cls, value: Any) -> Any:
         if value is None:
-            raise ValueError("Null values are not allowed; omit optional fields instead.")
+            raise ValueError("Null values are not allowed. Omit optional fields instead.")
         return value
 
 
 class FigureSourceSpec(_StrictFigureModel):
-    sha256: Annotated[
-        StrictStr,
-        Field(
-            pattern=_SHA256_PATTERN,
-            description="Expected SHA-256 hex digest of the source structure file.",
-        ),
-    ]
+    sha256: str = Field(
+        pattern=r"^[0-9a-fA-F]{64}$", description="SHA-256 hex digest of the structure file."
+    )
+
+    @field_validator("sha256")
+    @classmethod
+    def _lowercase(cls, value: str) -> str:
+        return value.lower()
+
+
+class PeriodicImagesSpec(_StrictFigureModel):
+    boundary: bool = Field(True, description="Show images on cell boundaries.")
+    bondedNeighbors: bool = Field(False, description="Show periodic one-hop bonded neighbors.")
+
+
+class FigureStructureSpec(_StrictFigureModel):
+    visible: bool = Field(True, description="Include the structure in the figure.")
+    periodicImages: PeriodicImagesSpec | None = Field(None, description="Periodic image atoms.")
 
 
 class BondCutoffRangeSpec(_StrictFigureModel):
-    min: Annotated[
-        StrictFloat,
-        Field(
-            ge=0.0,
-            description="Minimum bond length in Angstroms (must satisfy 0 <= min < max).",
-        ),
-    ]
-    max: Annotated[
-        StrictFloat,
-        Field(
-            gt=0.0,
-            description="Maximum bond length in Angstroms (must satisfy 0 <= min < max).",
-        ),
-    ]
+    minAngstrom: float = Field(ge=0, description="Minimum bond length in angstroms.")
+    maxAngstrom: float = Field(gt=0, description="Maximum length in angstroms, above minAngstrom.")
 
-    @model_validator(mode="after")
-    def _validate_bounds(self) -> BondCutoffRangeSpec:
-        if self.min >= self.max:
-            raise ValueError("Bond cutoff must satisfy 0 <= min < max.")
-        return self
+    @field_validator("maxAngstrom")
+    @classmethod
+    def _check_bounds(cls, value: float, info: ValidationInfo) -> float:
+        if value <= info.data.get("minAngstrom", 0):
+            raise ValueError("maxAngstrom must exceed minAngstrom.")
+        return value
 
 
 class FigureBondingSpec(_StrictFigureModel):
-    algorithm: Annotated[
-        BondAlgorithm | None,
-        Field(
-            default=None,
-            description="Bond perception algorithm.",
-        ),
-    ] = None
-    cutoffs: Annotated[
-        dict[StrictStr, BondCutoffRangeSpec] | None,
-        Field(
-            default=None,
-            description=(
-                "Per-bond-family cutoff overrides keyed by 'ElementA|ElementB'. "
-                "Reversed duplicate pairs (for example both 'Ti|O' and 'O|Ti') are rejected."
-            ),
-        ),
-    ] = None
-
-    @field_validator("cutoffs")
-    @classmethod
-    def _validate_cutoffs(
-        cls,
-        value: dict[str, BondCutoffRangeSpec] | None,
-    ) -> dict[str, BondCutoffRangeSpec] | None:
-        if value is not None:
-            _validate_bond_family_mapping(value)
-        return value
-
-
-class CrystalCameraStateSpec(_StrictFigureModel):
-    direct: Annotated[
-        NonZeroVector3,
-        Field(description="Non-zero direct-lattice direction vector [u, v, w]."),
-    ]
-    reciprocal: Annotated[
-        NonZeroVector3,
-        Field(description="Non-zero reciprocal-lattice normal vector (h, k, l)."),
-    ]
-    primary: Annotated[
-        CameraScreenDirection,
-        Field(description="Screen direction bound to the primary lattice axis."),
-    ]
-    secondary: Annotated[
-        CameraScreenDirection,
-        Field(description="Screen direction bound to the secondary lattice axis."),
-    ]
-    primaryBasis: Annotated[
-        CameraBasis | None,
-        Field(
-            default=None,
-            description="Lattice basis ('direct' or 'reciprocal') used for the primary axis.",
-        ),
-    ] = None
-    rollDegrees: Annotated[
-        StrictFloat,
-        Field(description="In-plane camera roll angle in degrees."),
-    ]
-
-    @model_validator(mode="after")
-    def _validate_distinct_directions(self) -> CrystalCameraStateSpec:
-        if self.primary == self.secondary:
-            raise ValueError("Camera state primary and secondary screen directions must differ.")
-        return self
+    algorithm: BondAlgorithm | None = Field(None, description="Override automatic bond perception.")
+    cutoffs: (
+        Annotated[
+            dict[ElementPair, BondCutoffRangeSpec],
+            Field(max_length=1024),
+            AfterValidator(_canonical_pairs),
+        ]
+        | None
+    ) = Field(None, description="Up to 1024 unique unordered ElementA|ElementB ranges.")
 
 
 class FigureCameraSpec(_StrictFigureModel):
-    standard: Annotated[
-        StrictLiteralTrue | None,
-        Field(
-            default=None,
-            description="Reset to the crystallographic standard orientation.",
-        ),
-    ] = None
-    view: Annotated[
-        NonZeroVector3 | None,
-        Field(
-            default=None,
-            description="Direct-lattice viewing direction [u, v, w] pointing toward the viewer.",
-        ),
-    ] = None
-    plane: Annotated[
-        NonZeroVector3 | None,
-        Field(
-            default=None,
-            description="Reciprocal-lattice plane normal (h, k, l) pointing toward the viewer.",
-        ),
-    ] = None
-    roll: Annotated[
-        StrictFloat | None,
-        Field(
-            default=None,
-            description=(
-                "Additional in-plane roll angle in degrees "
-                "(applied on top of standard, view, or plane)."
-            ),
-        ),
-    ] = None
-    state: Annotated[
-        CrystalCameraStateSpec | None,
-        Field(
-            default=None,
-            description=(
-                "Exact lossless crystallographic camera state. Mutually exclusive with "
-                "'standard', 'view', 'plane', and 'roll'."
-            ),
-        ),
-    ] = None
+    view: Vector | None = Field(None, description="Direct lattice direction toward the viewer.")
+    plane: Vector | None = Field(None, description="Reciprocal plane normal toward the viewer.")
+    up: Vector | None = Field(None, description="Direct lattice up direction for view or plane.")
+    rollDegrees: float = Field(
+        0.0, description="Right-handed roll about the outward view vector in degrees, [-180, 180)."
+    )
 
-    @model_validator(mode="after")
-    def _validate_mutual_exclusivity(self) -> FigureCameraSpec:
-        shorthands = [
-            name
-            for name, value in (
-                ("standard", self.standard),
-                ("view", self.view),
-                ("plane", self.plane),
-            )
-            if value is not None
-        ]
-        if self.state is not None:
-            conflicts = [*shorthands]
-            if self.roll is not None:
-                conflicts.append("roll")
-            if conflicts:
-                joined = ", ".join(f"'{name}'" for name in conflicts)
-                raise ValueError(f"Camera 'state' cannot be combined with {joined}.")
-        elif len(shorthands) > 1:
-            joined = ", ".join(f"'{name}'" for name in shorthands)
-            raise ValueError(f"Camera shorthand options {joined} are mutually exclusive.")
-        return self
-
-
-class FigureVisibilitySpec(_StrictFigureModel):
-    atoms: Annotated[StrictBool | None, Field(default=None, description="Show atoms.")] = None
-    unitCell: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Show the unit-cell wireframe."),
-    ] = None
-    bonds: Annotated[StrictBool | None, Field(default=None, description="Show bonds.")] = None
-    polyhedra: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Show coordination polyhedra."),
-    ] = None
-    boundaryAtoms: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Show periodic boundary image atoms."),
-    ] = None
-    oneHopBondedAtoms: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Show periodic one-hop bonded image atoms."),
-    ] = None
-
-
-class FigureOpacitySpec(_StrictFigureModel):
-    atoms: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Atom opacity percentage (0-100)."),
-    ] = None
-    unitCell: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Unit-cell opacity percentage (0-100)."),
-    ] = None
-    bonds: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Bond opacity percentage (0-100)."),
-    ] = None
-    polyhedra: Annotated[
-        StrictFloat | None,
-        Field(
-            default=None,
-            ge=0.0,
-            le=100.0,
-            description="Polyhedra opacity percentage (0-100).",
-        ),
-    ] = None
-
-
-class StructureLineWidthSpec(_StrictFigureModel):
-    unitCell: Annotated[
-        StrictFloat | None,
-        Field(
-            default=None,
-            ge=0.5,
-            le=5.0,
-            description="Unit-cell line width multiplier (0.5-5.0).",
-        ),
-    ] = None
-    polyhedra: Annotated[
-        StrictFloat | None,
-        Field(
-            default=None,
-            ge=0.5,
-            le=5.0,
-            description="Polyhedron edge line width multiplier (0.5-5.0).",
-        ),
-    ] = None
-
-
-class FigureDisplaySpec(_StrictFigureModel):
-    visibility: Annotated[
-        FigureVisibilitySpec | None,
-        Field(default=None, description="Visibility toggles for structure components."),
-    ] = None
-    opacity: Annotated[
-        FigureOpacitySpec | None,
-        Field(default=None, description="Opacity overrides (0-100) for structure components."),
-    ] = None
-    showCrystalAxisLabels: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Show crystal axis labels (a, b, c)."),
-    ] = None
-    unitCellLineStyle: Annotated[
-        UnitCellLineStyle | None,
-        Field(default=None, description="Line style for the unit-cell wireframe."),
-    ] = None
-    structureLineWidth: Annotated[
-        StructureLineWidthSpec | None,
-        Field(default=None, description="Line width multipliers for cell and polyhedron edges."),
-    ] = None
-
-
-class ElementOverrideSpec(_StrictFigureModel):
-    visible: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Element visibility."),
-    ] = None
-    opacity: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Element opacity percentage (0-100)."),
-    ] = None
-    radius: Annotated[
-        StrictFloat | None,
-        Field(default=None, gt=0.0, description="Explicit element sphere radius (> 0)."),
-    ] = None
-
-
-class AtomOverrideSpec(_StrictFigureModel):
-    visible: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Site visibility."),
-    ] = None
-    opacity: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Site opacity percentage (0-100)."),
-    ] = None
-    radius: Annotated[
-        StrictFloat | None,
-        Field(default=None, gt=0.0, description="Explicit site sphere radius (> 0)."),
-    ] = None
-    color: Annotated[
-        HexColor | None,
-        Field(default=None, description="Explicit site color in #RRGGBB format."),
-    ] = None
-
-
-class BondOverrideSpec(_StrictFigureModel):
-    visible: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Bond visibility."),
-    ] = None
-    opacity: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Bond opacity percentage (0-100)."),
-    ] = None
-    radius: Annotated[
-        StrictFloat | None,
-        Field(default=None, gt=0.0, description="Explicit bond cylinder radius (> 0)."),
-    ] = None
-
-
-class FigureStyleSpec(_StrictFigureModel):
-    materialPreset: Annotated[
-        MaterialPreset | None,
-        Field(default=None, description="Shading/material preset identifier."),
-    ] = None
-    colorScheme: Annotated[
-        ColorScheme | None,
-        Field(default=None, description="Element color scheme identifier."),
-    ] = None
-    distinctSimilarColors: Annotated[
-        StrictBool | None,
-        Field(
-            default=None,
-            description="Automatically separate perceptually similar element colors.",
-        ),
-    ] = None
-    elementColors: Annotated[
-        dict[NonEmptyStr, HexColor] | None,
-        Field(default=None, description="Per-element color overrides keyed by element symbol."),
-    ] = None
-    atomRadiusModel: Annotated[
-        AtomRadiusModel | None,
-        Field(default=None, description="Base atom radius model."),
-    ] = None
-    atomRadius: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Global atom radius scale (0-100)."),
-    ] = None
-    bondThickness: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=200.0, description="Global bond thickness scale (0-200)."),
-    ] = None
-    bondColorMode: Annotated[
-        BondColorMode | None,
-        Field(default=None, description="Bond coloring mode ('bicolor' or 'unicolor')."),
-    ] = None
-    bondUniformColor: Annotated[
-        HexColor | None,
-        Field(
-            default=None,
-            description="Uniform bond color (#RRGGBB) used when bondColorMode is 'unicolor'.",
-        ),
-    ] = None
-    fogEnabled: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Enable depth fog cueing."),
-    ] = None
-    fogAffectsUnitCell: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Apply depth fog to unit-cell lines."),
-    ] = None
-    fogStart: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Depth fog start percentage (0-100)."),
-    ] = None
-    fogAmount: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.0, le=100.0, description="Depth fog strength percentage (0-100)."),
-    ] = None
-    elements: Annotated[
-        dict[NonEmptyStr, ElementOverrideSpec] | None,
-        Field(
-            default=None,
-            description="Per-element appearance overrides keyed by element symbol.",
-        ),
-    ] = None
-    atoms: Annotated[
-        dict[NonEmptyStr, AtomOverrideSpec] | None,
-        Field(default=None, description="Per-site appearance overrides keyed by siteId."),
-    ] = None
-    bondFamilies: Annotated[
-        dict[StrictStr, BondOverrideSpec] | None,
-        Field(
-            default=None,
-            description=(
-                "Per-bond-family overrides keyed by 'ElementA|ElementB'. "
-                "Reversed duplicate pairs are rejected."
-            ),
-        ),
-    ] = None
-    bonds: Annotated[
-        dict[NonEmptyStr, BondOverrideSpec] | None,
-        Field(default=None, description="Per-bond-relation overrides keyed by relationId."),
-    ] = None
-
-    @field_validator("bondFamilies")
+    @field_validator("plane")
     @classmethod
-    def _validate_bond_families(
-        cls,
-        value: dict[str, BondOverrideSpec] | None,
-    ) -> dict[str, BondOverrideSpec] | None:
-        if value is not None:
-            _validate_bond_family_mapping(value)
+    def _exclusive(cls, value: Vector, info: ValidationInfo) -> Vector:
+        if info.data.get("view") is not None:
+            raise ValueError("Camera view and plane are mutually exclusive.")
+        return value
+
+    @field_validator("up")
+    @classmethod
+    def _require_orientation(cls, value: Vector, info: ValidationInfo) -> Vector:
+        if not (info.data.get("view") or info.data.get("plane")):
+            raise ValueError("Camera up requires view or plane.")
+        return value
+
+    @field_validator("rollDegrees")
+    @classmethod
+    def _normalize_roll(cls, value: float) -> float:
+        angle = math.remainder(value, 360)
+        return -180.0 if angle == 180 else angle
+
+
+class _ObjectOverride(_StrictFigureModel):
+    visible: bool | None = Field(None, description="Override inherited visibility.")
+    opacity: Fraction | None = Field(None, description="Override opacity from 0 to 1.")
+    radiusAngstrom: float | None = Field(
+        None, ge=0.01, description="Radius in angstroms (>= 0.01)."
+    )
+
+
+class AtomOverride(_ObjectOverride):
+    color: HexColor | None = Field(None, description="Atom RGB color in #RRGGBB format.")
+
+
+class BondOverride(_ObjectOverride):
+    """Appearance of one bond family or relation."""
+
+
+class FigureAtomsSpec(_StrictFigureModel):
+    visible: bool = Field(True, description="Show atoms.")
+    opacity: Fraction = Field(1.0, description="Atom opacity from 0 to 1.")
+    colorScheme: ColorScheme = Field("vesta-soft", description="Element color palette.")
+    autoDistinguishColors: bool = Field(True, description="Separate similar element colors.")
+    radiusModel: AtomRadiusModel = Field("uniform", description="Base model for atom radii.")
+    radiusScale: Fraction = Field(0.4, description="Global atom radius scale from 0 to 1.")
+    elements: dict[NonEmptyKey, AtomOverride] | None = Field(None, description="By element key.")
+    sites: dict[NonEmptyKey, AtomOverride] | None = Field(None, description="By site ID.")
+
+
+class FigureBondsSpec(_StrictFigureModel):
+    visible: bool = Field(
+        True, description="Show bonds by default unless connectivity is deferred."
+    )
+    opacity: Fraction = Field(1.0, description="Bond opacity from 0 to 1.")
+    radiusAngstrom: float = Field(
+        0.1,
+        ge=0,
+        le=0.2,
+        json_schema_extra={"anyOf": [{"const": 0}, {"minimum": 0.01}]},
+        description="Cylinder radius in angstroms, 0 or 0.01 to 0.2.",
+    )
+    color: str = Field(
+        "byAtom",
+        pattern=r"^(byAtom|#[0-9a-fA-F]{6})$",
+        description="Use byAtom for endpoint colors or a uniform #RRGGBB color.",
+    )
+    families: (
+        Annotated[dict[ElementPair, BondOverride], AfterValidator(_canonical_pairs)] | None
+    ) = Field(None, description="By unique unordered ElementA|ElementB pair.")
+    relations: dict[NonEmptyKey, BondOverride] | None = Field(None, description="By relation ID.")
+
+    @field_validator("radiusAngstrom")
+    @classmethod
+    def _check_radius(cls, value: float) -> float:
+        if 0 < value < 0.01:
+            raise ValueError("Bond radius must be zero or at least 0.01 angstrom.")
         return value
 
 
+class FigurePolyhedraSpec(_StrictFigureModel):
+    visible: bool = Field(False, description="Show coordination polyhedra.")
+    opacity: Fraction = Field(0.75, description="Polyhedron opacity from 0 to 1.")
+    edgeWidthScale: LineScale = Field(1.0, description="Edge width multiplier from 0.5 to 5.")
+
+
+class FigureUnitCellSpec(_StrictFigureModel):
+    visible: bool = Field(True, description="Show the unit cell.")
+    opacity: Fraction = Field(1.0, description="Unit-cell opacity from 0 to 1.")
+    lineStyle: UnitCellLineStyle = Field("solid", description="Unit-cell line style.")
+    lineWidthScale: LineScale = Field(1.0, description="Line width multiplier from 0.5 to 5.")
+
+
 class FigureLightingSpec(_StrictFigureModel):
-    strength: Annotated[
-        StrictFloat | None,
-        Field(default=None, ge=0.5, le=2.0, description="Lighting intensity multiplier (0.5-2.0)."),
-    ] = None
+    intensityScale: float = Field(1.0, ge=0.5, le=2, description="Light intensity multiplier.")
 
 
-class FigureExportComponentsSpec(_StrictFigureModel):
-    structure: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Include the rendered crystal structure."),
-    ] = None
-    legend: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Include the element color legend."),
-    ] = None
-    crystalAxes: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Include the crystallographic axes inset."),
-    ] = None
+class FigureFogSpec(_StrictFigureModel):
+    enabled: bool = Field(True, description="Enable depth fog.")
+    start: Fraction = Field(0.4, description="Fog start as a fraction of scene depth.")
+    amount: Fraction = Field(0.4, description="Fog strength from 0 to 1.")
+    affectUnitCell: bool = Field(False, description="Apply fog to the unit cell.")
 
-    @model_validator(mode="after")
-    def _validate_not_all_disabled(self) -> FigureExportComponentsSpec:
-        if self.structure is False and self.legend is False and self.crystalAxes is False:
-            raise ValueError(
-                "At least one export component ('structure', 'legend', or 'crystalAxes') "
-                "must be enabled."
-            )
-        return self
+
+class FigureSceneSpec(_StrictFigureModel):
+    material: Material = Field("modern-matte", description="Surface material.")
+    lighting: FigureLightingSpec | None = Field(None, description="Scene lighting.")
+    fog: FigureFogSpec | None = Field(None, description="Depth fog.")
+
+
+class FigureLegendSpec(_StrictFigureModel):
+    visible: bool = Field(False, description="Include the element legend.")
+    layout: Literal["horizontal", "vertical"] = Field("horizontal", description="Legend layout.")
+
+
+class FigureAxesSpec(_StrictFigureModel):
+    visible: bool = Field(False, description="Include crystallographic axes.")
+    labels: bool = Field(True, description="Show labels for the a, b, c axes.")
 
 
 class FigureExportSpec(_StrictFigureModel):
-    legendLayout: Literal["horizontal", "vertical"] | None = None
-    width: Annotated[
-        StrictInt | None,
-        Field(default=None, ge=64, le=6000, description="Export image width in pixels (64-6000)."),
-    ] = None
-    height: Annotated[
-        StrictInt | None,
-        Field(default=None, ge=64, le=6000, description="Export image height in pixels (64-6000)."),
-    ] = None
-    aspectRatioLocked: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Lock export aspect ratio to the projected structure."),
-    ] = None
-    format: Annotated[
-        ExportFormat | None,
-        Field(default=None, description="Output file format."),
-    ] = None
-    background: Annotated[
-        ExportBackground | None,
-        Field(default=None, description="Export background style."),
-    ] = None
-    supersampling: Annotated[
-        StrictExportSupersampling | None,
-        Field(default=None, description="Supersampling factor (1, 2, or 4)."),
-    ] = None
-    meshQuality: Annotated[
-        MeshQuality | None,
-        Field(default=None, description="Export geometry mesh tessellation quality."),
-    ] = None
-    combineComponents: Annotated[
-        StrictBool | None,
-        Field(default=None, description="Composite selected export components into one image."),
-    ] = None
-    components: Annotated[
-        FigureExportComponentsSpec | None,
-        Field(default=None, description="Export component toggles."),
-    ] = None
+    widthPx: Dimension = Field(2000, description="Output width in pixels before supersampling.")
+    heightPx: Dimension = Field(2000, description="Output height in pixels before supersampling.")
+    sizing: Literal["fixed", "fit"] = Field(
+        "fixed", description="Fixed size or fit projected aspect."
+    )
+    format: ExportFormat = Field("png", description="Output image format.")
+    background: ExportBackground = Field(
+        default_factory=lambda data: "white" if data.get("format") == "jpg" else "transparent",
+        description="Default white for jpg, otherwise transparent. jpg requires opaque output.",
+    )
+    supersampling: Annotated[ExportSupersampling, BeforeValidator(_strict_integer)] = Field(
+        2, description="Per-axis sampling factor. Sampled dimensions must each be <= 8192 pixels."
+    )
+    meshQuality: MeshQuality = Field("high", description="Mesh tessellation quality.")
+    composition: Literal["combined", "separate"] = Field(
+        "combined", description="Combine visible components or export them separately."
+    )
+
+    @field_validator("background")
+    @classmethod
+    def _check_background(cls, value: ExportBackground, info: ValidationInfo) -> ExportBackground:
+        if value == "transparent" and info.data.get("format") == "jpg":
+            raise ValueError("jpg does not support a transparent background.")
+        return value
+
+
+class FigureSpecPatch(_StrictFigureModel):
+    """Sparse overrides. Unset fields inherit from the base before applying render defaults."""
+
+    version: Version = Field(FIGURE_SPEC_VERSION, description="FigureSpec version, integer 1.")
+    source: FigureSourceSpec | None = Field(None, description="Source structure integrity check.")
+    structure: FigureStructureSpec | None = Field(
+        None, description="Structure and periodic images."
+    )
+    bonding: FigureBondingSpec | None = Field(None, description="Bond perception and cutoffs.")
+    camera: FigureCameraSpec | None = Field(
+        None, description="Standard view when view and plane are omitted."
+    )
+    atoms: FigureAtomsSpec | None = Field(None, description="Atom appearance and overrides.")
+    bonds: FigureBondsSpec | None = Field(None, description="Bond appearance and overrides.")
+    polyhedra: FigurePolyhedraSpec | None = Field(None, description="Coordination polyhedra.")
+    unitCell: FigureUnitCellSpec | None = Field(None, description="Unit-cell wireframe.")
+    scene: FigureSceneSpec | None = Field(None, description="Material, lighting and fog.")
+    legend: FigureLegendSpec | None = Field(None, description="Element legend.")
+    axes: FigureAxesSpec | None = Field(None, description="Crystallographic axes.")
+    export: FigureExportSpec | None = Field(None, description="Output and rendering settings.")
+
+
+class FigureSpec(FigureSpecPatch):
+    version: Version = Field(description="FigureSpec version, integer 1.")
+
+    @field_validator("export")
+    @classmethod
+    def _check_budget(cls, value: FigureExportSpec) -> FigureExportSpec:
+        # Bounding each dimension also bounds total pixels by 8192 squared.
+        if max(value.widthPx, value.heightPx) * value.supersampling > _MAX_RENDER_SIDE:
+            raise ValueError("Width and height after supersampling must each be <= 8192 pixels.")
+        return value
+
+    @property
+    def visible_component_count(self) -> int:
+        return sum(
+            (
+                self.structure is None or self.structure.visible,
+                self.legend is not None and self.legend.visible,
+                self.axes is not None and self.axes.visible,
+            )
+        )
 
     @model_validator(mode="after")
-    def _validate_format_background_compatibility(self) -> FigureExportSpec:
-        if self.format == "jpg" and self.background == "transparent":
-            raise ValueError(
-                "JPG export cannot use a 'transparent' background. Use 'white' or 'black'."
-            )
+    def _check_components(self) -> FigureSpec:
+        if not self.visible_component_count:
+            raise ValueError("Select at least one visible component (structure, legend or axes).")
         return self
 
 
-class FigureSpec(_StrictFigureModel):
-    """Sparse, validated FigureSpec v1 document describing a Pretty Lattice figure."""
-
-    version: Annotated[
-        StrictVersion1,
-        Field(
-            default=FIGURE_SPEC_VERSION,
-            description="FigureSpec schema version (must be 1).",
-        ),
-    ] = FIGURE_SPEC_VERSION
-    source: Annotated[
-        FigureSourceSpec | None,
-        Field(default=None, description="Optional source structure integrity metadata."),
-    ] = None
-    bonding: Annotated[
-        FigureBondingSpec | None,
-        Field(default=None, description="Bond perception algorithm and family cutoff overrides."),
-    ] = None
-    camera: Annotated[
-        FigureCameraSpec | None,
-        Field(default=None, description="Crystallographic camera orientation specification."),
-    ] = None
-    display: Annotated[
-        FigureDisplaySpec | None,
-        Field(default=None, description="Component visibility, opacity, and line styling."),
-    ] = None
-    style: Annotated[
-        FigureStyleSpec | None,
-        Field(default=None, description="Materials, colormaps, radii, fog, and object overrides."),
-    ] = None
-    lighting: Annotated[
-        FigureLightingSpec | None,
-        Field(default=None, description="Scene lighting settings."),
-    ] = None
-    export: Annotated[
-        FigureExportSpec | None,
-        Field(default=None, description="Output dimensions, format, quality, and components."),
-    ] = None
-
-
 class _NoNullFigureSpecJsonSchema(GenerateJsonSchema):
-    """Emit non-nullable optional property schemas so agents do not send null."""
-
     def nullable_schema(self, schema: CoreSchema) -> JsonSchemaValue:
-        return self.generate_inner(schema["schema"])  # type: ignore[typeddict-item]
+        return self.generate_inner(schema["schema"])
 
     def default_schema(self, schema: CoreSchema) -> JsonSchemaValue:
         result = super().default_schema(schema)
-        if result.get("default") is None and "default" in result:
-            result = {key: val for key, val in result.items() if key != "default"}
+        if result.get("default") is None:
+            result.pop("default", None)
+        return result
+
+    def dict_schema(self, schema: CoreSchema) -> JsonSchemaValue:
+        result = super().dict_schema(schema)
+        if "patternProperties" in result:
+            result["additionalProperties"] = False
         return result
 
 
-_LITERAL_ERROR_METADATA: dict[str, tuple[str, tuple[Any, ...]]] = {
-    "/style/materialPreset": ("preset", MATERIAL_PRESETS),
-    "/style/colorScheme": ("color scheme", COLOR_SCHEMES),
-    "/bonding/algorithm": ("bond algorithm", BOND_ALGORITHMS),
-    "/export/format": ("export format", EXPORT_FORMATS),
-    "/export/background": ("export background", EXPORT_BACKGROUNDS),
-    "/export/supersampling": ("supersampling factor", EXPORT_SUPERSAMPLING_VALUES),
-    "/export/meshQuality": ("mesh quality", MESH_QUALITIES),
-    "/style/atomRadiusModel": ("atom radius model", ATOM_RADIUS_MODELS),
-    "/style/bondColorMode": ("bond color mode", BOND_COLOR_MODES),
-    "/display/unitCellLineStyle": ("unit-cell line style", UNIT_CELL_LINE_STYLES),
-}
-
-
 def _json_pointer(loc: tuple[str | int, ...]) -> str:
-    if not loc:
-        return "/"
-    escaped = [str(part).replace("~", "~0").replace("/", "~1") for part in loc]
-    return "/" + "/".join(escaped)
+    if loc and loc[-1] == "[key]":
+        loc = loc[:-1]
+    return "".join("/" + str(part).replace("~", "~0").replace("/", "~1") for part in loc)
 
 
-def _format_pydantic_error(error: Mapping[str, Any]) -> tuple[str, str]:
-    loc = tuple(error.get("loc", ()))
-    pointer = _json_pointer(loc)
-    error_type = str(error.get("type", ""))
-    raw_msg = str(error.get("msg", "Invalid value."))
-
-    if error_type == "literal_error":
-        supplied = error.get("input")
-        metadata = _LITERAL_ERROR_METADATA.get(pointer)
-        if metadata is not None:
-            label, choices = metadata
-            available = ", ".join(str(choice) for choice in choices)
-            return pointer, f"Unknown {label} {supplied!r}. Available: {available}."
-        expected = error.get("ctx", {}).get("expected")
-        if expected:
-            return pointer, f"Invalid value {supplied!r}. Expected: {expected}."
-    elif error_type == "extra_forbidden":
-        field_name = loc[-1] if loc else ""
-        return pointer, f"Unknown field {field_name!r} is not allowed."
-    elif error_type == "value_error" and raw_msg.startswith("Value error, "):
-        return pointer, raw_msg.removeprefix("Value error, ")
-
-    return pointer, raw_msg
-
-
-def _raise_validation_error(exc: ValidationError) -> None:
-    formatted_errors: list[dict[str, str]] = []
+def _raise_validation_error(exc: ValidationError) -> Never:
+    errors = []
     for err in exc.errors():
-        pointer, detail = _format_pydantic_error(err)
-        formatted_errors.append({"pointer": pointer, "message": detail})
-
-    if len(formatted_errors) == 1:
-        only = formatted_errors[0]
-        message = f"Invalid FigureSpec at {only['pointer']}: {only['message']}"
-    else:
-        lines = [f"- {item['pointer']}: {item['message']}" for item in formatted_errors]
-        message = "Invalid FigureSpec:\n" + "\n".join(lines)
-
-    raise FigureSpecValidationError(message, errors=formatted_errors) from exc
+        if err["type"] == "default_factory_not_called":
+            continue
+        message = err["msg"].removeprefix("Value error, ")
+        if err["type"] == "literal_error":
+            message = f"Invalid value {err['input']!r}. {message}"
+        errors.append({"pointer": _json_pointer(err["loc"]), "message": message})
+    details = "\n".join(f"{item['pointer'] or '(root)'}: {item['message']}" for item in errors)
+    raise FigureSpecValidationError(f"Invalid FigureSpec at {details}", errors=errors) from exc
 
 
-def parse_figure_spec(data: Any) -> FigureSpec:
-    """Parse and strictly validate a FigureSpec v1 mapping."""
+def validate_figure_spec(data: Any) -> FigureSpec:
+    """Validate a standalone FigureSpec, including render defaults for omitted settings."""
     if isinstance(data, FigureSpec):
-        return parse_figure_spec(dump_figure_spec(data))
-
-    if not isinstance(data, Mapping):
-        raise FigureSpecValidationError(
-            "Invalid FigureSpec at /: Expected a JSON object.",
-            errors=[{"pointer": "/", "message": "Expected a JSON object."}],
-        )
-
+        data = dump_figure_spec(data)
     try:
-        return FigureSpec.model_validate(dict(data))
+        return FigureSpec.model_validate(data)
     except ValidationError as exc:
         _raise_validation_error(exc)
-        raise AssertionError("unreachable") from exc
 
 
 def load_figure_spec(path: str | Path) -> FigureSpec:
-    """Load and validate a FigureSpec v1 JSON file from disk."""
-    spec_path = Path(path)
+    path = Path(path)
     try:
-        raw_text = spec_path.read_text(encoding="utf-8")
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         raise FigureSpecValidationError(
-            f"Could not read FigureSpec file {spec_path}: {exc}",
-            errors=[{"pointer": "/", "message": str(exc)}],
+            f"Could not read FigureSpec file {path}: {exc}",
+            errors=[{"pointer": "", "message": str(exc)}],
         ) from exc
-
-    try:
-        payload = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise FigureSpecValidationError(
-            f"Invalid JSON in FigureSpec file {spec_path} "
-            f"at line {exc.lineno}, column {exc.colno}: {exc.msg}",
-            errors=[{"pointer": "/", "message": exc.msg}],
+            f"Invalid JSON in FigureSpec file {path}: {exc}",
+            errors=[{"pointer": "", "message": str(exc)}],
         ) from exc
+    return validate_figure_spec(payload)
 
-    return parse_figure_spec(payload)
 
-
-def dump_figure_spec(spec: FigureSpec) -> dict[str, Any]:
-    """Serialize a FigureSpec preserving sparse partial semantics (including false and 0)."""
+def dump_figure_spec(spec: FigureSpecPatch) -> dict[str, Any]:
+    """Preserve omitted fields, explicit zeroes and false values."""
     return spec.model_dump(mode="json", exclude_unset=True)
 
 
+def _explicit_visibility(component: str, visible: bool) -> dict[str, Any]:
+    return {
+        "required": [component],
+        "properties": {
+            component: {"required": ["visible"], "properties": {"visible": {"const": visible}}}
+        },
+    }
+
+
 def figure_spec_json_schema() -> dict[str, Any]:
-    """Return a rich machine-readable JSON Schema for FigureSpec v1."""
     schema = FigureSpec.model_json_schema(schema_generator=_NoNullFigureSpecJsonSchema)
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
     schema["title"] = "Pretty Lattice FigureSpec v1"
     schema["description"] = (
-        "Sparse, strictly validated figure specification for Pretty Lattice CLI and GUI workflows. "
-        "Omit fields to inherit defaults; explicit null values and unknown properties are rejected."
+        "Omit optional fields to inherit defaults. Unknown properties and null are rejected. "
+        "At least one of structure, legend or axes must be visible."
     )
+    schema["$defs"]["FigureCameraSpec"].update(
+        {
+            "not": {"required": ["view", "plane"]},
+            "if": {"required": ["up"]},
+            "then": {"anyOf": [{"required": ["view"]}, {"required": ["plane"]}]},
+        }
+    )
+    schema["$defs"]["FigureExportSpec"].update(
+        {
+            "if": {"required": ["format"], "properties": {"format": {"const": "jpg"}}},
+            "then": {"properties": {"background": {"not": {"const": "transparent"}}}},
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {"supersampling": {"const": factor}},
+                        **({} if factor == 2 else {"required": ["supersampling"]}),
+                    },
+                    "then": {
+                        "properties": {
+                            side: {"maximum": _MAX_RENDER_SIDE // factor}
+                            for side in ("widthPx", "heightPx")
+                        }
+                    },
+                }
+                for factor in (2, 4)
+            ],
+        }
+    )
+    schema["if"] = _explicit_visibility("structure", False)
+    schema["then"] = {"anyOf": [_explicit_visibility(key, True) for key in ("legend", "axes")]}
     schema["examples"] = [
         {
             "version": 1,
-            "camera": {"view": [1, 1, 0], "roll": 15},
-            "display": {
-                "visibility": {"polyhedra": True, "unitCell": True},
-                "unitCellLineStyle": "dashed",
-            },
-            "style": {
-                "materialPreset": "modern-matte",
-                "colorScheme": "vesta-soft",
-                "elementColors": {"Ti": "#3b82f6"},
-            },
-            "export": {
-                "width": 2000,
-                "height": 2000,
-                "format": "png",
-                "background": "transparent",
-                "supersampling": 2,
-            },
+            "camera": {"view": [1, 1, 0], "up": [0, 0, 1], "rollDegrees": 15},
+            "atoms": {"elements": {"Ti": {"color": "#3b82f6"}}},
+            "scene": {"material": "glossy"},
+            "export": {"widthPx": 1600, "heightPx": 1200, "sizing": "fit"},
         },
         {
             "version": 1,
-            "bonding": {
-                "algorithm": "crystal-nn",
-                "cutoffs": {"Ti|O": {"min": 1.5, "max": 2.3}},
-            },
+            "bonding": {"cutoffs": {"O|Ti": {"minAngstrom": 1.5, "maxAngstrom": 2.3}}},
             "camera": {"plane": [0, 0, 1]},
-            "lighting": {"strength": 1.2},
+            "polyhedra": {"visible": True},
         },
     ]
     return schema
 
 
-_CAMERA_SHORTHAND_KEYS = frozenset({"standard", "view", "plane"})
-
-
-def _merge_camera_dict(
-    base_camera: dict[str, Any],
-    override_camera: Mapping[str, Any],
-) -> dict[str, Any]:
-    merged = copy.deepcopy(base_camera)
-    override_keys = set(override_camera.keys())
-
-    if "state" in override_keys:
-        for key in (*_CAMERA_SHORTHAND_KEYS, "roll"):
-            merged.pop(key, None)
-    elif override_keys & _CAMERA_SHORTHAND_KEYS:
-        for key in (*_CAMERA_SHORTHAND_KEYS, "state"):
-            merged.pop(key, None)
-    elif "roll" in override_keys and "state" in merged and isinstance(merged["state"], dict):
-        merged["state"]["rollDegrees"] = override_camera["roll"]
-        for key, value in override_camera.items():
-            if key != "roll":
-                merged[key] = copy.deepcopy(value)
-        return merged
-
-    for key, value in override_camera.items():
-        merged[key] = copy.deepcopy(value)
-    return merged
-
-
-def _merge_bond_family_dict(
-    base_map: dict[str, Any],
-    override_map: Mapping[str, Any],
-) -> dict[str, Any]:
-    merged = copy.deepcopy(base_map)
-    for key, value in override_map.items():
-        if isinstance(key, str):
-            try:
-                override_pair = _canonical_unordered_pair(key)
-            except ValueError:
-                override_pair = None
-            if override_pair is not None:
-                for existing_key in list(merged.keys()):
-                    if existing_key == key:
-                        continue
-                    try:
-                        if _canonical_unordered_pair(existing_key) == override_pair:
-                            merged.pop(existing_key, None)
-                    except ValueError:
-                        continue
-        if isinstance(value, Mapping) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge_dicts(merged[key], value)
+def _merge_fields(base: dict[str, Any], patch: dict[str, Any]) -> None:
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge_fields(base[key], value)
         else:
-            merged[key] = copy.deepcopy(value)
-    return merged
+            base[key] = value
 
 
-def _deep_merge_dicts(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
-    merged = copy.deepcopy(base)
-    for key, value in override.items():
-        if isinstance(value, Mapping) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge_dicts(merged[key], value)
-        else:
-            merged[key] = copy.deepcopy(value)
+def _apply_patch(merged: dict[str, Any], patch: dict[str, Any]) -> None:
+    if "camera" in merged and {"view", "plane"}.intersection(patch.get("camera", {})):
+        for key in ("view", "plane", "up"):
+            merged["camera"].pop(key, None)
+    _merge_fields(merged, patch)
+
+
+def merge_figure_patches(defaults: FigureSpecPatch, job: FigureSpecPatch) -> dict[str, Any]:
+    """Layer batch overrides before checking inherited dimensions and visibility."""
+    merged = dump_figure_spec(defaults)
+    _apply_patch(merged, dump_figure_spec(job))
     return merged
 
 
 def merge_cli_overrides_into_spec(
     base_spec: FigureSpec | None,
-    overrides: Mapping[str, Any],
+    overrides: Mapping[str, Any] | FigureSpecPatch,
 ) -> FigureSpec:
-    """Merge explicit CLI overrides on top of an optional base FigureSpec and validate."""
-    if not isinstance(overrides, Mapping):
-        raise FigureSpecValidationError(
-            "Invalid FigureSpec at /: Overrides must be a mapping.",
-            errors=[{"pointer": "/", "message": "Overrides must be a mapping."}],
-        )
+    """Consume the CLI-only standard marker before validating the sparse patch."""
+    merged = dump_figure_spec(base_spec) if base_spec else {"version": FIGURE_SPEC_VERSION}
+    if isinstance(overrides, Mapping):
+        overrides = dict(overrides)
+        camera = overrides.get("camera")
+        if isinstance(camera, Mapping) and camera.get("standard") is True:
+            if "view" in camera or "plane" in camera:
+                message = "Camera standard, view and plane are mutually exclusive."
+                raise FigureSpecValidationError(
+                    message, errors=[{"pointer": "/camera", "message": message}]
+                )
+            overrides["camera"] = {k: v for k, v in camera.items() if k != "standard"}
+            merged.pop("camera", None)
+    try:
+        patch = dump_figure_spec(FigureSpecPatch.model_validate(overrides))
+    except ValidationError as exc:
+        _raise_validation_error(exc)
+    _apply_patch(merged, patch)
+    return validate_figure_spec(merged)
 
-    merged: dict[str, Any] = dump_figure_spec(base_spec) if base_spec is not None else {}
 
-    for key, value in overrides.items():
-        if (
-            key == "camera"
-            and isinstance(value, Mapping)
-            and isinstance(merged.get("camera"), dict)
-        ):
-            merged["camera"] = _merge_camera_dict(merged["camera"], value)
-        elif (
-            key == "bonding"
-            and isinstance(value, Mapping)
-            and isinstance(merged.get("bonding"), dict)
-        ):
-            merged_bonding = copy.deepcopy(merged["bonding"])
-            for bond_key, bond_val in value.items():
-                if (
-                    bond_key == "cutoffs"
-                    and isinstance(bond_val, Mapping)
-                    and isinstance(merged_bonding.get("cutoffs"), dict)
-                ):
-                    merged_bonding["cutoffs"] = _merge_bond_family_dict(
-                        merged_bonding["cutoffs"], bond_val
-                    )
-                else:
-                    merged_bonding[bond_key] = copy.deepcopy(bond_val)
-            merged["bonding"] = merged_bonding
-        elif (
-            key == "style"
-            and isinstance(value, Mapping)
-            and isinstance(merged.get("style"), dict)
-        ):
-            merged_style = copy.deepcopy(merged["style"])
-            for style_key, style_val in value.items():
-                if (
-                    style_key == "bondFamilies"
-                    and isinstance(style_val, Mapping)
-                    and isinstance(merged_style.get("bondFamilies"), dict)
-                ):
-                    merged_style["bondFamilies"] = _merge_bond_family_dict(
-                        merged_style["bondFamilies"], style_val
-                    )
-                elif isinstance(style_val, Mapping) and isinstance(
-                    merged_style.get(style_key), dict
-                ):
-                    merged_style[style_key] = _deep_merge_dicts(merged_style[style_key], style_val)
-                else:
-                    merged_style[style_key] = copy.deepcopy(style_val)
-            merged["style"] = merged_style
-        elif isinstance(value, Mapping) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge_dicts(merged[key], value)
-        else:
-            merged[key] = copy.deepcopy(value)
+def needs_connectivity_for_spec(spec: Mapping[str, Any]) -> bool:
+    bonding = spec.get("bonding", {})
+    bonds = spec.get("bonds", {})
+    return bool(
+        bonding.get("algorithm")
+        or bonding.get("cutoffs")
+        or bonds.get("visible") is True
+        or spec.get("polyhedra", {}).get("visible") is True
+        or spec.get("structure", {}).get("periodicImages", {}).get("bondedNeighbors") is True
+        or bonds.get("families")
+        or bonds.get("relations")
+    )
 
-    return parse_figure_spec(merged)
+
+def to_backend_bond_cutoffs(spec: Mapping[str, Any]) -> dict[str, dict[str, float]]:
+    return {
+        key: {"min": bounds["minAngstrom"], "max": bounds["maxAngstrom"]}
+        for key, bounds in spec.get("bonding", {}).get("cutoffs", {}).items()
+    }

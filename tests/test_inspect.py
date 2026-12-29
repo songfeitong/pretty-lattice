@@ -13,7 +13,7 @@ from pretty_lattice.figure_spec import (
     BOND_ALGORITHMS,
     COLOR_SCHEMES,
     MATERIAL_PRESETS,
-    parse_figure_spec,
+    validate_figure_spec,
 )
 from pretty_lattice.inspect_structure import inspect_structure_file
 from pretty_lattice.structures.readers import StructureReadError
@@ -68,7 +68,7 @@ def test_inspect_srtio3_returns_complete_v1_report() -> None:
     assert {"view": [1, 1, 0]} in suggested_cameras
     assert {"view": [1, 1, 1]} in suggested_cameras
     for suggestion in report["views"]["suggestions"]:
-        parse_figure_spec({"camera": suggestion["camera"]})
+        validate_figure_spec({"version": 1, "camera": suggestion["camera"]})
 
     assert report["capabilities"] == {
         "materialPresets": list(MATERIAL_PRESETS),
