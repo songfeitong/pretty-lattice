@@ -113,6 +113,32 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 }
 ```
 
+## Programmable Python Engine (`import pretty_lattice as pl`)
+
+For data-driven figures, custom 3D overlays (arrows, polygons, dashed lines, 3D-anchored labels), non-periodic clusters/molecules, arbitrary SciPy camera matrices, equal physical scale (`pixels_per_angstrom`), or Matplotlib/SVG compositing via exact 3D→2D pixel projection, use the Python API directly instead of stretching CLI flags:
+
+```python
+import pretty_lattice as pl
+
+scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal-nn")
+scene.atoms.where(element="Ti").set(radius=0.55)
+scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))  # or Camera.crystal / Camera.from_matrix(R)
+scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
+result = scene.render("SrTiO3.png", supersampling=2, background="transparent")
+xy = result.project(scene.atoms.positions)  # pixel-center coords matching plt.imshow(..., origin="upper")
+```
+
+For ML/MoE directed periodic edges or non-periodic clusters (`ase.Atoms`, `pymatgen`, or raw NumPy arrays):
+
+```python
+scene = pl.Scene.from_structure(atoms, bonding=None)  # or pl.Scene.from_arrays(positions=xyz, elements=els)
+edges = scene.edges(src=edge_index[0], dst=edge_index[1], image=edge_shift, directed=True)
+scene.arrows.between(edges, color=edge_colors, radius=edge_radii, clearance="atoms")
+scene.mesh(vertices=plane_xyz, triangles=tris, color="#74c2f5", opacity=0.35)
+scene.labels(positions=xyz, texts=names, offset_px=(12, -12))
+result = scene.render("attention.pdf")  # vector Geist text in PDF; use `with pl.Session() as s:` for loops
+```
+
 ## Tips for Publication Figures
 
 - **Batch consistency across doped/relaxed variants**: design one portable recipe (omitting `source.sha256`, `atoms.sites`, and `bonds.relations`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically, and explicit `atoms.elements.*.color` overrides layer cleanly on top of `autoDistinguishColors`.

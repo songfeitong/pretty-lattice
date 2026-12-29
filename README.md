@@ -105,6 +105,21 @@ Single-file renders automatically reuse a local Python worker and headless brows
 The worker exits after five idle minutes. Use `prl worker status` to list workers,
 `prl worker stop` to drain and stop them, or `prl render --no-daemon` for an isolated run.
 
+### Programmable Python API
+
+For data-driven styling, non-periodic clusters, directed arrows, translucent polygons, 3D-anchored labels, custom camera matrices, equal physical scale (`pixels_per_angstrom`), and exact 3D→2D Matplotlib projection (`result.project()`):
+
+```python
+import pretty_lattice as pl
+
+scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal-nn")
+scene.atoms.where(element="Ti").set(radius=0.55)
+scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))
+scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
+result = scene.render("SrTiO3.png", background="transparent")
+xy = result.project(scene.atoms.positions)
+```
+
 For AI coding/research agents, see [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md).
 
 ## Examples

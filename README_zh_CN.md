@@ -107,6 +107,21 @@ prl worker stop
 prl render --batch figures.json --json
 ```
 
+### 可编程 Python 绘图引擎
+
+对于数据驱动着色、非周期团簇、有向箭头、半透明多边形、3D 锚定标签、任意相机矩阵、统一物理比例尺（`pixels_per_angstrom`）以及精确 3D→2D 像素投影（无缝叠加 Matplotlib）：
+
+```python
+import pretty_lattice as pl
+
+scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal-nn")
+scene.atoms.where(element="Ti").set(radius=0.55)
+scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))
+scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
+result = scene.render("SrTiO3.png", background="transparent")
+xy = result.project(scene.atoms.positions)
+```
+
 供 AI Agent 使用的技能说明见 [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md)。
 
 ## 示例

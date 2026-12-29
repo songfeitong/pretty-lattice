@@ -12,18 +12,20 @@ Pretty Lattice focuses strictly on **crystal visualization and publication-ready
 
 ```text
 Structure file (CIF / POSCAR / ...)
-  -> Python backend (src/pretty_lattice/structures/)
-       - pymatgen IO, normalization, symmetry, neighbor search,
-         periodic images, bonding, coordination polyhedra
-       - outputs canonical SceneSpec JSON (contract: scene_contract.json)
+  -> Python backend (src/pretty_lattice/)
+       - structures/: pymatgen IO, normalization, symmetry, neighbor search,
+         periodic images, bonding, coordination polyhedra -> SceneSpec JSON
+       - data/: shared VESTA/Jmol colormaps and element radii (single source of truth)
+       - Python SDK (import pretty_lattice as pl): Scene, Camera, Frame, Session,
+         RenderResult.project(), geometry helpers -> RenderDocument v1 JSON
   -> Web frontend (web/src/)
-       - model/: pure, JSON-serializable FigureDocumentState, FigureSpec v1
-                 resolver/serializer, and visual policies
+       - model/: pure FigureDocumentState, FigureSpec v1 resolver/serializer
        - scene/: Three.js / R3F BatchedMesh rendering, crystallographic camera,
                  pooled offscreen WebGL export renderer
-       - export/: shared prepareFigureExport(), lossless raster compositing,
-                  legend, crystal axes, PDF text, ZIP
-       - render/: bare /render headless runner (zero GUI chrome)
+       - renderDocument/: crystal-agnostic RenderDocument v1 validator, double-precision
+                          projection, batched primitives, unified Geist TTF PNG/PDF labels
+       - export/: shared prepareFigureExport(), raster compositing, legend, axes, PDF, ZIP
+       - render/: bare /render headless runner supporting crystal and document jobs
        - app/: interactive UI shell, launch-session hydration, & workspace store
 ```
 
@@ -38,7 +40,7 @@ Owns structure IO, crystallographic/materials analysis, `SceneSpec` generation, 
   - `prl inspect FILE [--json]`: fast Python-only structure summary, bond families, polyhedra, and view suggestions.
   - `prl render FILE -o OUT [--spec SPEC]` uses a detached worker by default. The lightweight client reads inputs, sends structure bytes, a basename and validated options over loopback, checks the binary result and atomically replaces each output. Only the client knows the destinations.
   - `render_runtime.py` isolates workers by protocol, Python environment and sources, built web assets, browser, backend and idle timeout. A startup lock protects discovery and generation-owned state cleanup. Superseded workers drain independently and expire when idle.
-  - `render_worker.py` authenticates CLI requests on a dedicated loopback port. A bounded FIFO feeds one `RenderSession` with cached structures and scenes. Chromium uses a separate server and `/render#session=<sessionToken>`, with a fresh token for each result. The session replaces failed browsers and keeps SwiftShader fallback local to a job.
+  - `render_worker.py` authenticates CLI and Python SDK requests on a dedicated loopback port (Protocol v3 supporting discriminated `kind: "crystal"` and `kind: "document"` jobs with bounded payload/queue budgets). A bounded FIFO feeds one `RenderSession`. Chromium uses a separate server and `/render#session=<sessionToken>`, with a fresh token for each result. The session replaces failed browsers and keeps SwiftShader fallback local to a job.
   - `--no-daemon` runs the original one-shot renderer. `--batch` owns an in-process `RenderSession` for the whole manifest.
   - `prl schema`: prints the machine-readable `FigureSpec v1` JSON Schema.
 - Stack: Python 3.12+, `uv`, FastAPI, Uvicorn, Typer, Pydantic, `pymatgen-core`, NumPy, SciPy.
