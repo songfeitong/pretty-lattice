@@ -338,7 +338,7 @@ def test_busy_session_recycles_or_closes(chrome, failure):
 
 
 @pytest.mark.parametrize("retry_fails", [True, False])
-def test_auto_retry_once_is_temporary(chrome, retry_fails):
+def test_auto_keeps_only_successful_fallback(chrome, retry_fails):
     launches, ready = chrome
     with ThreadPoolExecutor(1) as pool, RenderSession(timeout=5) as session:
         original = make_job()
@@ -353,12 +353,33 @@ def test_auto_retry_once_is_temporary(chrome, retry_fails):
             retry.submit(RenderError(**WEBGL))
             with pytest.raises(RuntimeError, match="GPU failed"):
                 future.result(timeout=2)
-        else:
-            retry.submit(retry.validate_result(PNG, "image/png", META))
-            assert future.result()[1] == "software"
-        assert launches[1].stopped
-        assert render_successfully(pool, session)[1] == "gpu"
-        assert [p.backend for p in launches] == ["gpu", "software", "gpu"]
+            assert launches[1].stopped
+            assert render_successfully(pool, session)[1] == "gpu"
+            assert [p.backend for p in launches] == ["gpu", "software", "gpu"]
+            return
+
+        retry.submit(retry.validate_result(PNG, "image/png", META))
+        for result, backend in (future.result(), render_successfully(pool, session)):
+            assert backend == "software"
+            (warning,) = result.meta.warnings
+            assert warning.model_dump() == {
+                "code": "webgl2-gpu-fallback-to-software",
+                "path": "",
+                "message": (
+                    "WebGL2 GPU initialization failed; rendered with SwiftShader software backend."
+                ),
+            }
+        assert [p.backend for p in launches] == ["gpu", "software"]
+        assert launches[0].stopped and not launches[1].stopped
+        launches[1].poll.return_value = 7
+        ready.clear()
+        recovered = pool.submit(session.render_job, make_job())
+        assert ready.wait(3)
+        job = session.next_job()
+        job.submit(job.validate_result(PNG, "image/png", META))
+        assert recovered.result()[1] == "software"
+        assert launches[1].stopped and len(launches) == 3
+        assert launches[2].backend == "software"
 
 
 @pytest.mark.parametrize(

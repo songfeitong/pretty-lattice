@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from functools import partial
 from itertools import product
@@ -9,9 +10,9 @@ from typing import TYPE_CHECKING, Literal, Self
 
 import numpy as np
 
-from ._primitives import EdgeTable, Primitives
+from ._primitives import DashPattern, EdgeTable, Primitives
 from ._structure import StructureSnapshot
-from ._styles import AtomView, BondView
+from ._styles import AtomView, BondView, Color, Numeric
 from .camera import Camera, Frame, _CrystalCamera
 from .geometry import _array
 from .palettes import element_color, element_radius
@@ -22,7 +23,18 @@ if TYPE_CHECKING:
     from .structures.contract import BondAlgorithm
 
 
+def _background(value: str) -> str:
+    if isinstance(value, str):
+        if value in ("white", "black"):
+            return "#ffffff" if value == "white" else "#000000"
+        if value == "transparent" or re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
+            return value.lower()
+    raise ValueError('Expected background "transparent", "white", "black", or "#RRGGBB".')
+
+
 class Scene(Primitives):
+    """Build a scene from a structure, Cartesian arrays or individual primitives."""
+
     def __init__(self):
         super().__init__()
         self.material = "modern-matte"
@@ -52,6 +64,15 @@ class Scene(Primitives):
     def _set_bonds(self, pairs):
         self._pairs = np.array(pairs, dtype=int, copy=True).reshape(-1, 2)
         self.bonds = BondView(self)
+
+    @property
+    def background(self) -> str:
+        """Canvas background as white, black, transparent or #RRGGBB."""
+        return self._background
+
+    @background.setter
+    def background(self, value: str) -> None:
+        self._background = _background(value)
 
     @property
     def cell(self):
@@ -117,7 +138,17 @@ class Scene(Primitives):
         """Preserve each source row, including periodic edges leaving the displayed cell."""
         return EdgeTable.create(self, src, dst, image, directed)
 
-    def add_unit_cell(self, *, cell=None, origin=(0, 0, 0), **style):
+    def add_unit_cell(
+        self,
+        *,
+        cell=None,
+        origin=(0, 0, 0),
+        width_px: Numeric = 1.5,
+        color: Color = "#202020",
+        opacity: Numeric = 1.0,
+        dash: DashPattern | None = None,
+    ) -> None:
+        """Draw cell edges with line widths in final pixels and dash lengths in Å."""
         matrix = _array(self.cell if cell is None else cell, (3, 3), "cell")
         origin = _array(origin, (3,), "origin")
         starts, ends = [], []
@@ -127,7 +158,7 @@ class Scene(Primitives):
                 if not bit:
                     starts.append(start)
                     ends.append(start + matrix[axis])
-        self.lines(starts, ends, **style)
+        self.lines(starts, ends, width_px=width_px, color=color, opacity=opacity, dash=dash)
 
     def _atom_spheres(self):
         atoms = self.atoms
@@ -137,6 +168,7 @@ class Scene(Primitives):
                 radius=atoms._radii[i],
                 color=atoms._colors[i],
                 opacity=atoms._opacity[i],
+                shading=atoms._shading[i],
             )
             for i in np.flatnonzero(atoms._visible)
         ]
@@ -156,6 +188,7 @@ class Scene(Primitives):
                         startColor=bonds._colors[k] or atoms._colors[i],
                         endColor=bonds._colors[k] or atoms._colors[j],
                         opacity=bonds._opacity[k],
+                        shading=bonds._shading[k],
                     )
                 )
         return result
@@ -174,7 +207,7 @@ class Scene(Primitives):
             version=1,
             camera=deepcopy(camera),
             frame=self.frame if frame is None else frame,
-            background=self.background if background is None else background,
+            background=self.background if background is None else _background(background),
             material=self.material,
             lighting=dict(intensityScale=self.lighting_scale),
             fog=fog,
@@ -204,6 +237,7 @@ class Scene(Primitives):
         timeout=120,
         no_daemon=False,
     ) -> RenderResult:
+        """Render PNG or PDF. Override background with white, black, transparent or #RRGGBB."""
         from .render_client import render_document
 
         render = partial(

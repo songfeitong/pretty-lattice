@@ -48,6 +48,7 @@ class RenderSession:
         _validate_browser_options(backend, timeout)
         self.token = secrets.token_urlsafe(32)
         self.backend = backend
+        self._effective_backend: Backend | None = None
         self.timeout = timeout
         self.verbose = verbose
         self._browser = browser
@@ -161,7 +162,15 @@ class RenderSession:
             self._check_open()
             if job.done():
                 raise ValueError("Render job already closed.")
-            return _run_with_fallback(job, self.backend, self.timeout, self._attempt)
+            result, selected = _run_with_fallback(
+                job,
+                self.backend,
+                self.timeout,
+                self._attempt,
+                effective_backend=self._effective_backend,
+            )
+            self._effective_backend = selected
+            return result, selected
 
     def _start_browser(self, backend: Backend, deadline: float) -> None:
         from pretty_lattice import render_engine as engine
@@ -173,9 +182,9 @@ class RenderSession:
         engine._remaining(deadline)
         if self.verbose:
             print(f"Launching {self._executable} ({backend})", file=sys.stderr)
-        profile = self._chrome.enter_context(TemporaryDirectory(prefix="prl-render-"))
+        self._profile = self._chrome.enter_context(TemporaryDirectory(prefix="prl-render-"))
         self._process = engine._launch_browser(
-            self._executable, profile, backend, self._url, self.verbose
+            self._executable, self._profile, backend, self._url, self.verbose
         )
         self._chrome.callback(engine._stop_browser, self._process)
         with self._condition:
@@ -214,11 +223,8 @@ class RenderSession:
                 self._job = job
                 self._dispatched = False
                 self._condition.notify_all()
-            outcome = _wait_for_result(job, self._process, deadline)
-            # Keep SwiftShader temporary so the next auto job starts on GPU.
-            recycle = isinstance(outcome, RenderError) or (
-                self.backend == "auto" and backend == "software"
-            )
+            outcome = _wait_for_result(job, self._process, deadline, self._profile)
+            recycle = isinstance(outcome, RenderError)
             return outcome
         except CancelledError as exc:
             raise RuntimeError("Render session closed during rendering.") from exc

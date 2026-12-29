@@ -2,17 +2,37 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+from numpy.typing import ArrayLike
 
-from ._styles import colors, values
+from ._styles import Color, Numeric, Shadings, colors, shadings, values
 from .geometry import _array, frame_from_edges
-from .render_document import MAX_CYLINDERS, Arrow, Cylinder, Label, Line, Mesh, Sphere
+from .render_document import (
+    MAX_CYLINDERS,
+    Arrow,
+    Cylinder,
+    Dash,
+    HorizontalAlign,
+    Label,
+    Line,
+    Mesh,
+    MeshEdges,
+    Shading,
+    Sphere,
+    VerticalAlign,
+)
 
 if TYPE_CHECKING:
     from .scene import Scene
+
+
+type DashPattern = tuple[float, float] | list[float] | dict[str, float] | Dash
+type EdgeStyle = dict[str, float | str] | MeshEdges
+type Clearance = float | Literal["atoms"]
 
 
 def _points(data):
@@ -105,53 +125,106 @@ class EdgeTable:
             end_ids,
         )
 
-    def trimmed(self, clearance):
-        delta = self.ends - self.starts
-        lengths = np.linalg.norm(delta, axis=1)
+    def trimmed(self, clearance: Clearance):
         if clearance == "atoms":
             atoms = self.scene.atoms
             radii = atoms.radii * atoms.visible * (atoms.opacity > 0.0001)
-            before, after = radii[self._start_indices], radii[self._end_indices]
-        else:
-            before = after = float(clearance)
-            if not np.isfinite(before) or before < 0:
-                raise ValueError("clearance must be 'atoms' or a non-negative distance.")
-        if (lengths - before - after < 1e-10).any():
-            raise ValueError("Edge clearance leaves no visible segment.")
-        unit = delta / lengths[:, None]
-        starts = self.starts + unit * np.asarray(before).reshape(-1, 1)
-        ends = self.ends - unit * np.asarray(after).reshape(-1, 1)
-        return starts, ends
+            return _trim(
+                self.starts, self.ends, radii[self._start_indices], radii[self._end_indices]
+            )
+        return _trim(self.starts, self.ends, clearance)
+
+
+def _trim(starts, ends, before, after=None):
+    if after is None:
+        before = after = float(before)
+        if not np.isfinite(before) or before < 0:
+            raise ValueError("clearance must be a non-negative distance.")
+        if before == 0:
+            return starts, ends
+    delta = ends - starts
+    lengths = np.linalg.norm(delta, axis=1)
+    if (lengths - before - after < 1e-10).any():
+        raise ValueError("Edge clearance leaves no visible segment.")
+    unit = delta / lengths[:, None]
+    return (
+        starts + unit * np.asarray(before).reshape(-1, 1),
+        ends - unit * np.asarray(after).reshape(-1, 1),
+    )
 
 
 class _Between:
     def __init__(self, scene):
         self.scene = scene
 
-    def between(self, edges: EdgeTable, *, clearance=0.0, **style):
+    def _segments_for(self, edges: EdgeTable, clearance: Clearance):
         if edges.scene is not self.scene:
             raise ValueError("Edge table belongs to a different scene.")
         starts, ends = edges.trimmed(clearance)
-        self._add(starts, ends, source=(len(edges.src), edges.source_edge_index), **style)
-
-    def __call__(self, starts, ends, **style):
-        self._add(*_segments(starts, ends), source=None, **style)
+        return starts, ends, (len(edges.src), edges.source_edge_index)
 
 
 class Cylinders(_Between):
-    def _add(
+    def __call__(
         self,
-        starts,
-        ends,
+        starts: ArrayLike,
+        ends: ArrayLike,
         *,
-        source,
-        radius=0.1,
-        color="#808080",
-        start_color=None,
-        end_color=None,
-        opacity=1.0,
-    ):
+        radius: Numeric = 0.1,
+        color: Color = "#808080",
+        start_color: Color | None = None,
+        end_color: Color | None = None,
+        opacity: Numeric = 1.0,
+        shading: Shadings = "lit",
+        clearance: float = 0.0,
+    ) -> None:
+        """Draw cylinders with radius and end clearance in Å, opacity in 0..1.
+
+        Use #RRGGBB or normalized RGB(A). Endpoint colors override color and
+        must share the same alpha.
+        """
+        a, b = _segments(starts, ends)
+        self._add(
+            *_trim(a, b, clearance),
+            None,
+            radius,
+            color,
+            start_color,
+            end_color,
+            opacity,
+            shading,
+        )
+
+    def between(
+        self,
+        edges: EdgeTable,
+        *,
+        radius: Numeric = 0.1,
+        color: Color = "#808080",
+        start_color: Color | None = None,
+        end_color: Color | None = None,
+        opacity: Numeric = 1.0,
+        shading: Shadings = "lit",
+        clearance: Clearance = 0.0,
+    ) -> None:
+        """Draw edge cylinders with radius in Å and opacity in 0..1.
+
+        Use #RRGGBB or normalized RGB(A) colors. Trim both ends by clearance
+        in Å or use "atoms" to stop at the visible atom surfaces.
+        """
+        self._add(
+            *self._segments_for(edges, clearance),
+            radius,
+            color,
+            start_color,
+            end_color,
+            opacity,
+            shading,
+        )
+
+    def _add(self, starts, ends, source, radius, color, start_color, end_color, opacity, shading):
         n = len(starts)
+        modes = shadings(shading, n, source)
         radii = values(radius, n, "radius", source=source)
         left, alphas = _styles(color if start_color is None else start_color, opacity, n, source)
         right, other = _styles(color if end_color is None else end_color, opacity, n, source)
@@ -166,6 +239,7 @@ class Cylinders(_Between):
                     startColor=left[i],
                     endColor=right[i],
                     opacity=alphas[i],
+                    shading=modes[i],
                 )
                 for i in range(n)
             ]
@@ -173,19 +247,64 @@ class Cylinders(_Between):
 
 
 class Arrows(_Between):
-    def _add(
+    def __call__(
         self,
-        starts,
-        ends,
+        starts: ArrayLike,
+        ends: ArrayLike,
         *,
-        source,
-        radius=0.05,
-        head_radius=None,
-        head_length=None,
-        color="#202020",
-        opacity=1.0,
-    ):
+        radius: Numeric = 0.05,
+        head_radius: Numeric | None = None,
+        head_length: Numeric | None = None,
+        color: Color = "#202020",
+        opacity: Numeric = 1.0,
+        shading: Shadings = "lit",
+    ) -> None:
+        """Draw arrows from starts to tips. Shaft and head dimensions are in Å.
+
+        Use #RRGGBB or normalized RGB(A) colors and opacity in 0..1.
+        """
+        self._add(
+            *_segments(starts, ends),
+            None,
+            radius,
+            head_radius,
+            head_length,
+            color,
+            opacity,
+            shading,
+        )
+
+    def between(
+        self,
+        edges: EdgeTable,
+        *,
+        radius: Numeric = 0.05,
+        head_radius: Numeric | None = None,
+        head_length: Numeric | None = None,
+        color: Color = "#202020",
+        opacity: Numeric = 1.0,
+        shading: Shadings = "lit",
+        clearance: Clearance = "atoms",
+    ) -> None:
+        """Draw arrows along edges, trimmed to visible atom surfaces by default.
+
+        Shaft radius, head dimensions and numeric clearance are in Å. Set
+        clearance=0 for full edges. Use #RRGGBB or normalized RGB(A) colors
+        and opacity in 0..1.
+        """
+        self._add(
+            *self._segments_for(edges, clearance),
+            radius,
+            head_radius,
+            head_length,
+            color,
+            opacity,
+            shading,
+        )
+
+    def _add(self, starts, ends, source, radius, head_radius, head_length, color, opacity, shading):
         n = len(starts)
+        modes = shadings(shading, n, source)
         radii = values(radius, n, "radius", source=source)
         heads = (
             radii * 2
@@ -208,6 +327,7 @@ class Arrows(_Between):
                     headLength=lengths[i],
                     color=rgb[i],
                     opacity=alphas[i],
+                    shading=modes[i],
                 )
                 for i in range(n)
             ]
@@ -225,19 +345,49 @@ class Primitives:
         self.arrows = Arrows(self)
         self.cylinders = Cylinders(self)
 
-    def spheres(self, centers, *, radius=0.4, color="#808080", opacity=1.0):
+    def spheres(
+        self,
+        centers: ArrayLike,
+        *,
+        radius: Numeric = 0.4,
+        color: Color = "#808080",
+        opacity: Numeric = 1.0,
+        shading: Shadings = "lit",
+    ) -> None:
+        """Draw spheres with radii in Å, #RRGGBB or normalized RGB(A), opacity in 0..1."""
         points = _points(centers)
         n = len(points)
+        modes = shadings(shading, n)
         radii = values(radius, n, "radius")
         rgb, alpha = _styles(color, opacity, n)
         self._spheres.extend(
             [
-                Sphere(center=points[i].tolist(), radius=radii[i], color=rgb[i], opacity=alpha[i])
+                Sphere(
+                    center=points[i].tolist(),
+                    radius=radii[i],
+                    color=rgb[i],
+                    opacity=alpha[i],
+                    shading=modes[i],
+                )
                 for i in range(n)
             ]
         )
 
-    def lines(self, starts, ends, *, width_px=1.5, color="#202020", opacity=1.0, dash=None):
+    def lines(
+        self,
+        starts: ArrayLike,
+        ends: ArrayLike,
+        *,
+        width_px: Numeric = 1.5,
+        color: Color = "#202020",
+        opacity: Numeric = 1.0,
+        dash: DashPattern | None = None,
+    ) -> None:
+        """Draw lines with width_px in final image pixels.
+
+        Both distances in dash=(length, gap) are in world Ångströms.
+        Use #RRGGBB or normalized RGB(A) colors and opacity in 0..1.
+        """
         a, b = _segments(starts, ends)
         n = len(a)
         widths = values(width_px, n, "width_px")
@@ -261,21 +411,30 @@ class Primitives:
 
     def labels(
         self,
-        positions,
-        texts,
+        positions: ArrayLike,
+        texts: str | Sequence[str] | np.ndarray,
         *,
-        offset_px=(10, -10),
-        font_size_px=22,
-        color="#202020",
-        opacity=1.0,
-        align="left",
-    ):
+        offset_px: ArrayLike = (10, -10),
+        font_size_px: Numeric = 22,
+        color: Color = "#202020",
+        opacity: Numeric = 1.0,
+        align: HorizontalAlign | Sequence[HorizontalAlign] | np.ndarray = "left",
+        valign: VerticalAlign | Sequence[VerticalAlign] | np.ndarray = "baseline",
+    ) -> None:
+        """Place text at projected anchors plus offset_px=(right_px, down_px).
+
+        Offset and font size are in final image pixels. Use valign="middle"
+        to center vertically, with align="center" and offset_px=(0, 0) for
+        centered atom symbols. Colors are #RRGGBB or normalized RGB(A),
+        opacity is in 0..1.
+        """
         points = _points(positions)
         n = len(points)
         rgb, alpha = _styles(color, opacity, n)
         sizes = values(font_size_px, n, "font_size_px")
         strings = values(texts, n, "texts", kind="text")
         alignments = values(align, n, "align", kind="text")
+        vertical = values(valign, n, "valign", kind="text")
         offsets = np.asarray(offset_px)
         if offsets.shape == (2,):
             offsets = np.broadcast_to(offsets, (n, 2))
@@ -290,12 +449,23 @@ class Primitives:
                     color=rgb[i],
                     opacity=alpha[i],
                     align=alignments[i],
+                    valign=vertical[i],
                 )
                 for i in range(n)
             ]
         )
 
-    def mesh(self, vertices, triangles, *, color="#808080", opacity=1.0, edges=None):
+    def mesh(
+        self,
+        vertices: ArrayLike,
+        triangles: ArrayLike,
+        *,
+        color: Color = "#808080",
+        opacity: float = 1.0,
+        edges: EdgeStyle | None = None,
+        shading: Shading = "lit",
+    ) -> None:
+        """Draw indexed triangles. Vertices use Å and edge widths use px."""
         rgb, alpha = _styles(color, opacity, 1)
         indices = _array(triangles, (len(triangles), 3), "triangles", integer=True)
         if isinstance(edges, dict):
@@ -309,11 +479,21 @@ class Primitives:
                 color=rgb[0],
                 opacity=alpha[0],
                 depthMode="shell",
+                shading=shading,
                 edges=edges,
             )
         )
 
-    def polygon(self, vertices, *, color="#808080", opacity=1.0, edges=None):
+    def polygon(
+        self,
+        vertices: ArrayLike,
+        *,
+        color: Color = "#808080",
+        opacity: float = 1.0,
+        edges: EdgeStyle | None = None,
+        shading: Shading = "lit",
+    ) -> None:
+        """Draw a planar convex polygon in boundary order. Vertices use Å and edge widths use px."""
         points = _points(vertices)
         if len(points) < 3:
             raise ValueError("Polygon requires at least three vertices.")
@@ -328,4 +508,4 @@ class Primitives:
         if (turns <= 1e-10).any() or not np.isclose(angles.sum(), 2 * np.pi):
             raise ValueError("Expected a convex polygon in boundary order.")
         triangles = [[0, i, i + 1] for i in range(1, len(points) - 1)]
-        self.mesh(points, triangles, color=color, opacity=opacity, edges=edges)
+        self.mesh(points, triangles, color=color, opacity=opacity, edges=edges, shading=shading)

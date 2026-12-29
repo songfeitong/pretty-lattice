@@ -109,7 +109,7 @@ prl render --batch figures.json --json
 
 ### 可编程 Python 绘图引擎
 
-对于数据驱动着色、非周期团簇、有向箭头、半透明多边形、3D 锚定标签、任意相机矩阵、统一物理比例尺（`pixels_per_angstrom`）以及精确 3D→2D 像素投影（无缝叠加 Matplotlib）：
+用 `Scene` 读取晶体文件、ASE 对象或 NumPy 数组。定量配色可用 `shading="unlit"` 关闭光照，标签可用 `valign="middle"` 垂直居中。
 
 ```python
 import pretty_lattice as pl
@@ -122,7 +122,7 @@ result = scene.render("SrTiO3.png", background="transparent")
 xy = result.project(scene.atoms.positions)
 ```
 
-供 AI Agent 使用的技能说明见 [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md)。
+可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/SKILL.md#python-engine-quickstart)。通过 `result.warnings` 查看软件渲染回退和导出警告。
 
 ## 示例
 

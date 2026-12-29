@@ -210,25 +210,62 @@ def test_discovery_precedence(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("backend", ["gpu", "software"])
-def test_browser_flags_and_process_group(backend, monkeypatch):
+@pytest.mark.parametrize(
+    "platform,display,wayland,egl",
+    [
+        ("linux", None, None, True),
+        ("linux", ":1", None, False),
+        ("linux", None, "wayland-0", False),
+        ("darwin", None, None, False),
+    ],
+)
+def test_browser_flags_and_process_group(
+    backend, monkeypatch, tmp_path, platform, display, wayland, egl
+):
+    monkeypatch.setattr(sys, "platform", platform)
+    for key, value in [("DISPLAY", display), ("WAYLAND_DISPLAY", wayland)]:
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
     monkeypatch.setattr(engine.subprocess, "Popen", lambda args, **kwargs: (args, kwargs))
     url = "http://127.0.0.1:123/render#secret"
-    args, kwargs = engine._launch_browser(Path("chrome"), "profile", backend, url, False)
+    args, kwargs = engine._launch_browser(Path("chrome"), str(tmp_path), backend, url, False)
     assert args[-1] == url
     assert {
         "--headless",
         "--no-first-run",
         "--no-default-browser-check",
-        "--user-data-dir=profile",
+        f"--user-data-dir={tmp_path}",
     } <= set(args)
     assert ("--enable-gpu" in args) == (backend == "gpu")
-    for flag in ("--use-gl=angle", "--use-angle=swiftshader"):
-        assert (flag in args) == (backend == "software")
+    assert ("--use-gl=angle" in args) == (backend == "software" or egl)
+    assert ("--use-angle=swiftshader" in args) == (backend == "software")
+    assert ("--use-angle=gl-egl" in args) == (backend == "gpu" and egl)
     assert kwargs["stdout"] == subprocess.DEVNULL
     if os.name == "nt":
         assert kwargs["creationflags"] == subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         assert kwargs["start_new_session"]
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_early_exit_stderr_tail(tmp_path, monkeypatch, verbose, capfd):
+    popen = subprocess.Popen
+
+    def launch(args, **kwargs):
+        code = "import sys; sys.stderr.write('prefix' + 'x'*100000 + 'No usable sandbox!'); exit(7)"
+        return popen([sys.executable, "-c", code], **kwargs)
+
+    monkeypatch.setattr(engine.subprocess, "Popen", launch)
+    process = engine._launch_browser(Path("chrome"), str(tmp_path), "gpu", "url", verbose)
+    assert process.wait(timeout=5) == 7
+    with pytest.raises(RuntimeError, match="exit code 7") as error:
+        engine._wait_for_result(make_job(), process, engine.time.monotonic() + 5, str(tmp_path))
+    message = str(error.value)
+    assert "prefix" not in message and len(message) < 2150
+    assert ("No usable sandbox!" in message) == (not verbose)
+    assert ("No usable sandbox!" in capfd.readouterr().err) == verbose
 
 
 @pytest.mark.parametrize(
@@ -258,6 +295,7 @@ def test_only_auto_retries_explicit_creation_failure(monkeypatch, backend, stage
     if retry:
         result, chosen = engine.run_browser(*args)
         assert chosen == "software" and result.data == PNG
+        assert result.meta.warnings[0].code == "webgl2-gpu-fallback-to-software"
         assert [item[1] for item in attempts] == ["gpu", "software"]
         assert attempts[0][0] != attempts[1][0]
         assert attempts[0][2] == attempts[1][2]

@@ -156,6 +156,130 @@
           "meshQuality": "xhigh"
         }
       }
+    },
+    {
+      "name": "unlit-primitives-and-label-vertical-alignment",
+      "document": {
+        "version": 1,
+        "camera": {
+          "outward": [0, 0, 1],
+          "up": [0, 1, 0],
+          "target": [0, 0, 0]
+        },
+        "frame": {
+          "mode": "fit",
+          "widthPx": 800,
+          "heightPx": 600,
+          "paddingPx": 32
+        },
+        "background": "#ffffff",
+        "material": "modern-matte",
+        "lighting": {
+          "intensityScale": 1
+        },
+        "fog": null,
+        "spheres": [
+          {
+            "center": [0, 0, 0],
+            "radius": 0.4,
+            "color": "#3a61cf",
+            "opacity": 1,
+            "shading": "unlit"
+          }
+        ],
+        "cylinders": [
+          {
+            "start": [0, 0, 0],
+            "end": [1.6, 0, 0],
+            "radius": 0.1,
+            "startColor": "#3a61cf",
+            "endColor": "#e15949",
+            "opacity": 0.9,
+            "shading": "unlit"
+          }
+        ],
+        "arrows": [
+          {
+            "start": [0, 0.5, 0],
+            "end": [0, 2, 0],
+            "shaftRadius": 0.045,
+            "headRadius": 0.12,
+            "headLength": 0.32,
+            "color": "#e15949",
+            "opacity": 1,
+            "shading": "unlit"
+          }
+        ],
+        "meshes": [
+          {
+            "vertices": [
+              [0, 0, 0],
+              [1, 0, 0],
+              [0, 1, 0]
+            ],
+            "triangles": [
+              [0, 1, 2]
+            ],
+            "color": "#74c2f5",
+            "opacity": 0.35,
+            "depthMode": "shell",
+            "edges": {
+              "color": "#355c86",
+              "widthPx": 1.5,
+              "opacity": 0.8
+            },
+            "shading": "unlit"
+          }
+        ],
+        "lines": [],
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "center",
+            "valign": "baseline"
+          },
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "center",
+            "valign": "middle"
+          },
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "center",
+            "valign": "top"
+          },
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "center",
+            "valign": "bottom"
+          }
+        ],
+        "export": {
+          "format": "png",
+          "supersampling": 2,
+          "meshQuality": "high"
+        }
+      }
     }
   ],
   "invalid": [
@@ -267,6 +391,96 @@
             "color": "#000000",
             "opacity": 1,
             "align": "left"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-spheres-shading",
+      "patch": {
+        "spheres": [
+          {
+            "center": [0, 0, 0],
+            "radius": 0.4,
+            "color": "#3a61cf",
+            "opacity": 1,
+            "shading": "flat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-cylinders-shading",
+      "patch": {
+        "cylinders": [
+          {
+            "start": [0, 0, 0],
+            "end": [1.6, 0, 0],
+            "radius": 0.1,
+            "startColor": "#3a61cf",
+            "endColor": "#e15949",
+            "opacity": 0.9,
+            "shading": "flat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-arrows-shading",
+      "patch": {
+        "arrows": [
+          {
+            "start": [0, 0.5, 0],
+            "end": [0, 2, 0],
+            "shaftRadius": 0.045,
+            "headRadius": 0.12,
+            "headLength": 0.32,
+            "color": "#e15949",
+            "opacity": 1,
+            "shading": "flat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-meshes-shading",
+      "patch": {
+        "meshes": [
+          {
+            "vertices": [
+              [0, 0, 0],
+              [1, 0, 0],
+              [0, 1, 0]
+            ],
+            "triangles": [
+              [0, 1, 2]
+            ],
+            "color": "#74c2f5",
+            "opacity": 0.35,
+            "depthMode": "shell",
+            "edges": {
+              "color": "#355c86",
+              "widthPx": 1.5,
+              "opacity": 0.8
+            },
+            "shading": "flat"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-labels-valign",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "center",
+            "valign": "center"
           }
         ]
       }

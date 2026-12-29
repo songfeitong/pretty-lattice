@@ -17,6 +17,10 @@ from pydantic import (
 
 MAX_CYLINDERS = 250_000
 
+Shading = Literal["lit", "unlit"]
+VerticalAlign = Literal["baseline", "middle", "top", "bottom"]
+HorizontalAlign = Literal["left", "center", "right"]
+
 Vec3 = Annotated[list[float], Field(min_length=3, max_length=3)]
 Vec2 = Annotated[list[float], Field(min_length=2, max_length=2)]
 HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$"), AfterValidator(str.lower)]
@@ -94,6 +98,7 @@ class Sphere(_Model):
     radius: PositiveFloat
     color: HexColor
     opacity: Fraction
+    shading: Shading = "lit"
 
 
 class _Segment(_Model):
@@ -112,6 +117,7 @@ class Cylinder(_Segment):
     radius: PositiveFloat
     startColor: HexColor
     endColor: HexColor
+    shading: Shading = "lit"
 
 
 class Arrow(_Segment):
@@ -119,6 +125,7 @@ class Arrow(_Segment):
     headRadius: PositiveFloat
     headLength: PositiveFloat
     color: HexColor
+    shading: Shading = "lit"
 
     @model_validator(mode="after")
     def _check_head(self) -> Self:
@@ -140,6 +147,7 @@ class Mesh(_Model):
     opacity: Fraction
     depthMode: Literal["shell"]
     edges: MeshEdges | None
+    shading: Shading = "lit"
 
     @model_validator(mode="after")
     def _check_triangles(self) -> Self:
@@ -172,7 +180,8 @@ class Label(_Model):
     fontSizePx: PositiveFloat
     color: HexColor
     opacity: Fraction
-    align: Literal["left", "center", "right"]
+    align: HorizontalAlign
+    valign: VerticalAlign = "baseline"
 
 
 class Export(_Model):

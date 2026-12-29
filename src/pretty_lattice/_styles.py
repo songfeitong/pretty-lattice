@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from typing import Self
 
 import numpy as np
+
+from .render_document import Shading
+
+type Numeric = float | Sequence[float] | np.ndarray
+type Color = str | Sequence[str] | Sequence[float] | Sequence[Sequence[float]] | np.ndarray
+type Shadings = Shading | Sequence[Shading] | np.ndarray
 
 
 def values(value, count, name, *, source=None, kind="number"):
@@ -58,6 +66,13 @@ def colors(value, count, source=None):
     return hex_colors, a[:, 3] if a.shape[1] == 4 else None
 
 
+def shadings(value: Shadings, count: int, source=None) -> np.ndarray:
+    modes = values(value, count, "shading", source=source, kind="text")
+    if not np.isin(modes, ("lit", "unlit")).all():
+        raise ValueError("Expected shading 'lit' or 'unlit'.")
+    return modes
+
+
 class _View:
     def __init__(self, scene, indices=None):
         self._scene = scene
@@ -66,6 +81,7 @@ class _View:
             self._radii = np.full(len(self), self._default_radius)
             self._colors = np.full(len(self), "", dtype="U7")
             self._opacity = np.ones(len(self))
+            self._shading = np.full(len(self), "lit", dtype="U5")
             self._visible = np.ones(len(self), dtype=bool)
 
     def __len__(self):
@@ -84,6 +100,10 @@ class _View:
         return self._root._opacity[self._indices]
 
     @property
+    def shading(self):
+        return self._root._shading[self._indices]
+
+    @property
     def visible(self):
         return self._root._visible[self._indices]
 
@@ -98,7 +118,20 @@ class _View:
             keep &= self._matches(element)
         return type(self)(self._scene, self._indices[keep])
 
-    def set(self, *, radius=None, color=None, opacity=None, visible=None):
+    def set(
+        self,
+        *,
+        radius: Numeric | None = None,
+        color: Color | None = None,
+        opacity: Numeric | None = None,
+        visible: bool | Sequence[bool] | np.ndarray | None = None,
+        shading: Shadings | None = None,
+    ) -> Self:
+        """Style selected atoms or bonds, leaving omitted properties unchanged.
+
+        Radius is in Å. Supply #RRGGBB or normalized RGB(A) colors and opacity
+        in 0..1. Use shading="unlit" for colors independent of lighting.
+        """
         n, source = len(self), self._source()
         updates = {}
         if radius is not None:
@@ -113,6 +146,8 @@ class _View:
                 )
         if opacity is not None:
             updates["_opacity"] = values(opacity, n, "opacity", source=source)
+        if shading is not None:
+            updates["_shading"] = shadings(shading, n, source)
         if visible is not None:
             updates["_visible"] = values(visible, n, "visible", kind="bool", source=source)
         for attr, data in updates.items():

@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,7 +35,7 @@ from pretty_lattice.render_client import (
 )
 from pretty_lattice.render_client import _publish as _publish
 from pretty_lattice.render_document import RenderDocument
-from pretty_lattice.render_protocol import Backend
+from pretty_lattice.render_protocol import Backend, RenderWarning
 from pretty_lattice.server.app import create_app, resolve_static_root
 from pretty_lattice.server.launch_session import (
     LaunchSession,
@@ -64,14 +64,28 @@ def _launch_browser(
         args.extend(["--use-gl=angle", "--use-angle=swiftshader"])
     else:
         args.append("--enable-gpu")
-    return subprocess.Popen(
-        [*args, url],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=None if verbose else subprocess.DEVNULL,
-        start_new_session=os.name != "nt",
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-    )
+        if sys.platform.startswith("linux") and not (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        ):
+            args.extend(["--use-gl=angle", "--use-angle=gl-egl"])
+    # Chromium and its children may keep writing throughout a warm session.
+    with nullcontext() if verbose else (Path(profile) / "stderr.log").open("wb") as stderr:
+        return subprocess.Popen(
+            [*args, url],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            start_new_session=os.name != "nt",
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+        )
+
+
+def _stderr_tail(profile: str) -> str:
+    with suppress(OSError), (Path(profile) / "stderr.log").open("rb") as log:
+        size = log.seek(0, os.SEEK_END)
+        log.seek(max(0, size - 2048))
+        return log.read(2048).decode(errors="replace").strip()
+    return ""
 
 
 def _stop_browser(process: subprocess.Popen) -> None:
@@ -165,14 +179,14 @@ def _attempt(
     with _serve(job, deadline, verbose) as url, TemporaryDirectory(prefix="prl-render-") as profile:
         process = _launch_browser(browser, profile, backend, url, verbose)
         try:
-            return _wait_for_result(job, process, deadline)
+            return _wait_for_result(job, process, deadline, profile)
         finally:
             job.cancel()
             _stop_browser(process)
 
 
 def _wait_for_result(
-    job: RenderJob, process: subprocess.Popen, deadline: float
+    job: RenderJob, process: subprocess.Popen, deadline: float, profile: str
 ) -> RenderResult | RenderError:
     while True:
         if job.cancelled is not None and job.cancelled.is_set():
@@ -183,9 +197,10 @@ def _wait_for_result(
         except TimeoutError:
             status = process.poll()
             if status is not None and not job.done():
-                raise RuntimeError(
-                    f"Browser exited before rendering (exit code {status})."
-                ) from None
+                message = f"Browser exited before rendering (exit code {status})."
+                if tail := _stderr_tail(profile):
+                    message += f"\n{tail}"
+                raise RuntimeError(message) from None
 
 
 def run_browser(
@@ -202,12 +217,15 @@ def _run_with_fallback(
     backend: Backend,
     timeout: float,
     attempt: Callable[[RenderJob, Backend, float], RenderResult | RenderError],
+    *,
+    effective_backend: Backend | None = None,
 ) -> tuple[RenderResult, Backend]:
     deadline = time.monotonic() + timeout
-    selected = "gpu" if backend == "auto" else backend
+    selected = effective_backend or ("gpu" if backend == "auto" else backend)
     outcome = attempt(job, selected, deadline)
     if (
         backend == "auto"
+        and selected == "gpu"
         and isinstance(outcome, RenderError)
         and outcome.stage == "render"
         and outcome.code == "webgl2-context-creation-failed"
@@ -218,6 +236,14 @@ def _run_with_fallback(
     if isinstance(outcome, RenderError):
         code = f" ({outcome.code})" if outcome.code else ""
         raise RuntimeError(f"{outcome.stage}{code}: {outcome.message}")
+    if backend == "auto" and selected == "software":
+        warning = RenderWarning(
+            code="webgl2-gpu-fallback-to-software",
+            path="",
+            message="WebGL2 GPU initialization failed; rendered with SwiftShader software backend.",
+        )
+        meta = outcome.meta.model_copy(update={"warnings": (*outcome.meta.warnings, warning)})
+        outcome = replace(outcome, meta=meta)
     return outcome, selected
 
 

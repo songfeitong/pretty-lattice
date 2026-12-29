@@ -68,6 +68,8 @@ def fingerprint(browser: Path, backend: Backend, idle: float) -> str:
         add((path, info.st_mtime_ns, info.st_size))
 
     add((PROTOCOL_VERSION, __version__, package, sys.executable, sys.prefix, backend, idle))
+    if sys.platform.startswith("linux"):
+        add((os.environ.get("DISPLAY"), os.environ.get("WAYLAND_DISPLAY")))
     stamp(browser.resolve())
     stamp(package / "structures/scene_contract.json")
     data_dir = package / "data"

@@ -22,6 +22,20 @@ def test_wire_round_trip(document):
     RenderDocument.model_validate(document)
 
 
+def test_optional_shading_and_vertical_alignment_serialize_defaults(document):
+    defaults = RenderDocument.model_validate(document).model_dump(mode="json")
+    for kind in ("spheres", "cylinders", "arrows", "meshes"):
+        assert defaults[kind][0]["shading"] == "lit"
+        document[kind][0]["shading"] = "unlit"
+    assert defaults["labels"][0]["valign"] == "baseline"
+    document["labels"][0]["valign"] = "middle"
+    doc = RenderDocument.model_validate(document)
+    wire = json.loads(doc.model_dump_json())
+    for kind in ("spheres", "cylinders", "arrows", "meshes"):
+        assert wire[kind][0]["shading"] == "unlit"
+    assert wire["labels"][0]["valign"] == "middle"
+
+
 def test_nullable_fields_are_required_and_exclusive(document):
     def check(node):
         if isinstance(node, list):
@@ -74,6 +88,14 @@ def test_nullable_fields_are_required_and_exclusive(document):
         ("spheres.0.radius", 0),
         ("spheres.0.color", "#ffffff00"),
         ("background", "#aaa"),
+        ("background", "white"),
+        ("background", "black"),
+        ("lines.0.shading", "unlit"),
+        ("spheres.0.shading", None),
+        ("cylinders.0.shading", None),
+        ("arrows.0.shading", None),
+        ("meshes.0.shading", None),
+        ("labels.0.valign", None),
         ("cylinders.0.end", [1e-11, 0, 0]),
         ("arrows.0.end", [0, 0, 0]),
         ("arrows.0.headLength", 1),

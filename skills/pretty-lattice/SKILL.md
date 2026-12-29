@@ -1,6 +1,6 @@
 ---
 name: pretty-lattice
-description: Inspect crystal structures and render publication-ready crystal figures (PNG, JPG, PDF, ZIP) headlessly with Pretty Lattice (`prl`), or launch the interactive GUI preloaded with a structure and FigureSpec recipe. Use whenever asked to visualize CIF/POSCAR/crystal structures, generate multi-angle paper figures, or iterate on crystal figure styling.
+description: Inspect crystal structures and render publication-ready crystal figures (PNG, JPG, PDF, ZIP) headlessly with Pretty Lattice (`prl`), or launch the interactive GUI preloaded with a structure and FigureSpec recipe. Use the Python engine for molecular clusters, periodic graph edges, data-driven styling and exact Matplotlib projections. Use for structure visualization, multi-angle paper figures and styling iterations.
 ---
 
 # Pretty Lattice (`prl`) — Agent Crystal Figure Workflow
@@ -113,31 +113,106 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 }
 ```
 
-## Programmable Python Engine (`import pretty_lattice as pl`)
+## Python Engine Quickstart
 
-For data-driven figures, custom 3D overlays (arrows, polygons, dashed lines, 3D-anchored labels), non-periodic clusters/molecules, arbitrary SciPy camera matrices, equal physical scale (`pixels_per_angstrom`), or Matplotlib/SVG compositing via exact 3D→2D pixel projection, use the Python API directly instead of stretching CLI flags:
+Use Python 3.12+ with `pretty-lattice` installed and a local Chromium-based browser.
+The examples are independent and need no input files. In a source checkout, build
+the matching web bundle first with `(cd web && bun install && bun run build)`.
+Use `scene.compile()` to validate the scene without a browser.
+
+### Non-periodic cluster and centered labels
 
 ```python
+import numpy as np
+from scipy.spatial.transform import Rotation
 import pretty_lattice as pl
 
-scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal-nn")
-scene.atoms.where(element="Ti").set(radius=0.55)
-scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))  # or Camera.crystal / Camera.from_matrix(R)
-scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
-result = scene.render("SrTiO3.png", supersampling=2, background="transparent")
-xy = result.project(scene.atoms.positions)  # pixel-center coords matching plt.imshow(..., origin="upper")
+xyz = np.array([[0, 0, 0], [0.76, 0.59, 0], [-0.76, 0.59, 0]])
+symbols = ["O", "H", "H"]
+scene = pl.Scene.from_arrays(xyz, symbols, edges=[[0, 1], [0, 2]])
+scene.atoms.set(radius=[0.32, 0.22, 0.22], color=["#ec856d", "#b2dcef", "#b2dcef"])
+scene.bonds.set(radius=0.06)
+scene.labels(xyz, symbols, offset_px=(0, 0), align="center", valign="middle",
+             font_size_px=28)
+R = Rotation.from_euler("xy", [20, -15], degrees=True).as_matrix()
+scene.camera = pl.Camera.from_matrix(R)
+scene.frame = pl.Frame.fit(900, 600, padding_px=60)
+with pl.Session() as session:
+    result = session.render(scene, "cluster.png", background="white")
+    pdf = session.render(scene, "cluster.pdf", background="transparent")
+xy = result.project(xyz)
+print(xy, result.backend, result.webgl_renderer, result.warnings, pdf.warnings)
 ```
 
-For ML/MoE directed periodic edges or non-periodic clusters (`ase.Atoms`, `pymatgen`, or raw NumPy arrays):
+With optional ASE installed, a non-periodic `Atoms` object can be passed directly.
+This example draws its bonds explicitly.
 
 ```python
-scene = pl.Scene.from_structure(atoms, bonding=None)  # or pl.Scene.from_arrays(positions=xyz, elements=els)
-edges = scene.edges(src=edge_index[0], dst=edge_index[1], image=edge_shift, directed=True)
-scene.arrows.between(edges, color=edge_colors, radius=edge_radii, clearance="atoms")
-scene.mesh(vertices=plane_xyz, triangles=tris, color="#74c2f5", opacity=0.35)
-scene.labels(positions=xyz, texts=names, offset_px=(12, -12))
-result = scene.render("attention.pdf")  # vector Geist text in PDF; use `with pl.Session() as s:` for loops
+from ase.build import molecule
+import pretty_lattice as pl
+
+atoms = molecule("H2O")
+scene = pl.Scene.from_structure(atoms, bonding=None)
+scene.atoms.set(radius=0.23)
+scene.cylinders.between(scene.edges([0, 0], [1, 2]), radius=0.05)
+scene.camera = pl.Camera.cartesian(outward=(1, 0, 0), up=(0, 0, 1))
+scene.render("ase-water.png")
 ```
+
+### Directed periodic edges with quantitative colors
+
+```python
+import numpy as np
+import pretty_lattice as pl
+
+cell = np.diag([4.0, 4.0, 6.0])
+xyz = np.array([[0, 0, 0], [2, 1, 0]])
+scene = pl.Scene.from_arrays(xyz, ["Si", "O"], cell=cell, pbc=(True, True, False))
+edges = scene.edges(src=[0, 1], dst=[1, 0], image=[[0, 0, 0], [1, 0, 0]], directed=True)
+scene.spheres(edges.ends[1], radius=0.4, color=scene.atoms.colors[0])
+weights = np.array([0.2, 0.9])
+rgba = np.column_stack([weights, np.full(2, 0.25), 1 - weights, np.ones(2)])
+scene.arrows.between(edges, radius=0.07, head_radius=0.16, head_length=0.32,
+                     clearance="atoms", color=rgba, shading="unlit")
+scene.lines([0, -0.6, 0], [4, -0.6, 0], width_px=2, dash=(0.2, 0.1))
+scene.camera = pl.Camera.cartesian(outward=(0, 0, 1), up=(0, 1, 0))
+result = scene.render("edges.pdf", size=(1000, 500))
+for warning in result.warnings:
+    print(warning.code, warning.path, warning.message)
+```
+
+Each edge ends at `xyz[dst] + image @ cell`. Rows retain their input order.
+The second edge reaches an image outside the displayed atoms, so the example
+adds that sphere explicitly. Arrows default to visible atom surface clearance.
+Use `clearance=0` for full segments. Cylinders default to zero clearance.
+
+### Units and export checks
+
+- Positions, radii, arrow heads, numerical clearance and both values in
+  `dash=(length, gap)` use Å. Line widths, label sizes and `offset_px=(right, down)`
+  use final image pixels. For equal scale across panels use
+  `pl.Frame.fixed(1200, 900, pixels_per_angstrom=80)` and check for clipping.
+- `Camera.from_matrix(R)` takes a world-to-camera rotation with rows
+  `[right, up, outward]`. Outward points toward the viewer. For axes in columns
+  pass `convention="camera_to_world"`.
+- `result.project(xyz)` returns Matplotlib pixel centers for
+  `imshow(..., origin="upper")`, with (0, 0) at the first pixel center.
+  For canvas coordinates use `convention="canvas"`, which adds 0.5 on both axes.
+- Use `#RRGGBB` or RGB(A) arrays in 0..1. Alpha multiplies opacity.
+  Set `shading="unlit"` to keep lighting from changing quantitative colormaps.
+  Compositing still changes translucent pixels. Background accepts `"white"`,
+  `"black"`, `"transparent"` or `#RRGGBB`.
+- PDF labels are native vector text over raster geometry. PNG and PDF share
+  Geist Regular. Latin atom symbols, Å and ₂ work. Missing glyphs such as
+  α, β and 中 become `?` with a `missing-glyph` warning. For other scripts or
+  math, overlay text using the projected coordinates and a suitable font.
+- Depth peeling handles eight transparent layers **per pixel**. If you see
+  `transparent-depth-peeling-overflow`, reduce overlapping translucent surfaces
+  or change the view. Count surface intersections, not just objects.
+- On headless Linux the GPU launch requests ANGLE EGL. If WebGL2 initialization
+  fails, `backend="auto"` reuses SwiftShader for the session and reports
+  `webgl2-gpu-fallback-to-software`. Inspect `result.webgl_renderer` for the
+  actual renderer. Use `backend="gpu"` to disable the retry.
 
 ## Tips for Publication Figures
 
