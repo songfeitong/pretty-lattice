@@ -3,25 +3,35 @@ import type { PreparedRenderDocument } from "./projection";
 import { isVisible, lineStyleKey, type RenderDocument } from "./schema";
 import { buildSolidBatch, tubeParts, type SolidBatch, type SolidGroup, type Tube } from "./solidBatches";
 
-function buckets() {
+function solidBuckets() {
   return {
     spheres: [] as RenderDocument["spheres"],
     cylinders: [] as Tube[],
     arrows: [] as Tube[],
     meshes: [] as RenderDocument["meshes"],
+  };
+}
+
+function buckets() {
+  return {
+    lit: solidBuckets(),
+    unlit: solidBuckets(),
     strokes: new Map<string, Segment[]>(),
   };
 }
 
 function buildPass(items: ReturnType<typeof buckets>, prepared: PreparedRenderDocument, transparent: boolean) {
   const solids: SolidBatch[] = [];
-  function emit(group: SolidGroup) {
-    if (group.items.length) solids.push(buildSolidBatch(group, prepared, transparent));
+  for (const shading of ["lit", "unlit"] as const) {
+    const group = items[shading];
+    function emit(batch: SolidGroup) {
+      if (batch.items.length) solids.push(buildSolidBatch(batch, shading, prepared, transparent));
+    }
+    emit({ kind: "sphere", items: group.spheres });
+    emit({ kind: "cylinder", items: group.cylinders });
+    emit({ kind: "arrow", items: group.arrows });
+    emit({ kind: "mesh", items: group.meshes });
   }
-  emit({ kind: "sphere", items: items.spheres });
-  emit({ kind: "cylinder", items: items.cylinders });
-  emit({ kind: "arrow", items: items.arrows });
-  emit({ kind: "mesh", items: items.meshes });
   const lines = Array.from(items.strokes.values(), segments =>
     buildLineBatch(segments, prepared.document.export.supersampling));
   return { solids, lines };
@@ -34,14 +44,14 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
   const pass = ({ opacity }: { opacity: number }) => opacity < 1 ? translucent : solid;
 
   for (const sphere of doc.spheres) {
-    if (isVisible(sphere)) pass(sphere).spheres.push(sphere);
+    if (isVisible(sphere)) pass(sphere)[sphere.shading ?? "lit"].spheres.push(sphere);
   }
   for (const tube of tubeParts(prepared)) {
-    const group = pass(tube);
+    const group = pass(tube)[tube.shading];
     (tube.kind === "arrow" ? group.arrows : group.cylinders).push(tube);
   }
   for (const mesh of doc.meshes) {
-    if (isVisible(mesh) && mesh.triangles.length) pass(mesh).meshes.push(mesh);
+    if (isVisible(mesh) && mesh.triangles.length) pass(mesh)[mesh.shading ?? "lit"].meshes.push(mesh);
   }
   for (const segment of lineSegments(prepared)) {
     const { strokes } = pass(segment.style);
@@ -53,6 +63,13 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
 
   const opaque = buildPass(solid, prepared, false);
   const transparent = buildPass(translucent, prepared, true);
+  // Convex front faces contribute at most one layer per instance. A single
+  // double-sided mesh can fold back over itself once per triangle.
+  let maxTransparentLayers = 0;
+  for (const { target, mesh } of transparent.solids) {
+    maxTransparentLayers += target === "polyhedron" ? mesh.geometry.index!.count / 3 : mesh.instanceCount;
+  }
+  for (const line of transparent.lines) maxTransparentLayers += line.geometry.instanceCount;
   function dispose() {
     for (const { solids, lines } of [opaque, transparent]) {
       for (const { mesh } of solids) mesh.dispose();
@@ -62,5 +79,5 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
       }
     }
   }
-  return { opaque, transparent, dispose };
+  return { opaque, transparent, maxTransparentLayers, dispose };
 }

@@ -7,6 +7,20 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 
 export const PEEL_LAYERS = 8;
 
+// Query results only become available after yielding to the browser. This
+// avoids reading up to 256 MiB of RGBA data for a single yes/no answer.
+async function samplesPassed(context: WebGL2RenderingContext, query: WebGLQuery): Promise<boolean> {
+  try {
+    while (!context.getQueryParameter(query, context.QUERY_RESULT_AVAILABLE)) {
+      if (context.isContextLost()) return false;
+      await new Promise(resolve => setTimeout(resolve, 1));
+    }
+    return context.getQueryParameter(query, context.QUERY_RESULT);
+  } finally {
+    context.deleteQuery(query);
+  }
+}
+
 function depthTarget(width: number, height: number) {
   return new WebGLRenderTarget(width, height, {
     depthTexture: new DepthTexture(width, height, UnsignedIntType),
@@ -97,7 +111,10 @@ export function createDepthPeeling(width: number, height: number) {
   });
   const quad = new FullScreenQuad(under);
 
-  function render(gl: WebGLRenderer, scene: Scene, camera: Camera, solid: Group, translucent: Group) {
+  function render(
+    gl: WebGLRenderer, scene: Scene, camera: Camera, solid: Group, translucent: Group,
+    checkOverflow: boolean,
+  ) {
     const { background, fog } = scene;
     const { autoClear } = gl;
     const color = gl.getClearColor(new Color());
@@ -120,18 +137,38 @@ export function createDepthPeeling(width: number, height: number) {
       translucent.visible = true;
       gl.setClearColor(0, 0);
       quad.material = under;
-      for (let k = 0; k < PEEL_LAYERS; k++) {
+      function peel(k: number) {
         const layer = layers[k % 2]!;
         uniforms.hasPrevious.value = k > 0;
         uniforms.previousDepth.value = k ? layers[(k - 1) % 2]!.depthTexture : null;
         gl.autoClear = true;
         gl.setRenderTarget(layer);
         gl.render(scene, camera);
+        return layer;
+      }
 
+      for (let k = 0; k < PEEL_LAYERS; k++) {
+        const layer = peel(k);
         gl.autoClear = k === 0;
         gl.setRenderTarget(accum);
         under.uniforms.layer!.value = layer.texture;
         quad.render(gl);
+      }
+
+      let overflow: Promise<boolean> | undefined;
+      if (checkOverflow) {
+        const context = gl.getContext() as WebGL2RenderingContext;
+        const query = context.createQuery();
+        if (!query) throw new Error("Could not allocate transparency occlusion query.");
+        context.beginQuery(context.ANY_SAMPLES_PASSED, query);
+        try {
+          peel(PEEL_LAYERS);
+        } finally {
+          context.endQuery(context.ANY_SAMPLES_PASSED);
+          context.flush();
+          overflow = samplesPassed(context, query);
+        }
+        gl.autoClear = false;
       }
 
       // WebGL's default premultiplied canvas is unpremultiplied by the browser.
@@ -139,6 +176,7 @@ export function createDepthPeeling(width: number, height: number) {
       gl.setRenderTarget(null);
       quad.material = over;
       quad.render(gl);
+      return overflow;
     } finally {
       gl.setRenderTarget(null);
       gl.autoClear = autoClear;

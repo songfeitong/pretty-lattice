@@ -63,6 +63,11 @@ setOffscreenExportRendererRuntimeForTesting({
           fog: scene.fog?.color.getHexString(target ? "srgb-linear" : "srgb") ?? null,
           zoom: camera.zoom,
           children: children.map(c => c.type),
+          materials: children.flatMap(c => {
+            if (!("isBatchedMesh" in c) || !("material" in c)) return [];
+            const { type, toneMapped, fog } = c.material as Material & { fog: boolean };
+            return [{ type, toneMapped, fog }];
+          }),
           passes: children.flatMap(c => {
             if (!("material" in c)) return [];
             const { depthTest, depthWrite, transparent, blending } = c.material as Material;
@@ -94,9 +99,14 @@ const crystal: RenderJobPayload = {
 };
 const doc = allPrimitives();
 doc.meshes[0]!.opacity = 0.5;
+doc.cylinders[0]!.shading = "unlit";
+doc.arrows[0]!.shading = "unlit";
 doc.background = "#123abc";
 doc.fog = { start: 0.1, amount: 0.7 };
 doc.labels = [{ ...label, anchor: [1, 0, 0], align: "center", offsetPx: [2, 3] }];
+for (const valign of ["baseline", "middle", "top", "bottom"] as const) {
+  doc.labels.push({ ...doc.labels[0]!, valign, text: "Co", fontSizePx: 40 });
+}
 const job = { kind: "document", fileName: "figure.json", document: doc } as const;
 const stages: string[] = [];
 await executeRenderJob(crystal);

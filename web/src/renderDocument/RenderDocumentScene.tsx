@@ -2,6 +2,7 @@ import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { Color, DoubleSide, Fog, type Group } from "three";
 
+import type { FigureSpecWarning } from "../model/figureSpecResolver";
 import {
   batchedInstanceRgbaProgramCacheKey,
   enableBatchedInstanceRgba,
@@ -10,14 +11,20 @@ import { renderOffscreenSceneCanvas } from "../scene/exportRenderer";
 import { MaterialPresetLights } from "../scene/MaterialPresetLights";
 import { resolveStructureMaterialFamiliesForStyle } from "../scene/materialPresetResolver";
 import { StructureMaterial } from "../scene/StructureMaterial";
-import { createDepthPeeling } from "./depthPeeling";
+import { createDepthPeeling, PEEL_LAYERS } from "./depthPeeling";
 import { configureDocumentCamera, type PreparedRenderDocument } from "./projection";
 import { buildSceneBatches } from "./sceneBatches";
 
-export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocument }) {
+const unlit = resolveStructureMaterialFamiliesForStyle({ materialPreset: "2d" });
+
+export function RenderDocumentScene({ prepared, onOverflowCheck }: {
+  prepared: PreparedRenderDocument;
+  onOverflowCheck?: (result: Promise<boolean>) => void;
+}) {
   const { document: doc } = prepared;
   const families = resolveStructureMaterialFamiliesForStyle({ materialPreset: doc.material });
-  const { opaque, transparent, dispose } = useMemo(() => buildSceneBatches(prepared), [prepared]);
+  const { opaque, transparent, maxTransparentLayers, dispose } =
+    useMemo(() => buildSceneBatches(prepared), [prepared]);
   const solid = useRef<Group>(null);
   const translucent = useRef<Group>(null);
   const peeling = useMemo(() => {
@@ -42,7 +49,9 @@ export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocu
 
   // Positive priority takes over R3F's draw after the camera lights update.
   useFrame(({ gl, scene, camera }) => {
-    peeling?.render(gl, scene, camera, solid.current!, translucent.current!);
+    const check = peeling?.render(gl, scene, camera, solid.current!, translucent.current!,
+      !!onOverflowCheck && maxTransparentLayers > PEEL_LAYERS);
+    if (check) onOverflowCheck?.(check);
   }, peeling ? 1 : 0);
 
   return (
@@ -53,18 +62,18 @@ export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocu
       />
       {[opaque, transparent].map((pass, i) => (
         <group key={i} ref={pass === opaque ? solid : translucent}>
-          {pass.solids.map(({ mesh, target }) => {
+          {pass.solids.map(({ mesh, target, shading }) => {
             const shell = target === "polyhedron";
             // A slope-scaled offset can move a tilted face several pixels past a nearby sphere.
             // In depth peels, separate coplanar edges by just more than the depth tolerance.
             return (
               <primitive key={mesh.uuid} object={mesh}>
                 <StructureMaterial
-                  materialFamily={families[target]}
+                  materialFamily={shading === "unlit" ? unlit[target] : families[target]}
                   color="#ffffff"
                   depthWrite
                   opacity={1}
-                  toneMapped={doc.material !== "2d"}
+                  toneMapped={shading === "lit" && doc.material !== "2d"}
                   transparent={false}
                   side={shell ? DoubleSide : undefined}
                   polygonOffset={shell}
@@ -91,15 +100,17 @@ export function documentFog({ document: doc, depthSpan, cameraDistance }: Prepar
   return new Fog(background, near, far);
 }
 
-export function renderDocumentCanvas(prepared: PreparedRenderDocument) {
+export async function renderDocumentCanvas(prepared: PreparedRenderDocument, warnings?: FigureSpecWarning[]) {
   const { document: doc, projection } = prepared;
   const backgroundColor = doc.background === "transparent" ? null : doc.background;
-  return renderOffscreenSceneCanvas({
+  let overflow: Promise<boolean> | undefined;
+  const canvas = await renderOffscreenSceneCanvas({
     backgroundColor,
     width: projection.widthPx,
     height: projection.heightPx,
     supersampling: doc.export.supersampling,
-    element: <RenderDocumentScene prepared={prepared} />,
+    element: <RenderDocumentScene prepared={prepared}
+      onOverflowCheck={warnings ? result => { overflow = result; } : undefined} />,
     configureFrame({ camera, scene }) {
       if (!("isOrthographicCamera" in camera) || !camera.isOrthographicCamera) throw new Error("Expected an orthographic export camera.");
       configureDocumentCamera(camera, prepared);
@@ -107,4 +118,12 @@ export function renderDocumentCanvas(prepared: PreparedRenderDocument) {
       scene.fog = documentFog(prepared);
     },
   });
+  if (overflow && await overflow) {
+    warnings?.push({
+      code: "transparent-depth-peeling-overflow",
+      path: "",
+      message: `More than ${PEEL_LAYERS} overlapping transparent layers detected; deeper layers were clipped.`,
+    });
+  }
+  return canvas;
 }

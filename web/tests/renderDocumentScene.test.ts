@@ -38,6 +38,30 @@ test("solid batches split by alpha, preserve outer caps and place cone tip at th
   dispose();
 });
 
+test("both opacity passes separate unlit solids, including split cylinders and arrow heads", () => {
+  const doc = fixture({ spheres: [] });
+  const source = allPrimitives();
+  for (const opacity of [1, 0.5]) {
+    for (const shading of ["lit", "unlit"] as const) {
+      doc.spheres.push({ ...source.spheres[0]!, opacity, shading });
+      doc.cylinders.push({ ...source.cylinders[0]!, opacity, shading });
+      doc.arrows.push({ ...source.arrows[0]!, opacity, shading });
+      doc.meshes.push({ ...source.meshes[0]!, opacity, shading, edges: null });
+    }
+    doc.spheres.push({ ...source.spheres[0]!, opacity });
+    doc.lines.push({ ...line, opacity });
+  }
+  const { opaque, transparent, maxTransparentLayers, dispose } = buildSceneBatches(prepareRenderDocument(doc));
+  for (const pass of [opaque, transparent]) {
+    expect(pass.solids.map(b => [b.shading, b.target, b.mesh.instanceCount])).toEqual([
+      ["lit", "atom", 2], ["lit", "bond", 2], ["lit", "bond", 2], ["lit", "polyhedron", 1],
+      ["unlit", "atom", 1], ["unlit", "bond", 2], ["unlit", "bond", 2], ["unlit", "polyhedron", 1],
+    ]);
+  }
+  expect(maxTransparentLayers).toBe(16);
+  dispose();
+});
+
 test("mesh boundary excludes coplanar diagonal and each independent dash restarts", () => {
   const doc = allPrimitives();
   const dash = { length: 0.5, gap: 0.3 };
@@ -159,7 +183,7 @@ test("split cylinders, arrows, mesh edges and line styles batch independently of
 });
 
 const browser = process.env.PRETTY_LATTICE_BROWSER;
-if (browser) test("Chrome peels a tilted plane per pixel independently of triangulation", async () => {
+if (browser) test("Chrome SwiftShader preserves mixed shading, per-pixel peeling and overflow diagnostics", async () => {
   const bundle = await Bun.build({
     entrypoints: [`${import.meta.dir}/renderDocumentPixels.ts`],
     target: "browser",
@@ -172,16 +196,29 @@ if (browser) test("Chrome peels a tilted plane per pixel independently of triang
     await Bun.write(`${dir}/test.html`, `<!doctype html><body><script type="module">${script.replaceAll("</script", "<\\/script")}</script>`);
     const proc = Bun.spawnSync([
       browser, "--headless", "--no-first-run", `--user-data-dir=${dir}/profile`,
-      "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--virtual-time-budget=60000",
+      "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--virtual-time-budget=600000",
       "--dump-dom", pathToFileURL(`${dir}/test.html`).href,
     ], { timeout: 25_000 });
     const output = proc.stdout.toString().match(/<pre>(.*?)<\/pre>/)?.[1];
     if (!output || proc.exitCode) throw new Error(proc.stderr.toString());
-    const { left, right, identical, closeLeft, closeRight, error } = JSON.parse(output);
+    const { left, right, identical, closeLeft, closeRight, mixed, eight, nine, occluded, error } = JSON.parse(output);
     if (error) throw new Error(error);
     expect(identical).toBe(true);
     expect(closeLeft).toEqual(right);
     expect(closeRight).toEqual(left);
+    for (const sample of mixed) {
+      expect(sample.left).toEqual([33, 145, 140, 255]);
+      expect(sample.right).toEqual(sample.left);
+      expect(sample.sphere).not.toEqual(sample.edge);
+      expect(sample.sphere[3]).toBe(255);
+      expect(sample.edge[3]).toBe(255);
+    }
+    expect(eight).toEqual([]);
+    expect(occluded).toEqual([]);
+    expect(nine).toEqual([{
+      code: "transparent-depth-peeling-overflow", path: "",
+      message: "More than 8 overlapping transparent layers detected; deeper layers were clipped.",
+    }]);
     for (const [pixel, expected] of [[left, [85, 169, 0, 192]], [right, [169, 85, 0, 192]]]) {
       for (let i = 0; i < 4; i++) expect(Math.abs(pixel[i] - expected[i])).toBeLessThanOrEqual(1);
     }

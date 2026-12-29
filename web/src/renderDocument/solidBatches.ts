@@ -7,9 +7,10 @@ import { setBatchedInstanceRgba } from "../scene/batchedInstanceRgba";
 import type { StructureMaterialTarget } from "../scene/materialPresetResolver";
 import { EXPORT_SCENE_MESH_DETAIL_PRESETS } from "../scene/StructureSceneObjects";
 import { localPoint, type PreparedRenderDocument } from "./projection";
-import { isVisible, type DocumentMesh, type RenderDocument, type Vec3 } from "./schema";
+import { isVisible, type DocumentMesh, type RenderDocument, type Shading, type Vec3 } from "./schema";
 
 export interface SolidBatch {
+  shading: Shading;
   target: StructureMaterialTarget;
   mesh: BatchedMesh;
 }
@@ -66,6 +67,7 @@ function surfaceBatch(items: DocumentMesh[], origin: Vec3) {
 }
 
 export interface Tube {
+  shading: Shading;
   kind: "cylinder" | "arrow";
   shape: 0 | 1 | 2 | 3;
   start: Vec3;
@@ -81,24 +83,24 @@ export function* tubeParts({ document: doc, origin }: PreparedRenderDocument): G
     if (!isVisible(c)) continue;
     const start = localPoint(c.start, origin);
     const end = localPoint(c.end, origin);
-    const { radius, opacity } = c;
+    const { radius, opacity, shading = "lit" } = c;
     if (c.startColor === c.endColor) {
-      yield { kind: "cylinder", shape: 0, start, end, radius, color: c.startColor, opacity };
+      yield { kind: "cylinder", shape: 0, start, end, radius, color: c.startColor, opacity, shading };
     } else {
       const middle = mid.set(...start).lerp(new Vector3(...end), 0.5).toArray();
-      yield { kind: "cylinder", shape: 1, start, end: middle, radius, color: c.startColor, opacity };
-      yield { kind: "cylinder", shape: 2, start: middle, end, radius, color: c.endColor, opacity };
+      yield { kind: "cylinder", shape: 1, start, end: middle, radius, color: c.startColor, opacity, shading };
+      yield { kind: "cylinder", shape: 2, start: middle, end, radius, color: c.endColor, opacity, shading };
     }
   }
   for (const arrow of doc.arrows) {
     if (!isVisible(arrow)) continue;
     const start = localPoint(arrow.start, origin);
     const end = localPoint(arrow.end, origin);
-    const { color, opacity } = arrow;
+    const { color, opacity, shading = "lit" } = arrow;
     const tip = new Vector3(...end);
     const base = mid.set(...start).sub(tip).setLength(arrow.headLength).add(tip).toArray();
-    yield { kind: "arrow", shape: 0, start, end: base, radius: arrow.shaftRadius, color, opacity };
-    yield { kind: "arrow", shape: 3, start: base, end, radius: arrow.headRadius, color, opacity };
+    yield { kind: "arrow", shape: 0, start, end: base, radius: arrow.shaftRadius, color, opacity, shading };
+    yield { kind: "arrow", shape: 3, start: base, end, radius: arrow.headRadius, color, opacity, shading };
   }
 }
 
@@ -108,7 +110,7 @@ export type SolidGroup =
   | { kind: "mesh"; items: DocumentMesh[] };
 
 export function buildSolidBatch(
-  group: SolidGroup, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
+  group: SolidGroup, shading: Shading, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
 ): SolidBatch {
   const detail = EXPORT_SCENE_MESH_DETAIL_PRESETS[doc.export.meshQuality];
   const segments = detail.bondRadialSegments;
@@ -118,7 +120,7 @@ export function buildSolidBatch(
   function batch(mesh: BatchedMesh, target: StructureMaterialTarget) {
     // Peeling selects the nearest fragment independently of instance order.
     mesh.sortObjects = !transparent;
-    return { mesh, target };
+    return { mesh, target, shading };
   }
   if (group.kind === "mesh") return batch(surfaceBatch(group.items, origin), "polyhedron");
   if (group.kind === "sphere") {

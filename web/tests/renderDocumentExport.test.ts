@@ -34,6 +34,12 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(result.frames[1].background).toBe(0x123abc);
   expect(result.frames[1].fog).toBe("123abc");
   expect(result.frames[1].children).toContain("LineSegments2");
+  for (const frame of [result.frames[1], result.frames[2]]) {
+    expect(frame.materials).toEqual([
+      { type: "MeshStandardMaterial", toneMapped: true, fog: true },
+      { type: "MeshBasicMaterial", toneMapped: false, fog: true },
+    ]);
+  }
   for (const pass of result.frames[1].passes) {
     expect(pass).toMatchObject({ depthTest: true, depthWrite: true, transparent: false });
   }
@@ -52,12 +58,20 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(result.pdfMeta.mimeType).toBe("application/pdf");
   expect(result.pdfMeta.projection).toEqual(result.png.projection);
   expect(result.fontEvents).toEqual(["PrettyLatticeDocumentGeist", "loaded", "added"]);
-  expect(result.pdfDrawCount).toBe(1);
+  expect(result.pdfDrawCount).toBe(5);
   const [text, x, y] = result.draws[0];
   expect(text).toBe("Geist");
   const scale = (301 - 2 * (10 + 1)) / 3.3;
   expect(x).toBeCloseTo(150.5 + 0.35 * scale + 2 - 2.417 * 14 / 2, 8);
   expect(y).toBe(103.5);
+  // Embedded Geist Regular: cap height 710, descent -295, units per em 1000.
+  const offsets = [0, 0.355, 0.71, -0.295];
+  for (const [i, offset] of offsets.entries()) {
+    const [text, left, baseline] = result.draws[i + 1];
+    expect(text).toBe("Co");
+    expect(left).toBe(result.draws[1][1]);
+    expect(baseline).toBeCloseTo(y + offset * 40, 8);
+  }
 
   const pdf = await PDFDocument.load(Buffer.from(result.pdf, "base64"));
   expect(pdf.getPage(0).getSize()).toEqual({ width: 301, height: 201 });
@@ -65,8 +79,10 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
     obj instanceof PDFRawStream ? [Buffer.from(decodePDFRawStream(obj).decode()).toString("latin1")] : [],
   );
   const page = streams.find(s => s.includes(" Tj"))!;
-  expect(page).toContain(`1 0 0 1 ${x} ${201 - y} Tm`);
-  expect(page.match(/ Tj/g)).toHaveLength(1);
+  for (const [, left, baseline] of result.draws.slice(0, result.pdfDrawCount)) {
+    expect(page).toContain(`1 0 0 1 ${left} ${201 - baseline} Tm`);
+  }
+  expect(page.match(/ Tj/g)).toHaveLength(5);
   expect(page.match(/ Do/g)).toHaveLength(1);
   const cmap = streams.find(s => s.includes("beginbfchar"))!;
   const counts = Array.from(cmap.matchAll(/(\d+) beginbfchar/g), m => Number(m[1]));
@@ -83,5 +99,5 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
     { code: "missing-glyph", path: "/labels/0/text" },
     { code: "label-outside-frame", path: "/labels/0" },
   ]);
-  expect(result.draws[1][0]).toBe("?");
+  expect(result.draws.at(-1)[0]).toBe("?");
 });

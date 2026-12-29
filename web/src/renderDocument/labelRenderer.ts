@@ -1,11 +1,9 @@
 import type { Font } from "@pdf-lib/fontkit";
-import type { PDFDocument, PDFFont } from "pdf-lib";
 
-import { createRasterPdf, geistRegularBytes, savePdfBlob } from "../export/pdfTextExport";
-import { canvasToPngBlob, hexColorToRgbComponents } from "../export/rasterCanvas";
+import { createRasterPdf, drawDocumentLabels, geistRegularBytes, savePdfBlob } from "../export/pdfTextExport";
+import { canvasToPngBlob } from "../export/rasterCanvas";
 import type { FigureSpecWarning } from "../model/figureSpecResolver";
 import { projectPoint, type PreparedRenderDocument } from "./projection";
-import type { DocumentLabel } from "./schema";
 
 const FONT_FEATURES = { kern: false, liga: false };
 const FONT_FAMILY = "PrettyLatticeDocumentGeist";
@@ -30,16 +28,15 @@ function documentFont() {
   });
 }
 
-interface PositionedLabel extends DocumentLabel {
-  baselineX: number;
-  baselineY: number;
-}
-
 function layoutLabels(
   { document: doc, projection }: PreparedRenderDocument,
   font: Font,
   warnings: FigureSpecWarning[],
-): PositionedLabel[] {
+) {
+  // Geist's capitals and digits share the cap line. Descent is signed.
+  const vertical = {
+    baseline: 0, middle: font.capHeight / 2, top: font.capHeight, bottom: font.descent,
+  };
   return doc.labels.map((label, index) => {
     const missing = new Set<string>();
     const text = Array.from(label.text, char => {
@@ -64,7 +61,7 @@ function layoutLabels(
     const [x, y] = projectPoint(projection, label.anchor);
     const shift = label.align === "right" ? width : label.align === "center" ? width / 2 : 0;
     const baselineX = x + label.offsetPx[0] - shift;
-    const baselineY = y + label.offsetPx[1];
+    const baselineY = y + label.offsetPx[1] + vertical[label.valign ?? "baseline"] * scale;
     const { minX, maxX, minY, maxY } = run.bbox;
     if (baselineX + Math.min(0, minX * scale) < 0 ||
         baselineX + Math.max(width, maxX * scale) > projection.widthPx ||
@@ -108,43 +105,7 @@ export async function encodeDocumentCanvas(
 
   const { pdf, page } = await createRasterPdf({ blob: await canvasToPngBlob(canvas), width, height });
   if (geist) {
-    const { rgb } = await import("pdf-lib");
-    pdf.registerFontkit(geist.fontkit);
-    const font = await pdf.embedFont(geist.bytes, { features: FONT_FEATURES });
-    for (const label of labels) {
-      page.drawText(label.text, {
-        color: rgb(...hexColorToRgbComponents(label.color)),
-        font,
-        opacity: label.opacity,
-        size: label.fontSizePx,
-        x: label.baselineX,
-        y: height - label.baselineY,
-      });
-    }
-    await splitUnicodeMapBlocks(pdf, font);
+    await drawDocumentLabels(page, labels, geist, FONT_FEATURES);
   }
   return savePdfBlob(pdf);
-}
-
-// pdf-lib puts the entire font in one bfchar block. PDF readers including
-// Ghostscript ignore the map when it exceeds the 100-entry CMap limit.
-async function splitUnicodeMapBlocks(pdf: PDFDocument, font: PDFFont) {
-  const { PDFDict, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } = await import("pdf-lib");
-  await pdf.flush();
-  const dictionary = pdf.context.lookup(font.ref, PDFDict);
-  const ref = dictionary.get(PDFName.of("ToUnicode"));
-  if (!(ref instanceof PDFRef)) throw new Error("Missing Geist Unicode map.");
-  const stream = pdf.context.lookup(ref);
-  if (!(stream instanceof PDFRawStream)) throw new Error("Invalid Geist Unicode map.");
-  const map = new TextDecoder().decode(decodePDFRawStream(stream).decode());
-  const fixed = map.replace(/\d+ beginbfchar\n([\s\S]*?)endbfchar/g, (_, rows: string) => {
-    const entries = rows.trim().split("\n");
-    const blocks: string[] = [];
-    for (let i = 0; i < entries.length; i += 100) {
-      const group = entries.slice(i, i + 100);
-      blocks.push([group.length + " beginbfchar", ...group, "endbfchar"].join("\n"));
-    }
-    return blocks.join("\n");
-  });
-  pdf.context.assign(ref, pdf.context.flateStream(fixed));
 }

@@ -8,6 +8,10 @@ export type HexColor = `#${string}`;
 
 type Validator<T> = (value: unknown, path: string) => T;
 
+function optional<T>(validate: Validator<T>) {
+  return Object.assign((value: unknown, path: string) => validate(value, path), { optional: true as const });
+}
+
 function invalid(path: string, reason: string): never {
   throw new Error(`Invalid RenderDocument at ${path || "/"}: ${reason}.`);
 }
@@ -15,7 +19,11 @@ function invalid(path: string, reason: string): never {
 // Validate in place. Copying hundreds of thousands of tuples would double
 // peak memory before the GPU buffers are even allocated.
 function object<Fields extends Record<string, Validator<unknown>>>(fields: Fields) {
-  type Shape = { [K in keyof Fields]: ReturnType<Fields[K]> };
+  type OptionalKeys = {
+    [K in keyof Fields]: Fields[K] extends { optional: true } ? K : never
+  }[keyof Fields];
+  type Shape = { [K in Exclude<keyof Fields, OptionalKeys>]: ReturnType<Fields[K]> }
+    & { [K in OptionalKeys]?: ReturnType<Fields[K]> };
   const entries = Object.entries(fields);
   return (value: unknown, path: string): Shape => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -26,7 +34,10 @@ function object<Fields extends Record<string, Validator<unknown>>>(fields: Field
     }
     for (const [key, validate] of entries) {
       const child = `${path}/${key}`;
-      if (!Object.hasOwn(value, key)) invalid(child, "required field");
+      if (!Object.hasOwn(value, key)) {
+        if ("optional" in validate) continue;
+        invalid(child, "required field");
+      }
       validate((value as Record<string, unknown>)[key], child);
     }
     return value as Shape;
@@ -98,12 +109,14 @@ function frame(value: unknown, path: string) {
 }
 
 const paint = { color: hex, opacity: fraction };
+const shading = optional(choice("lit", "unlit"));
+const solidPaint = { ...paint, shading };
 const segment = { start: vec3, end: vec3 };
 const stroke = { ...paint, widthPx: positive };
 const mesh = object({
   vertices: array(vec3),
   triangles: array(vec3, 500_000),
-  ...paint,
+  ...solidPaint,
   depthMode: choice("shell"),
   edges: nullable(object(stroke)),
 });
@@ -116,12 +129,12 @@ const documentSchema = object({
   material: choice("modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"),
   lighting: object({ intensityScale: nonnegative }),
   fog: nullable(object({ start: fraction, amount: fraction })),
-  spheres: array(object({ center: vec3, radius: positive, ...paint }), 100_000),
+  spheres: array(object({ center: vec3, radius: positive, ...solidPaint }), 100_000),
   cylinders: array(object({
-    ...segment, radius: positive, startColor: hex, endColor: hex, opacity: fraction,
+    ...segment, radius: positive, startColor: hex, endColor: hex, opacity: fraction, shading,
   }), 250_000),
   arrows: array(object({
-    ...segment, shaftRadius: positive, headRadius: positive, headLength: positive, ...paint,
+    ...segment, shaftRadius: positive, headRadius: positive, headLength: positive, ...solidPaint,
   }), 100_000),
   meshes: array(mesh),
   lines: array(object({
@@ -142,6 +155,7 @@ const documentSchema = object({
     fontSizePx: positive,
     ...paint,
     align: choice("left", "center", "right"),
+    valign: optional(choice("baseline", "middle", "top", "bottom")),
   }), 10_000),
   export: object({
     format: choice("png", "pdf"),
@@ -151,6 +165,7 @@ const documentSchema = object({
 });
 
 export type RenderDocument = ReturnType<typeof documentSchema>;
+export type Shading = ReturnType<typeof shading>;
 export type DocumentMesh = RenderDocument["meshes"][number];
 export type DocumentLine = RenderDocument["lines"][number];
 export type DocumentLabel = RenderDocument["labels"][number];

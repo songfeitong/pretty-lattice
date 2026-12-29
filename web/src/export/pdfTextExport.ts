@@ -1,6 +1,7 @@
-import type { PDFDocument, PDFFont } from "pdf-lib";
+import type { PDFDocument, PDFFont, PDFPage } from "pdf-lib";
 
 import type { ExportBackground } from "../model";
+import type { DocumentLabel } from "../renderDocument/schema";
 import type { RasterExportImage } from "../scene/exportRenderer";
 import {
   exportTextColor,
@@ -177,4 +178,51 @@ async function fetchFontBytes(url: string): Promise<Uint8Array> {
     throw new Error(`Failed to load PDF font asset: ${url}`);
   }
   return new Uint8Array(await response.arrayBuffer());
+}
+
+export async function drawDocumentLabels(
+  page: PDFPage,
+  labels: readonly (DocumentLabel & { baselineX: number; baselineY: number })[],
+  { bytes, fontkit }: { bytes: Uint8Array; fontkit: Parameters<PDFDocument["registerFontkit"]>[0] },
+  features: { kern: boolean; liga: boolean },
+) {
+  const pdf = page.doc;
+  const height = page.getHeight();
+  const { rgb } = await import("pdf-lib");
+  pdf.registerFontkit(fontkit);
+  const font = await pdf.embedFont(bytes, { features });
+  for (const label of labels) {
+    page.drawText(label.text, {
+      color: rgb(...hexColorToRgbComponents(label.color)),
+      font,
+      opacity: label.opacity,
+      size: label.fontSizePx,
+      x: label.baselineX,
+      y: height - label.baselineY,
+    });
+  }
+  await splitUnicodeMapBlocks(pdf, font);
+}
+
+// pdf-lib puts the entire font in one bfchar block. PDF readers including
+// Ghostscript ignore the map when it exceeds the 100-entry CMap limit.
+async function splitUnicodeMapBlocks(pdf: PDFDocument, font: PDFFont) {
+  const { PDFDict, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } = await import("pdf-lib");
+  await pdf.flush();
+  const dictionary = pdf.context.lookup(font.ref, PDFDict);
+  const ref = dictionary.get(PDFName.of("ToUnicode"));
+  if (!(ref instanceof PDFRef)) throw new Error("Missing Geist Unicode map.");
+  const stream = pdf.context.lookup(ref);
+  if (!(stream instanceof PDFRawStream)) throw new Error("Invalid Geist Unicode map.");
+  const map = new TextDecoder().decode(decodePDFRawStream(stream).decode());
+  const fixed = map.replace(/\d+ beginbfchar\n([\s\S]*?)endbfchar/g, (_, rows: string) => {
+    const entries = rows.trim().split("\n");
+    const blocks: string[] = [];
+    for (let i = 0; i < entries.length; i += 100) {
+      const group = entries.slice(i, i + 100);
+      blocks.push([group.length + " beginbfchar", ...group, "endbfchar"].join("\n"));
+    }
+    return blocks.join("\n");
+  });
+  pdf.context.assign(ref, pdf.context.flateStream(fixed));
 }

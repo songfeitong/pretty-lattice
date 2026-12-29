@@ -123,7 +123,7 @@ export async function executeRenderJob(
       });
     }
     deps.onStageChange?.("render");
-    const canvas = await renderDocumentCanvas(prepared);
+    const canvas = await renderDocumentCanvas(prepared, warnings);
     const blob = await encodeDocumentCanvas(prepared, canvas, warnings);
     return {
       blob,

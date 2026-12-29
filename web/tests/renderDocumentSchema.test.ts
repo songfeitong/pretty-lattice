@@ -18,6 +18,27 @@ test("accepts the complete wire shape and only the three nullable fields", () =>
   expect(() => validateRenderDocument({ ...doc, labels: [{}] })).toThrow("/labels/0/anchor");
 });
 
+test("shading and valign are optional only on their respective primitives and reject invalid values", () => {
+  const doc = allPrimitives();
+  expect(validateRenderDocument(doc)).toBe(doc);
+  for (const key of ["spheres", "cylinders", "arrows", "meshes"] as const) {
+    const withShading = (shading: unknown) => ({ ...doc, [key]: [{ ...doc[key][0], shading }] });
+    for (const value of ["lit", "unlit"] as const) expect(validateRenderDocument(withShading(value))[key][0]!.shading).toBe(value);
+    for (const value of ["flat", null, false, undefined]) {
+      expect(() => validateRenderDocument(withShading(value))).toThrow(`/${key}/0/shading`);
+    }
+  }
+  const withValign = (valign: unknown) => ({ ...doc, labels: [{ ...doc.labels[0], valign }] });
+  for (const value of ["baseline", "middle", "top", "bottom"] as const) {
+    expect(validateRenderDocument(withValign(value)).labels[0]!.valign).toBe(value);
+  }
+  for (const value of ["center", null, 0, undefined]) {
+    expect(() => validateRenderDocument(withValign(value))).toThrow("/labels/0/valign");
+  }
+  expect(() => validateRenderDocument({ ...doc, lines: [{ ...line, shading: "lit" }] }))
+    .toThrow("/lines/0/shading");
+});
+
 test("checks camera, segments, triangles, paint and label values without coercion", () => {
   const doc = allPrimitives();
   const invalid = (key: string, patch: object) => {
