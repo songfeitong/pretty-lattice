@@ -1,0 +1,275 @@
+{
+  "valid": [
+    {
+      "name": "all-primitives-fit-png",
+      "document": {
+        "version": 1,
+        "camera": {
+          "outward": [0, 0, 1],
+          "up": [0, 1, 0],
+          "target": [0, 0, 0]
+        },
+        "frame": {
+          "mode": "fit",
+          "widthPx": 800,
+          "heightPx": 600,
+          "paddingPx": 32
+        },
+        "background": "#ffffff",
+        "material": "modern-matte",
+        "lighting": {
+          "intensityScale": 1
+        },
+        "fog": {
+          "start": 0.4,
+          "amount": 0.4
+        },
+        "spheres": [
+          {
+            "center": [0, 0, 0],
+            "radius": 0.4,
+            "color": "#3a61cf",
+            "opacity": 1
+          }
+        ],
+        "cylinders": [
+          {
+            "start": [0, 0, 0],
+            "end": [1.6, 0, 0],
+            "radius": 0.1,
+            "startColor": "#3a61cf",
+            "endColor": "#e15949",
+            "opacity": 0.9
+          }
+        ],
+        "arrows": [
+          {
+            "start": [0, 0.5, 0],
+            "end": [0, 2, 0],
+            "shaftRadius": 0.045,
+            "headRadius": 0.12,
+            "headLength": 0.32,
+            "color": "#e15949",
+            "opacity": 1
+          }
+        ],
+        "meshes": [
+          {
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            "triangles": [[0, 1, 2]],
+            "color": "#74c2f5",
+            "opacity": 0.35,
+            "depthMode": "shell",
+            "edges": {
+              "color": "#355c86",
+              "widthPx": 1.5,
+              "opacity": 0.8
+            }
+          }
+        ],
+        "lines": [
+          {
+            "start": [0, 0, 0],
+            "end": [0, 0, 2],
+            "widthPx": 1.5,
+            "color": "#555555",
+            "opacity": 1,
+            "dash": {
+              "length": 0.15,
+              "gap": 0.08
+            }
+          }
+        ],
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [12, -12],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "left"
+          }
+        ],
+        "export": {
+          "format": "png",
+          "supersampling": 2,
+          "meshQuality": "high"
+        }
+      }
+    },
+    {
+      "name": "fixed-scale-transparent-pdf-nullables",
+      "document": {
+        "version": 1,
+        "camera": {
+          "outward": [1, 1, 1],
+          "up": [0, 0, 1],
+          "target": [1000000.02, -500000.5, 12.25]
+        },
+        "frame": {
+          "mode": "fixed",
+          "widthPx": 1200,
+          "heightPx": 900,
+          "pixelsPerAngstrom": 80
+        },
+        "background": "transparent",
+        "material": "2d",
+        "lighting": {
+          "intensityScale": 0
+        },
+        "fog": null,
+        "spheres": [
+          {
+            "center": [1000000.02, -500000.5, 12.25],
+            "radius": 0.5,
+            "color": "#d4af37",
+            "opacity": 1
+          }
+        ],
+        "cylinders": [],
+        "arrows": [],
+        "meshes": [
+          {
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            "triangles": [[0, 1, 2]],
+            "color": "#aabbcc",
+            "opacity": 0.5,
+            "depthMode": "shell",
+            "edges": null
+          }
+        ],
+        "lines": [
+          {
+            "start": [0, 0, 0],
+            "end": [1, 0, 0],
+            "widthPx": 2,
+            "color": "#111111",
+            "opacity": 1,
+            "dash": null
+          }
+        ],
+        "labels": [],
+        "export": {
+          "format": "pdf",
+          "supersampling": 4,
+          "meshQuality": "xhigh"
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "boolean-version",
+      "patch": { "version": true }
+    },
+    {
+      "name": "extra-top-level-key",
+      "patch": { "unknownField": 1 }
+    },
+    {
+      "name": "non-nullable-spheres-null",
+      "patch": { "spheres": null }
+    },
+    {
+      "name": "collinear-camera-up",
+      "patch": {
+        "camera": { "outward": [0, 0, 1], "up": [0, 0, -2], "target": [0, 0, 0] }
+      }
+    },
+    {
+      "name": "fit-padding-too-large",
+      "patch": {
+        "frame": { "mode": "fit", "widthPx": 200, "heightPx": 200, "paddingPx": 100 }
+      }
+    },
+    {
+      "name": "supersampled-pixel-budget-exceeded",
+      "patch": {
+        "frame": { "mode": "fixed", "widthPx": 3000, "heightPx": 2000, "pixelsPerAngstrom": 50 },
+        "export": { "format": "png", "supersampling": 4, "meshQuality": "high" }
+      }
+    },
+    {
+      "name": "eight-digit-background-hex",
+      "patch": { "background": "#ffffff80" }
+    },
+    {
+      "name": "zero-length-cylinder",
+      "patch": {
+        "cylinders": [
+          {
+            "start": [1, 1, 1],
+            "end": [1, 1, 1],
+            "radius": 0.1,
+            "startColor": "#111111",
+            "endColor": "#111111",
+            "opacity": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "arrow-head-longer-than-shaft",
+      "patch": {
+        "arrows": [
+          {
+            "start": [0, 0, 0],
+            "end": [0, 1, 0],
+            "shaftRadius": 0.05,
+            "headRadius": 0.1,
+            "headLength": 1.0,
+            "color": "#ff0000",
+            "opacity": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "degenerate-collinear-triangle",
+      "patch": {
+        "meshes": [
+          {
+            "vertices": [[0, 0, 0], [1, 0, 0], [2, 0, 0]],
+            "triangles": [[0, 1, 2]],
+            "color": "#112233",
+            "opacity": 0.5,
+            "depthMode": "shell",
+            "edges": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "mesh-depth-mode-blend-disallowed-in-phase-a",
+      "patch": {
+        "meshes": [
+          {
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            "triangles": [[0, 1, 2]],
+            "color": "#112233",
+            "opacity": 0.5,
+            "depthMode": "blend",
+            "edges": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "empty-label-text",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [0, 0],
+            "text": "",
+            "fontSizePx": 16,
+            "color": "#000000",
+            "opacity": 1,
+            "align": "left"
+          }
+        ]
+      }
+    }
+  ]
+}

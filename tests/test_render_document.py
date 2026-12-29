@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -140,3 +141,18 @@ def test_projection(projection, name, bad):
     ProjectionMetadata.model_validate(projection)
     with pytest.raises(ValidationError):
         ProjectionMetadata.model_validate({**projection, name: bad})
+
+
+def test_cross_language_render_document_conformance():
+    fixture_path = Path(__file__).parent / "fixtures" / "render_document_v1_conformance.json"
+    fixtures = json.loads(fixture_path.read_text(encoding="utf-8"))
+    base = fixtures["valid"][0]["document"]
+
+    for case in fixtures["valid"]:
+        doc = RenderDocument.model_validate(case["document"])
+        assert doc.version == 1, case["name"]
+
+    for case in fixtures["invalid"]:
+        payload = {**base, **case["patch"]}
+        with pytest.raises(ValidationError):
+            RenderDocument.model_validate(payload)

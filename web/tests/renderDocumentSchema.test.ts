@@ -73,3 +73,27 @@ test("enforces instance budgets before traversal and triangle budget across mesh
   const mesh = { ...allPrimitives().meshes[0]!, triangles: Array(250_001).fill([0, 1, 2]) };
   expect(() => validateRenderDocument(fixture({ meshes: [mesh, mesh] }))).toThrow("total triangle");
 });
+
+test("matches shared Python/TS RenderDocument v1 conformance fixtures", async () => {
+  const fixtureFile = Bun.file(
+    new URL(
+      "../../tests/fixtures/render_document_v1_conformance.json",
+      import.meta.url,
+    ),
+  );
+  const fixtures = (await fixtureFile.json()) as {
+    valid: Array<{ name: string; document: Record<string, unknown> }>;
+    invalid: Array<{ name: string; patch: Record<string, unknown> }>;
+  };
+  const base = fixtures.valid[0]!.document;
+
+  for (const validCase of fixtures.valid) {
+    const validated = validateRenderDocument(validCase.document);
+    expect(validated.version).toBe(1);
+  }
+
+  for (const invalidCase of fixtures.invalid) {
+    const payload = { ...base, ...invalidCase.patch };
+    expect(() => validateRenderDocument(payload)).toThrow();
+  }
+});
