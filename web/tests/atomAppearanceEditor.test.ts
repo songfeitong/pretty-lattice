@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Dispatch, SetStateAction } from "react";
 
-import type { AtomSpec } from "../src/api/scene";
+import type { AtomSpec, SceneSpec } from "../src/api/scene";
 import { createAtomAppearanceEditor } from "../src/app/inspector/atomAppearanceEditor";
 import {
   createCustomColormapFromStyle,
@@ -11,6 +11,7 @@ import {
   setElementOverrideProperty,
   type StyleState,
 } from "../src/model";
+import { resolveFigureSpec } from "../src/model/figureSpecResolver";
 
 describe("atom appearance editor", () => {
   test("applies an element appearance as one functional update against current style", () => {
@@ -133,6 +134,92 @@ describe("atom appearance editor", () => {
     expect(currentStyle.colorSchemeMode).toBe("custom");
     expect(Object.keys(currentStyle.customColormap?.elements ?? {})).toEqual([]);
     expect(currentStyle.objectStyles.atomOverrides["Na-0"]?.color).toBe("#abcdef");
+  });
+
+  test("Bug #1: preserves imported vdw element and site radius overrides when editing another site in GUI", () => {
+    const atoms = [
+      atom("Ti-0", 0, "Ti"),
+      atom("O-1", 1, "O"),
+      atom("O-2", 2, "O"),
+    ];
+    const scene: SceneSpec = {
+      atoms,
+      bondAlgorithm: "crystal-nn",
+      bondFamilies: [],
+      bonds: [],
+      cell: {
+        vectors: [
+          [4, 0, 0],
+          [0, 4, 0],
+          [0, 0, 4],
+        ],
+      },
+      connectivity: "ready",
+      polyhedra: [],
+      summary: {
+        atomCount: atoms.length,
+        cell: {
+          a: "4.00",
+          alpha: "90.00",
+          b: "4.00",
+          beta: "90.00",
+          c: "4.00",
+          gamma: "90.00",
+        },
+        formula: "TiO2",
+        symmetry: {
+          available: false,
+          crystalSystem: null,
+          latticeSystem: null,
+          pointGroup: null,
+          pointGroupSchoenflies: null,
+          spaceGroup: null,
+          spaceGroupNumber: null,
+        },
+      },
+    };
+
+    const resolved = resolveFigureSpec(scene, {
+      atoms: {
+        elements: {
+          Ti: { radiusAngstrom: 0.95 },
+        },
+        radiusModel: "vdw",
+        radiusScale: 0.5,
+        sites: {
+          "O-1": { radiusAngstrom: 0.42 },
+        },
+      },
+    });
+    let currentStyle = resolved.figure.style;
+    expect(currentStyle.atomRadiusModel).toBe("vdw");
+    expect(resolveAtomRadiusForStyle(atoms[0]!, currentStyle)).toBe(0.95);
+    expect(resolveAtomRadiusForStyle(atoms[1]!, currentStyle)).toBe(0.42);
+
+    const editor = createAtomAppearanceEditor({
+      atomOpacity: 100,
+      atoms,
+      atomsVisible: true,
+      onElementColorChange: () => {},
+      onStyleChange: (update) => {
+        currentStyle =
+          typeof update === "function" ? update(currentStyle) : update;
+      },
+    });
+
+    // Editing another site transitions atomRadiusModel from "vdw" to "custom"
+    editor.setAtomRadius(atoms[2]!, 0.61);
+
+    expect(currentStyle.atomRadiusModel).toBe("custom");
+    expect(currentStyle.objectStyles.customRadiusBaseModel).toBe("vdw");
+    expect(currentStyle.objectStyles.customRadiusPreviousScale).toBe(50);
+    // Previously imported element & site radius overrides MUST survive intact!
+    expect(currentStyle.objectStyles.elementOverrides.Ti?.radius).toBe(0.95);
+    expect(currentStyle.objectStyles.atomOverrides["O-1"]?.radius).toBe(0.42);
+    expect(currentStyle.objectStyles.atomOverrides["O-2"]?.radius).toBe(0.61);
+    expect(resolveAtomRadiusForStyle(atoms[0]!, currentStyle)).toBe(0.95);
+    expect(resolveAtomRadiusForStyle(atoms[1]!, currentStyle)).toBe(0.42);
+    expect(resolveAtomRadiusForStyle(atoms[2]!, currentStyle)).toBe(0.61);
   });
 });
 

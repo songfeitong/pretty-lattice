@@ -16,7 +16,10 @@ import {
   type AtomRadiusStyleModel,
   type StyleState,
 } from "../../model";
-import { elementColorForScheme } from "../../model/colorSchemes";
+import {
+  autoDistinctElementColorOverrides,
+  elementColorForScheme,
+} from "../../model/colorSchemes";
 import { clampPercentValue } from "../controls/commonPanel/sharedControls";
 import { elementRowAppearance } from "./atomAppearanceModel";
 
@@ -201,9 +204,18 @@ export function createAtomAppearanceEditor({
           );
         }
         const nextElements = { ...customColormap.elements };
+        const autoOverrides = autoDistinctElementColorOverrides(
+          atoms,
+          customColormap.baseColorScheme,
+          currentStyle.distinguishSimilarColors,
+        );
         if (
           appearance.color !==
-          elementColorForScheme(element, customColormap.baseColorScheme)
+          elementColorForScheme(
+            element,
+            customColormap.baseColorScheme,
+            autoOverrides,
+          )
         ) {
           nextElements[element] = appearance.color;
         } else {
@@ -228,15 +240,11 @@ function ensureCustomRadiusStyle(style: StyleState): StyleState {
   if (style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL) {
     return style;
   }
-  const objectStylesWithoutRadius = clearObjectStyleProperty(
-    style.objectStyles,
-    "radius",
-  );
   return {
     ...style,
     atomRadiusModel: CUSTOM_ATOM_RADIUS_MODEL,
     objectStyles: {
-      ...objectStylesWithoutRadius,
+      ...style.objectStyles,
       customAtomRadii: {},
       customRadiusBaseModel: style.atomRadiusModel,
       customRadiusPreviousScale: style.atomRadius,

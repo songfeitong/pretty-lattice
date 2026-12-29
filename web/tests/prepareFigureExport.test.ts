@@ -194,7 +194,30 @@ describe("prepareFigureExport and ensureExportFontsLoaded", () => {
     });
     expect(fitted.settings.width).toBe(2000);
     expect(fitted.settings.height).toBeLessThan(1000);
+    // Single-pass fit must not mutate GUI's private aspectRatioLocked flag
+    expect(fitted.settings.aspectRatioLocked).toBe(false);
     expect(fitted.options.settings).toEqual(fitted.settings);
+
+    // Bug #4: replaying fitted dimensions in fixed mode (2001x880) has zero drift
+    const fixedReplay = prepareFigureExport({
+      cameraPose,
+      fileName: "NaCl.cif",
+      figure: {
+        ...figure,
+        export: {
+          ...figure.export,
+          aspectRatioLocked: false,
+          height: 880,
+          width: 2001,
+        },
+      },
+      fitToAspect: false,
+      projection: null,
+      scene,
+      strictFonts: true,
+    });
+    expect(fixedReplay.settings.width).toBe(2001);
+    expect(fixedReplay.settings.height).toBe(880);
   });
 
   test("ensureExportFontsLoaded loads Geist regular and italic descriptors before document.fonts.ready and tolerates missing load()", async () => {

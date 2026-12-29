@@ -93,26 +93,34 @@ describe("settings", () => {
     expect(STYLE_SCALE_MAX.bondThickness).toBe(200);
   });
 
-  test("uses auto color overrides only for preset color schemes", () => {
+  test("layers auto-distinguish color overrides underneath explicit custom element overrides", () => {
     const presetStyle = createDefaultStyle();
-    const presetOverrides = elementColorOverridesForStyle(
-      atomsWithElements(["O", "V"]),
-      presetStyle,
-    );
+    const atoms = atomsWithElements(["O", "V", "C"]);
+    const presetOverrides = elementColorOverridesForStyle(atoms, presetStyle);
 
     expect(presetOverrides?.V).toBeDefined();
 
     const customColormap = createCustomColormapFromScheme("vesta-soft");
-    customColormap.elements.V = "#123456";
+    customColormap.elements.C = "#123456";
     const customStyle = {
       ...presetStyle,
       colorSchemeMode: "custom" as const,
       customColormap,
     };
 
-    expect(elementColorOverridesForStyle(atomsWithElements(["O", "V"]), customStyle)).toEqual(
-      expect.objectContaining({ V: "#123456" }),
-    );
+    const layered = elementColorOverridesForStyle(atoms, customStyle);
+    expect(layered?.C).toBe("#123456");
+    expect(layered?.V).toBe(presetOverrides?.V);
+
+    // Explicit override on V takes precedence over auto-distinct
+    const overrideVColormap = createCustomColormapFromScheme("vesta-soft");
+    overrideVColormap.elements.V = "#654321";
+    const overrideVStyle = {
+      ...presetStyle,
+      colorSchemeMode: "custom" as const,
+      customColormap: overrideVColormap,
+    };
+    expect(elementColorOverridesForStyle(atoms, overrideVStyle)?.V).toBe("#654321");
   });
 
   test("detects whether a sparse custom color map differs from its base preset", () => {

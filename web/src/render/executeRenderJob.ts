@@ -33,7 +33,6 @@ export interface RenderJobPayload {
   spec: FigureSpecInput | null;
   strict?: boolean;
   outputKind?: "single" | "zip";
-  fitToAspect?: boolean;
   includeResolvedSpec?: boolean;
 }
 
@@ -116,7 +115,7 @@ export async function executeRenderJob(
     cameraPose,
     fileName: job.fileName,
     figure: resolved.figure,
-    fitToAspect: job.fitToAspect,
+    fitToAspect: resolved.exportSizing === "fit",
     projection: {
       pixelsPerProjectedUnit: null,
       projectedSize: null,
@@ -173,6 +172,10 @@ export async function executeRenderJob(
     ...(job.includeResolvedSpec
       ? {
           resolvedSpec: serializeFigureDocumentToSpec(finalFigure, {
+            cameraHint: resolved.cameraHint,
+            exportSizing: "fixed",
+            omitBondingAlgorithm: resolved.connectivityDeferred,
+            scene: job.scene,
             sourceSha256: job.sourceSha256,
           }),
         }

@@ -94,21 +94,14 @@ export function createCustomColormapFromScheme(
 }
 
 export function createCustomColormapFromStyle(
-  atoms: readonly AtomSpec[],
+  _atoms: readonly AtomSpec[],
   style: StyleState,
 ): CustomColormap {
   const baseColorScheme = baseColorSchemeForStyle(style);
-  const baseElements = elementColorsForScheme(baseColorScheme);
-  const overrides = elementColorOverridesForStyle(atoms, style);
-  const elements: Record<string, string> = {};
-
-  if (overrides) {
-    for (const [element, color] of Object.entries(overrides)) {
-      if (color !== baseElements[element]) {
-        elements[element] = color;
-      }
-    }
-  }
+  const elements =
+    style.colorSchemeMode === "custom" && style.customColormap
+      ? { ...style.customColormap.elements }
+      : {};
 
   return {
     baseColorScheme,
@@ -139,13 +132,28 @@ export function elementColorOverridesForStyle(
   atoms: readonly AtomSpec[],
   style: StyleState,
 ): ElementColorOverrides | undefined {
-  if (style.colorSchemeMode === "custom") {
-    return style.customColormap?.elements;
-  }
-
-  return autoDistinctElementColorOverrides(
+  const baseColorScheme = baseColorSchemeForStyle(style);
+  const autoOverrides = autoDistinctElementColorOverrides(
     atoms,
-    style.colorScheme,
+    baseColorScheme,
     style.distinguishSimilarColors,
   );
+  const customElements =
+    style.colorSchemeMode === "custom"
+      ? style.customColormap?.elements
+      : undefined;
+  const hasCustomElements =
+    customElements !== undefined && Object.keys(customElements).length > 0;
+
+  if (!autoOverrides) {
+    return hasCustomElements ? customElements : undefined;
+  }
+  if (!hasCustomElements) {
+    return autoOverrides;
+  }
+
+  return {
+    ...autoOverrides,
+    ...customElements,
+  };
 }
