@@ -1,0 +1,73 @@
+import { expect, test } from "bun:test";
+import { validateRenderDocument } from "../src/renderDocument/schema";
+import { allPrimitives, fixture, line, start } from "./renderDocumentFixture";
+
+test("accepts the complete wire shape and only the three nullable fields", () => {
+  const doc = allPrimitives();
+  doc.meshes[0]!.edges = null;
+  expect(validateRenderDocument(doc)).toEqual(doc);
+  for (const field of Object.keys(doc).filter(key => key !== "fog")) {
+    expect(() => validateRenderDocument({ ...doc, [field]: null })).toThrow(`/${field}`);
+  }
+  for (const version of [true, 0, "1", 1.5, 2]) {
+    expect(() => validateRenderDocument({ ...doc, version })).toThrow("/version");
+  }
+  expect(() => validateRenderDocument({ ...doc, extra: 1 })).toThrow("/extra");
+  expect(() => validateRenderDocument({ ...doc, lines: [{ ...line, cap: null }] })).toThrow("/lines/0/cap");
+  expect(() => validateRenderDocument({ ...doc, lines: [{ ...line, dash: undefined }] })).toThrow("/dash");
+  expect(() => validateRenderDocument({ ...doc, labels: [{}] })).toThrow("/labels/0/anchor");
+});
+
+test("checks camera, segments, triangles, paint and label values without coercion", () => {
+  const doc = allPrimitives();
+  const invalid = (key: string, patch: object) => {
+    const source = doc[key as keyof typeof doc];
+    const value = Array.isArray(source) ? [{ ...source[0], ...patch }] : { ...source as object, ...patch };
+    expect(() => validateRenderDocument({ ...doc, [key]: value })).toThrow(`/${key}`);
+  };
+  invalid("camera", { up: [0, 0, -2] });
+  invalid("camera", { outward: start });
+  invalid("camera", { target: [1, 2, NaN] });
+  invalid("lighting", { intensityScale: Infinity });
+  invalid("fog", { start: 0, amount: 1.01 });
+  invalid("spheres", { opacity: -0.1 });
+  invalid("spheres", { color: "#abc" });
+  invalid("spheres", { radius: 0 });
+  invalid("cylinders", { end: [0, 0, 1e-11] });
+  invalid("arrows", { headLength: 2 });
+  invalid("lines", { end: start });
+  invalid("lines", { dash: { length: 1, gap: 0 } });
+  invalid("labels", { text: "" });
+  invalid("labels", { offsetPx: [false, 0] });
+  invalid("meshes", { edges: { widthPx: -1, color: "#123456", opacity: 0 } });
+  for (const triangle of [[1, 1, 0], [1, 0, 4], [0, 2.5, 1], [-1, 1, 0]]) {
+    invalid("meshes", { triangles: [triangle] });
+  }
+  expect(validateRenderDocument(fixture({ lines: [{ ...line, end: [0, 0, 1e-10] }] }))).toBeDefined();
+});
+
+test("frame discriminant, padding and supersampled dimensions are strict", () => {
+  const doc = fixture();
+  const frame = { ...doc.frame, widthPx: 2048, heightPx: 2048 };
+  doc.export.supersampling = 4;
+  validateRenderDocument({ ...doc, frame });
+  for (const patch of [
+    { widthPx: 2049 }, { heightPx: 63 }, { widthPx: 64.1 }, { paddingPx: 1024 },
+    { mode: "fixed" }, { pixelsPerAngstrom: 2 }, { mode: "auto" },
+  ]) {
+    expect(() => validateRenderDocument({ ...doc, frame: { ...frame, ...patch } })).toThrow();
+  }
+  expect(() => validateRenderDocument(fixture({ frame: {
+    mode: "fixed", widthPx: 64, heightPx: 64, pixelsPerAngstrom: 0,
+  } }))).toThrow("/pixelsPerAngstrom");
+});
+
+test("enforces instance budgets before traversal and triangle budget across meshes", () => {
+  for (const [field, max] of Object.entries({
+    spheres: 100_000, arrows: 100_000, cylinders: 250_000, lines: 250_000, labels: 10_000,
+  })) {
+    expect(() => validateRenderDocument({ ...fixture(), [field]: Array(max + 1) })).toThrow("maximum count");
+  }
+  const mesh = { ...allPrimitives().meshes[0]!, triangles: Array(250_001).fill([0, 1, 2]) };
+  expect(() => validateRenderDocument(fixture({ meshes: [mesh, mesh] }))).toThrow("total triangle");
+});
