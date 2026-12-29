@@ -888,7 +888,9 @@ describe("computeSceneLayout", () => {
   });
 
   test("splits interactive and export renderer drawing buffer parameters", () => {
+    expect(INTERACTIVE_RENDERER_PARAMETERS.antialias).toBe(true);
     expect(INTERACTIVE_RENDERER_PARAMETERS.preserveDrawingBuffer).toBe(false);
+    expect(EXPORT_RENDERER_PARAMETERS.antialias).toBe(false);
     expect(EXPORT_RENDERER_PARAMETERS.preserveDrawingBuffer).toBe(true);
   });
 
