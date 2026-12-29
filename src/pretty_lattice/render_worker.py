@@ -20,8 +20,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pretty_lattice.render_client import _publish, discover_browser
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
+    MAX_DOCUMENT_BYTES,
     MAX_ENVELOPE_BYTES,
+    MAX_QUEUED_DOCUMENT_BYTES,
     PROTOCOL_VERSION,
+    WORKER_REQUEST,
     WorkerMeta,
     WorkerRequest,
     pack,
@@ -43,6 +46,7 @@ class Worker:
         self.started = self.last_used = time.monotonic()
         self.draining = False
         self.pending = self.served = 0
+        self.queued_document_bytes = 0
         self.serial = asyncio.Lock()
 
     def app(self) -> FastAPI:
@@ -88,13 +92,18 @@ class Worker:
             async with asyncio.timeout(10):
                 body = await _read_bounded_body(
                     request,
-                    max_bytes=FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_STRUCTURE_UPLOAD_BYTES,
+                    max_bytes=FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_DOCUMENT_BYTES,
+                    message="Worker request too large.",
                 )
             metadata, payload = unpack(body)
-            if len(payload) > MAX_STRUCTURE_UPLOAD_BYTES:
+            del body
+            options = WORKER_REQUEST.validate_json(metadata)
+            del metadata
+            if options.kind == "document":
+                if len(payload) > MAX_DOCUMENT_BYTES:
+                    raise HTTPException(413, "Document too large.")
+            elif len(payload) > MAX_STRUCTURE_UPLOAD_BYTES:
                 raise HTTPException(413, "Structure too large.")
-            options = WorkerRequest.model_validate_json(metadata)
-            options.validate_input()
             return await self._enqueue(request, options, payload)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -105,21 +114,29 @@ class Worker:
             self.last_used = time.monotonic()
 
     async def _enqueue(self, request: Request, options: WorkerRequest, payload: bytes) -> Response:
+        reserved = len(payload) if options.kind == "document" else 0
+        if self.queued_document_bytes + reserved > MAX_QUEUED_DOCUMENT_BYTES:
+            raise HTTPException(503, "worker-busy")
+        self.queued_document_bytes += reserved
         cancelled = threading.Event()
         active = False
 
         async def run() -> Response:
-            nonlocal active
+            nonlocal active, reserved
             # asyncio.Lock admits waiters in FIFO order. Keep the slot until the
             # render thread has recycled any browser interrupted by a disconnect.
             async with self.serial:
                 active = True
+                self.queued_document_bytes -= reserved
+                reserved = 0
                 self.session.timeout = options.timeout
                 figure = await asyncio.to_thread(
-                    self.session.render_bytes,
+                    self.session.render_document
+                    if options.kind == "document"
+                    else self.session.render_bytes,
                     payload,
                     cancelled=cancelled,
-                    **options.model_dump(exclude={"timeout"}),
+                    **options.model_dump(exclude={"timeout", "kind"}),
                 )
                 self.served += 1
                 meta = WorkerMeta(
@@ -146,6 +163,7 @@ class Worker:
                 await job
             return Response(status_code=499)
         finally:
+            self.queued_document_bytes -= reserved
             disconnected.cancel()
             if not job.done():
                 cancelled.set()

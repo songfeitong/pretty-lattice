@@ -80,6 +80,7 @@ async def test_render_routes_are_ephemeral_and_authenticated(monkeypatch):
         response = await client.get(URL)
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == {
+            "kind": "crystal",
             "fileName": "sample.cif",
             "sourceSha256": "a" * 64,
             "scene": {"atoms": []},

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, field_validator
 
 from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
+from pretty_lattice.render_document import ProjectionMetadata
 
 Backend = Literal["auto", "gpu", "software"]
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
+MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
+MAX_QUEUED_DOCUMENT_BYTES = 64 * 1024 * 1024
 MAX_RENDER_BYTES = 64 * 1024 * 1024
 MAX_RENDER_META_BYTES = 4 * 1024 * 1024
 
@@ -39,6 +42,8 @@ class RenderWarning(_RenderMessage):
 
 
 class RenderMeta(_RenderMessage):
+    kind: Literal["crystal", "document"] = "crystal"
+    projection: ProjectionMetadata | None = None
     fileName: str = Field(min_length=1)
     mimeType: str
     width: PositiveInt | None
@@ -61,12 +66,30 @@ class RenderResult:
         raw_meta: bytes | RenderMeta,
         output_format: str,
         include_resolved_spec: bool,
+        *,
+        kind: Literal["crystal", "document"] = "crystal",
+        expected_width: int | None = None,
+        expected_height: int | None = None,
     ) -> RenderResult:
         meta = (
             raw_meta
             if isinstance(raw_meta, RenderMeta)
             else RenderMeta.model_validate_json(raw_meta)
         )
+        if meta.kind != kind:
+            raise ValueError("Unexpected render result kind.")
+        if kind == "document":
+            if output_format not in ("png", "pdf") or meta.resolvedSpec is not None:
+                raise ValueError("Invalid document result.")
+            projection = meta.projection
+            if projection is None:
+                raise ValueError("Missing document projection.")
+            size = (expected_width, expected_height)
+            if size != (meta.width, meta.height) or size != (
+                projection.widthPx,
+                projection.heightPx,
+            ):
+                raise ValueError("Document dimensions do not match frame.")
         expected, magic = OUTPUT_TYPES[output_format]
         if mime_type != expected or meta.mimeType != expected or not data.startswith(magic):
             raise ValueError(f"Expected {expected} content type and file signature.")
@@ -114,15 +137,35 @@ class WorkerMeta(RenderMeta):
     sceneWarnings: list[dict[str, Any]]
 
 
-class WorkerRequest(_RenderMessage):
+class _WorkerRequest(_RenderMessage):
     filename: str = Field(min_length=1, max_length=255, pattern=r"^[^/\\:\x00]+$")
+    timeout: float = Field(gt=0)
+
+    @field_validator("filename")
+    @classmethod
+    def _basename(cls, value: str) -> str:
+        if value in (".", ".."):
+            raise ValueError("Expected a basename.")
+        return value
+
+
+class CrystalWorkerRequest(_WorkerRequest):
+    kind: Literal["crystal"]
     spec: dict[str, Any]
     strict: bool
     zip_output: bool
     include_resolved_spec: bool
-    timeout: float = Field(gt=0)
 
-    def validate_input(self) -> None:
-        if self.filename in (".", ".."):
-            raise ValueError("Expected a structure basename.")
-        FigureSpec.model_validate(self.spec)
+    @field_validator("spec")
+    @classmethod
+    def _spec(cls, value: dict) -> dict:
+        FigureSpec.model_validate(value)
+        return value
+
+
+class DocumentWorkerRequest(_WorkerRequest):
+    kind: Literal["document"]
+
+
+WorkerRequest = Annotated[CrystalWorkerRequest | DocumentWorkerRequest, Field(discriminator="kind")]
+WORKER_REQUEST = TypeAdapter(WorkerRequest)

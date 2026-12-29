@@ -21,11 +21,15 @@ from pretty_lattice.figure_spec import (
     load_figure_spec,
     merge_cli_overrides_into_spec,
 )
+from pretty_lattice.render_document import RenderDocument
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
+    MAX_DOCUMENT_BYTES,
     MAX_ENVELOPE_BYTES,
     MAX_RENDER_BYTES,
     Backend,
+    CrystalWorkerRequest,
+    DocumentWorkerRequest,
     RenderedFigure,
     RenderResult,
     WorkerMeta,
@@ -199,7 +203,8 @@ def render_file(
     _check_targets(file, spec_path, output, write_spec)
     spec = _render_spec(output, spec_path, overrides)
     payload = read_structure_payload(file)
-    options = WorkerRequest(
+    options = CrystalWorkerRequest(
+        kind="crystal",
         filename=file.name,
         spec=spec,
         strict=strict,
@@ -207,6 +212,62 @@ def render_file(
         include_resolved_spec=write_spec is not None,
         timeout=timeout,
     )
+    fmt = "zip" if options.zip_output else spec["export"]["format"]
+    figure = _render_via_worker(options, payload, fmt, browser, backend, verbose)
+    return _publish_figure(figure, output, write_spec, start)
+
+
+def render_document(
+    document: RenderDocument | bytes,
+    *,
+    filename: str = "scene.json",
+    browser: Path | None = None,
+    backend: Backend = "auto",
+    timeout: float = 120,
+    verbose: bool = False,
+    no_daemon: bool = False,
+) -> RenderedFigure:
+    if no_daemon:
+        from pretty_lattice import render_engine
+
+        return render_engine.render_document(
+            document,
+            filename=filename,
+            browser=browser,
+            backend=backend,
+            timeout=timeout,
+            verbose=verbose,
+        )
+    _validate_browser_options(backend, timeout)
+    payload = document if isinstance(document, bytes) else document.model_dump_json().encode()
+    if len(payload) > MAX_DOCUMENT_BYTES:
+        raise ValueError("Document exceeds 16 MiB.")
+    if isinstance(document, bytes):
+        document = RenderDocument.model_validate_json(payload)
+    options = DocumentWorkerRequest(kind="document", filename=filename, timeout=timeout)
+    return _render_via_worker(
+        options,
+        payload,
+        document.export.format,
+        browser,
+        backend,
+        verbose,
+        expected_width=document.frame.widthPx,
+        expected_height=document.frame.heightPx,
+    )
+
+
+def _render_via_worker(
+    options: WorkerRequest,
+    payload: bytes,
+    fmt: str,
+    browser: Path | None,
+    backend: Backend,
+    verbose: bool,
+    *,
+    expected_width: int | None = None,
+    expected_height: int | None = None,
+) -> RenderedFigure:
     body = pack(options.model_dump_json().encode(), payload)
     executable = discover_browser(browser)
 
@@ -235,9 +296,16 @@ def render_file(
     meta = WorkerMeta.model_validate_json(metadata)
     if len(data) > MAX_RENDER_BYTES or (backend != "auto" and meta.backend != backend):
         raise ValueError("Unexpected render worker result.")
-    fmt = "zip" if options.zip_output else spec["export"]["format"]
-    result = RenderResult.validate(data, meta.mimeType, meta, fmt, write_spec is not None)
+    result = RenderResult.validate(
+        data,
+        meta.mimeType,
+        meta,
+        fmt,
+        options.kind == "crystal" and options.include_resolved_spec,
+        kind=options.kind,
+        expected_width=expected_width,
+        expected_height=expected_height,
+    )
     if backend == "auto" and meta.backend == "software":
         print("WebGL2 initialization failed. Retried with SwiftShader.", file=sys.stderr)
-    figure = RenderedFigure(result, meta.backend, fmt, meta.sceneWarnings)
-    return _publish_figure(figure, output, write_spec, start)
+    return RenderedFigure(result, meta.backend, fmt, meta.sceneWarnings)

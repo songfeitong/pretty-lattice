@@ -22,6 +22,7 @@ from pretty_lattice import render_runtime as runtime
 from pretty_lattice import render_worker as worker
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
+    MAX_DOCUMENT_BYTES,
     MAX_ENVELOPE_BYTES,
     OUTPUT_TYPES,
     PROTOCOL_VERSION,
@@ -49,6 +50,7 @@ META = dict(
     resolvedSpec={"version": 1},
 )
 OPTIONS = dict(
+    kind="crystal",
     filename="a.cif",
     spec={"version": 1, "export": {"format": "png"}},
     strict=False,
@@ -223,7 +225,7 @@ async def test_control_auth_paths_and_size():
         ):
             assert (await post(body)).status_code == 400
         assert (await post(message(b"x" * (MAX_STRUCTURE_UPLOAD_BYTES + 1)))).status_code == 413
-        huge = FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_STRUCTURE_UPLOAD_BYTES + 1
+        huge = FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_DOCUMENT_BYTES + 1
         result = await http.post(f"{BASE}/render", headers={**AUTH, "Content-Length": str(huge)})
         assert result.status_code == 413
         assert not daemon.draining and daemon.pending == 0
@@ -343,6 +345,7 @@ def test_client_files_and_transport(tmp_path, monkeypatch):
         raw, data = unpack(body)
         assert data == b"structure" and str(tmp_path) not in raw.decode()
         options = json.loads(raw)
+        assert options["kind"] == "crystal"
         assert options["filename"] == source.name
         assert "fit" not in options
         assert options["spec"]["export"]["sizing"] == "fixed"
@@ -434,3 +437,101 @@ def test_startup_failure_and_oversize_never_submit(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="--no-daemon"):
         client.render_file(source, output, overrides={}, browser=BROWSER)
     assert not output.exists()
+
+
+def document_message(payload, **changes):
+    options = dict(kind="document", filename="scene.json", timeout=15)
+    return pack(json.dumps({**options, **changes}).encode(), payload)
+
+
+@pytest.mark.anyio
+async def test_document_queue_limits_lazy_parsing_and_recovery(document, projection, monkeypatch):
+    from pretty_lattice.render_document import RenderDocument
+    from pretty_lattice.server.render_session import RenderSession
+
+    assert PROTOCOL_VERSION == 3
+    assert MAX_DOCUMENT_BYTES == 16 * 1024 * 1024
+    assert worker.MAX_QUEUED_DOCUMENT_BYTES == 64 * 1024 * 1024
+    raw = json.dumps(document).encode()
+    monkeypatch.setattr(worker, "MAX_DOCUMENT_BYTES", len(raw))
+    monkeypatch.setattr(worker, "MAX_QUEUED_DOCUMENT_BYTES", len(raw))
+    validate = Mock(wraps=RenderDocument.model_validate_json)
+    monkeypatch.setattr(RenderDocument, "model_validate_json", validate)
+    daemon = control(lambda *_args, **_kwargs: figure())
+    with RenderSession() as session:
+        daemon.session.render_document = session.render_document
+
+        def render_job(job):
+            meta = dict(META, kind="document", projection=projection, resolvedSpec=None)
+            return job.validate_result(PNG, "image/png", json.dumps(meta).encode()), "gpu"
+
+        monkeypatch.setattr(session, "render_job", render_job)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test", headers=AUTH
+        ) as http:
+
+            async def post(payload, **changes):
+                return await http.post(
+                    f"{BASE}/render", content=document_message(payload, **changes)
+                )
+
+            assert (await post(raw + b" ")).status_code == 413
+            assert (await post(raw, spec={})).status_code == 400
+            assert (await post(raw, kind="unknown")).status_code == 400
+            async with daemon.serial:
+                waiting = asyncio.create_task(post(raw))
+                await wait_until(lambda: daemon.queued_document_bytes == len(raw))
+                assert (await post(b"{}")).status_code == 503
+                validate.assert_not_called()
+            response = await waiting
+            assert response.status_code == 200
+            assert WorkerMeta.model_validate_json(unpack(response.content)[0]).kind == "document"
+            validate.assert_called_once_with(raw)
+            assert (await post(b"{}")).status_code == 400
+            assert daemon.queued_document_bytes == daemon.pending == 0
+            assert (await http.post(f"{BASE}/render", content=message())).status_code == 200
+            assert daemon.served == 2
+
+
+@pytest.mark.anyio
+async def test_cancel_waiting_document_releases_bytes():
+    daemon = control(pytest.fail)
+    events = asyncio.Queue()
+    events.put_nowait({"type": "http.request", "body": document_message(b"{}")})
+    async with daemon.serial:
+        job = asyncio.create_task(
+            daemon.render(Request({"type": "http", "headers": []}, events.get))
+        )
+        await wait_until(lambda: daemon.queued_document_bytes == 2)
+        events.put_nowait({"type": "http.disconnect"})
+        assert (await job).status_code == 499
+        assert daemon.pending == daemon.queued_document_bytes == 0
+
+
+def test_document_client_and_one_shot(document, projection, monkeypatch):
+    from pretty_lattice import render_engine
+
+    raw = json.dumps(document).encode()
+    meta = WorkerMeta(
+        **dict(META, kind="document", projection=projection, resolvedSpec=None),
+        backend="gpu",
+        sceneWarnings=[],
+    )
+    monkeypatch.setattr(client, "ensure_worker", lambda *_: {})
+
+    def request(state, action, body, **kwargs):
+        options, payload = unpack(body)
+        assert json.loads(options) == dict(kind="document", filename="scene.json", timeout=120)
+        assert payload == raw
+        return pack(meta.model_dump_json().encode(), PNG)
+
+    monkeypatch.setattr(client, "request", request)
+    assert client.render_document(raw, browser=BROWSER).result.data == PNG
+    monkeypatch.setattr(client, "ensure_worker", pytest.fail)
+
+    def run(job, *args):
+        assert json.loads(job.payload)["document"] == document
+        return RenderResult(PNG, meta), "gpu"
+
+    monkeypatch.setattr(render_engine, "run_browser", run)
+    assert client.render_document(raw, browser=BROWSER, no_daemon=True).result.data == PNG

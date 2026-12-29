@@ -18,6 +18,8 @@ from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
 if TYPE_CHECKING:
     from subprocess import Popen
 
+    from pretty_lattice.render_document import RenderDocument
+
 
 class SessionState(StrEnum):
     STARTING = auto()
@@ -138,6 +140,19 @@ class RenderSession:
             return RenderedFigure(
                 result, selected, job.output_format, [w.copy() for w in scene.warnings]
             )
+
+    def render_document(
+        self,
+        document: RenderDocument | bytes,
+        *,
+        filename: str = "scene.json",
+        cancelled: threading.Event | None = None,
+    ) -> RenderedFigure:
+        with self._serial:
+            self._check_open()
+            job = RenderJob.document(document, file_name=filename, cancelled=cancelled)
+            result, selected = self.render_job(job)
+            return RenderedFigure(result, selected, job.output_format, [])
 
     def render_job(self, job: RenderJob) -> tuple[RenderResult, Backend]:
         from pretty_lattice.render_engine import _run_with_fallback

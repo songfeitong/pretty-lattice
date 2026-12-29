@@ -34,6 +34,7 @@ from pretty_lattice.render_client import (
     discover_browser,
 )
 from pretty_lattice.render_client import _publish as _publish
+from pretty_lattice.render_document import RenderDocument
 from pretty_lattice.render_protocol import Backend
 from pretty_lattice.server.app import create_app, resolve_static_root
 from pretty_lattice.server.launch_session import (
@@ -239,6 +240,24 @@ def _scene_options(spec: dict) -> SceneBuildOptions:
         ),
         connectivity="always" if needs_connectivity_for_spec(spec) else "auto",
     )
+
+
+def render_document(
+    document: RenderDocument | bytes,
+    *,
+    filename: str = "scene.json",
+    browser: Path | None = None,
+    backend: Backend = "auto",
+    timeout: float = 120,
+    verbose: bool = False,
+    no_daemon: Literal[True] = True,
+) -> RenderedFigure:
+    if not no_daemon:
+        raise ValueError("Use render_client.render_document for daemon rendering.")
+    _validate_browser_options(backend, timeout)
+    job = RenderJob.document(document, file_name=filename)
+    result, selected = run_browser(job, discover_browser(browser), backend, timeout, verbose)
+    return RenderedFigure(result, selected, job.output_format, [])
 
 
 def render_file(

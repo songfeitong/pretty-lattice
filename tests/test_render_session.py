@@ -359,3 +359,76 @@ def test_auto_retry_once_is_temporary(chrome, retry_fails):
         assert launches[1].stopped
         assert render_successfully(pool, session)[1] == "gpu"
         assert [p.backend for p in launches] == ["gpu", "software", "gpu"]
+
+
+@pytest.mark.parametrize(
+    "fmt, mime, data", [("png", "image/png", PNG), ("pdf", "application/pdf", b"%PDF-1")]
+)
+def test_document_job_contract(document, projection, fmt, mime, data):
+    document["export"]["format"] = fmt
+    raw = json.dumps(document, indent=2).encode()
+    job = RenderJob.from_document(file_name='a"b', document_bytes=raw, output_format=fmt)
+    assert raw in job.payload
+    assert json.loads(job.payload) == dict(fileName='a"b', kind="document", document=document)
+
+    def submit(binary=data, content_type=mime, **changes):
+        meta = {
+            **json.loads(META),
+            "mimeType": mime,
+            "kind": "document",
+            "projection": projection,
+            "width": 250,
+            "height": 200,
+            **changes,
+        }
+        return job.validate_result(binary, content_type, json.dumps(meta).encode())
+
+    for change in [
+        dict(projection=None),
+        dict(projection={**projection, "right": [-1, 0, 0]}),
+        dict(projection={**projection, "widthPx": 251}),
+        dict(width=251),
+        dict(height=201),
+        dict(kind="crystal"),
+        dict(resolvedSpec={"version": 1}),
+        dict(binary=b"bad"),
+        dict(mimeType="text/plain"),
+        dict(content_type="text/plain"),
+    ]:
+        with pytest.raises(ValueError):
+            submit(**change)
+    assert submit().meta.projection.widthPx == 250
+
+
+def test_mixed_session_one_browser_and_separate_payloads(chrome, builders, document, projection):
+    launches, ready = chrome
+    with ThreadPoolExecutor(1) as pool, RenderSession(timeout=5) as session:
+        for kind in ("crystal", "document", "crystal"):
+            if kind == "crystal":
+                future = pool.submit(
+                    session.render_bytes, b"cif", filename="a.cif", spec={"version": 1}
+                )
+            else:
+                future = pool.submit(session.render_document, json.dumps(document).encode())
+            assert ready.wait(3)
+            with httpx.Client(
+                base_url=launches[0].url.partition("/render")[0],
+                headers={SESSION: session.token},
+                trust_env=False,
+            ) as http:
+                envelope = http.get(NEXT).json()
+                job, token = envelope["job"], envelope["jobToken"]
+                assert job["kind"] == kind
+                files = FILES
+                if kind == "document":
+                    assert set(job) == {"kind", "fileName", "document"}
+                    meta = dict(
+                        json.loads(META), kind=kind, width=250, height=200, projection=projection
+                    )
+                    files = {**FILES, "meta": (None, json.dumps(meta))}
+                else:
+                    assert "document" not in job and job["scene"] == {"a": "1234"}
+                url = f"{WORKER}/jobs/{token}/result"
+                assert http.post(url, headers={TOKEN: token}, files=files).status_code == 204
+                assert future.result().result.meta.kind == kind
+    assert len(launches) == 1 and builders[0].call_count == builders[1].call_count == 1
