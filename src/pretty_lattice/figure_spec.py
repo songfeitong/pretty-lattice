@@ -162,12 +162,11 @@ class FigureCameraSpec(_StrictFigureModel):
         0.0, description="Right-handed roll about the outward view vector in degrees, [-180, 180)."
     )
 
-    @field_validator("plane")
-    @classmethod
-    def _exclusive(cls, value: Vector, info: ValidationInfo) -> Vector:
-        if info.data.get("view") is not None:
+    @model_validator(mode="after")
+    def _exclusive(self) -> FigureCameraSpec:
+        if self.view is not None and self.plane is not None:
             raise ValueError("Camera view and plane are mutually exclusive.")
-        return value
+        return self
 
     @field_validator("up")
     @classmethod

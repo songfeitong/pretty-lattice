@@ -1,0 +1,388 @@
+{
+  "valid": [
+    {
+      "name": "minimal-version-only",
+      "spec": {
+        "version": 1
+      }
+    },
+    {
+      "name": "full-publication-recipe",
+      "spec": {
+        "version": 1,
+        "source": {
+          "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        "structure": {
+          "visible": true,
+          "periodicImages": {
+            "boundary": true,
+            "bondedNeighbors": false
+          }
+        },
+        "bonding": {
+          "algorithm": "crystal-nn",
+          "cutoffs": {
+            "Ti|O": {
+              "minAngstrom": 1.5,
+              "maxAngstrom": 2.3
+            }
+          }
+        },
+        "camera": {
+          "view": [1, 1, 0],
+          "up": [0, 0, 1],
+          "rollDegrees": 15
+        },
+        "atoms": {
+          "visible": true,
+          "opacity": 0.9,
+          "colorScheme": "vesta-soft",
+          "autoDistinguishColors": true,
+          "radiusModel": "vdw",
+          "radiusScale": 0.4,
+          "elements": {
+            "Ti": {
+              "visible": true,
+              "color": "#3B82F6",
+              "opacity": 0.85,
+              "radiusAngstrom": 0.72
+            }
+          },
+          "sites": {
+            "Ti-1": {
+              "opacity": 0.6,
+              "radiusAngstrom": 0.8
+            }
+          }
+        },
+        "bonds": {
+          "visible": true,
+          "opacity": 0.8,
+          "radiusAngstrom": 0.1,
+          "color": "byAtom",
+          "families": {
+            "O|Ti": {
+              "visible": true,
+              "opacity": 0.75,
+              "radiusAngstrom": 0.12
+            }
+          },
+          "relations": {
+            "bond-1": {
+              "visible": false
+            }
+          }
+        },
+        "polyhedra": {
+          "visible": true,
+          "opacity": 0.5,
+          "edgeWidthScale": 1.25
+        },
+        "unitCell": {
+          "visible": true,
+          "opacity": 0.9,
+          "lineStyle": "dashed",
+          "lineWidthScale": 1.5
+        },
+        "scene": {
+          "material": "modern-matte",
+          "lighting": {
+            "intensityScale": 1.1
+          },
+          "fog": {
+            "enabled": true,
+            "start": 0.35,
+            "amount": 0.5,
+            "affectUnitCell": true
+          }
+        },
+        "legend": {
+          "visible": true,
+          "layout": "vertical"
+        },
+        "axes": {
+          "visible": true,
+          "labels": false
+        },
+        "export": {
+          "widthPx": 2400,
+          "heightPx": 1800,
+          "sizing": "fit",
+          "format": "png",
+          "background": "white",
+          "supersampling": 2,
+          "meshQuality": "high",
+          "composition": "combined"
+        }
+      }
+    },
+    {
+      "name": "legend-only-export",
+      "spec": {
+        "version": 1,
+        "structure": {
+          "visible": false
+        },
+        "legend": {
+          "visible": true,
+          "layout": "horizontal"
+        }
+      }
+    },
+    {
+      "name": "zero-global-bond-radius-with-family-override",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "radiusAngstrom": 0,
+          "color": "#D2D2D2",
+          "families": {
+            "Ti|O": {
+              "radiusAngstrom": 0.08
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "plane-camera-with-roll-and-jpg-default-background",
+      "spec": {
+        "version": 1,
+        "camera": {
+          "plane": [1, 0, 1],
+          "rollDegrees": -30
+        },
+        "export": {
+          "format": "jpg",
+          "widthPx": 1600,
+          "heightPx": 1200,
+          "supersampling": 4
+        }
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-version",
+      "spec": {
+        "scene": {
+          "material": "glossy"
+        }
+      },
+      "expectedPath": "/version"
+    },
+    {
+      "name": "boolean-version",
+      "spec": {
+        "version": true
+      },
+      "expectedPath": "/version"
+    },
+    {
+      "name": "legacy-style-key-forbidden",
+      "spec": {
+        "version": 1,
+        "style": {
+          "materialPreset": "glossy"
+        }
+      },
+      "expectedPath": "/style"
+    },
+    {
+      "name": "legacy-display-key-forbidden",
+      "spec": {
+        "version": 1,
+        "display": {
+          "visibility": {
+            "polyhedra": true
+          }
+        }
+      },
+      "expectedPath": "/display"
+    },
+    {
+      "name": "explicit-null-forbidden",
+      "spec": {
+        "version": 1,
+        "camera": null
+      },
+      "expectedPath": "/camera"
+    },
+    {
+      "name": "camera-view-and-plane-mutually-exclusive",
+      "spec": {
+        "version": 1,
+        "camera": {
+          "view": [1, 0, 0],
+          "plane": [0, 0, 1]
+        }
+      },
+      "expectedPath": "/camera"
+    },
+    {
+      "name": "camera-up-without-direction",
+      "spec": {
+        "version": 1,
+        "camera": {
+          "up": [0, 0, 1]
+        }
+      },
+      "expectedPath": "/camera/up"
+    },
+    {
+      "name": "camera-zero-vector",
+      "spec": {
+        "version": 1,
+        "camera": {
+          "view": [0, 0, 0]
+        }
+      },
+      "expectedPath": "/camera/view"
+    },
+    {
+      "name": "eight-digit-hex-rejected",
+      "spec": {
+        "version": 1,
+        "atoms": {
+          "elements": {
+            "Ti": {
+              "color": "#3B82F6FF"
+            }
+          }
+        }
+      },
+      "expectedPath": "/atoms/elements/Ti/color"
+    },
+    {
+      "name": "atom-opacity-out-of-range",
+      "spec": {
+        "version": 1,
+        "atoms": {
+          "opacity": 50
+        }
+      },
+      "expectedPath": "/atoms/opacity"
+    },
+    {
+      "name": "atom-override-radius-below-minimum",
+      "spec": {
+        "version": 1,
+        "atoms": {
+          "elements": {
+            "O": {
+              "radiusAngstrom": 0.005
+            }
+          }
+        }
+      },
+      "expectedPath": "/atoms/elements/O/radiusAngstrom"
+    },
+    {
+      "name": "global-bond-radius-in-gap",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "radiusAngstrom": 0.005
+        }
+      },
+      "expectedPath": "/bonds/radiusAngstrom"
+    },
+    {
+      "name": "global-bond-radius-above-max",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "radiusAngstrom": 0.25
+        }
+      },
+      "expectedPath": "/bonds/radiusAngstrom"
+    },
+    {
+      "name": "bond-family-color-forbidden",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "families": {
+            "Ti|O": {
+              "color": "#FF0000"
+            }
+          }
+        }
+      },
+      "expectedPath": "/bonds/families/Ti|O/color"
+    },
+    {
+      "name": "duplicate-reversed-bond-cutoff-pair",
+      "spec": {
+        "version": 1,
+        "bonding": {
+          "cutoffs": {
+            "Ti|O": {
+              "minAngstrom": 1.5,
+              "maxAngstrom": 2.3
+            },
+            "O|Ti": {
+              "minAngstrom": 1.6,
+              "maxAngstrom": 2.4
+            }
+          }
+        }
+      },
+      "expectedPath": "/bonding/cutoffs"
+    },
+    {
+      "name": "whitespace-in-bond-family-key",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "families": {
+            "Ti | O": {
+              "opacity": 0.5
+            }
+          }
+        }
+      },
+      "expectedPath": "/bonds/families/Ti | O"
+    },
+    {
+      "name": "jpg-with-transparent-background",
+      "spec": {
+        "version": 1,
+        "export": {
+          "format": "jpg",
+          "background": "transparent"
+        }
+      },
+      "expectedPath": "/export/background"
+    },
+    {
+      "name": "export-pixel-budget-exceeded",
+      "spec": {
+        "version": 1,
+        "export": {
+          "widthPx": 3000,
+          "heightPx": 2000,
+          "supersampling": 4
+        }
+      },
+      "expectedPath": "/export"
+    },
+    {
+      "name": "all-visible-layers-disabled",
+      "spec": {
+        "version": 1,
+        "structure": {
+          "visible": false
+        },
+        "legend": {
+          "visible": false
+        },
+        "axes": {
+          "visible": false
+        }
+      },
+      "expectedPath": ""
+    }
+  ]
+}

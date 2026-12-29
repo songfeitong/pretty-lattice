@@ -862,7 +862,7 @@ function validateBonding(
         throw new FigureSpecResolutionError(
           `Duplicate unordered element pair "${rawKey}" conflicts with "${previousKey}" in bonding.cutoffs.`,
           "duplicate-bond-family-key",
-          entryPath,
+          cutoffsPath,
         );
       }
       seenCanonical.set(canonicalKey, rawKey);
@@ -1171,7 +1171,7 @@ function validateBonds(
         throw new FigureSpecResolutionError(
           `Duplicate unordered bond family "${rawKey}" conflicts with "${previousKey}" in bonds.families.`,
           "duplicate-bond-family-key",
-          entryPath,
+          familiesPath,
         );
       }
       seenCanonical.set(canonicalKey, rawKey);

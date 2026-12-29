@@ -185,7 +185,7 @@ def test_sparse_round_trip_preserves_false_and_zero_and_canonicalizes():
         ({"camera": {"view": [0, 0, 0]}}, "/camera/view"),
         ({"camera": {"plane": [-1e-11, 0, 0]}}, "/camera/plane"),
         ({"camera": {"view": [1, 2, 3], "up": [0, 0, 0]}}, "/camera/up"),
-        ({"camera": {"view": [1, 0, 0], "plane": [0, 1, 0]}}, "/camera/plane"),
+        ({"camera": {"view": [1, 0, 0], "plane": [0, 1, 0]}}, "/camera"),
         ({"camera": {"view": [1, 0]}}, "/camera/view"),
         ({"camera": {"view": [True, 0, 0]}}, "/camera/view/0"),
         ({"camera": {"view": [1, math.inf, 0]}}, "/camera/view/1"),
@@ -380,3 +380,20 @@ def test_effective_background_does_not_become_an_explicit_override(fmt, backgrou
     spec = validate_figure_spec(original)
     assert spec.export.background == background
     assert dump_figure_spec(spec) == original
+
+
+def test_cross_language_conformance_fixtures():
+    fixture_path = Path(__file__).parent / "fixtures" / "figure_spec_v1_conformance.json"
+    fixtures = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    for case in fixtures["valid"]:
+        spec = validate_figure_spec(case["spec"])
+        assert dump_figure_spec(spec)["version"] == 1, case["name"]
+
+    for case in fixtures["invalid"]:
+        with pytest.raises(FigureSpecValidationError) as exc_info:
+            validate_figure_spec(case["spec"])
+        pointers = [err["pointer"] for err in exc_info.value.errors]
+        assert case["expectedPath"] in pointers, (
+            f"{case['name']}: expected pointer {case['expectedPath']!r}, got {pointers!r}"
+        )

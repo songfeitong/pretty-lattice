@@ -760,7 +760,7 @@ describe("Clean FigureSpec v1 (parseFigureSpec & resolveFigureSpec)", () => {
             },
           },
         }),
-      { code: "duplicate-bond-family-key", path: "/bonds/families/Ti|O" },
+      { code: "duplicate-bond-family-key", path: "/bonds/families" },
     );
 
     expectResolutionError(
@@ -773,7 +773,7 @@ describe("Clean FigureSpec v1 (parseFigureSpec & resolveFigureSpec)", () => {
             },
           },
         }),
-      { code: "duplicate-bond-family-key", path: "/bonding/cutoffs/Ti|O" },
+      { code: "duplicate-bond-family-key", path: "/bonding/cutoffs" },
     );
 
     // Reject > 1024 cutoff entries
@@ -1176,5 +1176,36 @@ describe("Clean FigureSpec v1 (parseFigureSpec & resolveFigureSpec)", () => {
     expect(second.warnings).toEqual([]);
     expect(second.figure).toEqual(first.figure);
     expect(second.exportSizing).toBe("fit");
+  });
+
+  test("matches shared Python/TS cross-language conformance fixtures", async () => {
+    const fixtureFile = Bun.file(
+      new URL(
+        "../../tests/fixtures/figure_spec_v1_conformance.json",
+        import.meta.url,
+      ),
+    );
+    const fixtures = (await fixtureFile.json()) as {
+      valid: Array<{ name: string; spec: unknown }>;
+      invalid: Array<{ name: string; spec: unknown; expectedPath: string }>;
+    };
+
+    for (const validCase of fixtures.valid) {
+      const parsed = parseFigureSpec(validCase.spec);
+      expect(parsed.version).toBe(1);
+    }
+
+    for (const invalidCase of fixtures.invalid) {
+      let caught: unknown = null;
+      try {
+        parseFigureSpec(invalidCase.spec);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(FigureSpecResolutionError);
+      expect((caught as FigureSpecResolutionError).path).toBe(
+        invalidCase.expectedPath,
+      );
+    }
   });
 });
