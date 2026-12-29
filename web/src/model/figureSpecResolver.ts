@@ -1,3 +1,5 @@
+import { Quaternion } from "three";
+
 import {
   BOND_ALGORITHM_OPTIONS,
   DEFAULT_BOND_ALGORITHM,
@@ -8,42 +10,38 @@ import {
   type SceneSpec,
 } from "../api/scene";
 import {
-  applyCrystalCameraRoll,
-  createDefaultCrystalCameraState,
-  defaultSecondaryDirectionForPrimary,
-  normalizeCoefficients,
+  cameraQuaternionsEquivalent,
+  computeCrystalCameraPose,
   normalizeRollDegrees,
+  resolveDirectionalCrystalCameraState,
+  resolveStandardCrystalCameraState,
+  serializeCrystalCameraToDirectViewUp,
 } from "../scene/crystalCamera";
+import { withDefaultCellVectors } from "../scene/viewMath";
 import {
   baseColorSchemeForStyle,
-  STYLE_FOG_AMOUNT_MAX,
-  STYLE_FOG_AMOUNT_MIN,
-  STYLE_FOG_START_MAX,
-  STYLE_FOG_START_MIN,
-  STYLE_SCALE_MAX,
-  STYLE_SCALE_MIN,
+  DEFAULT_BOND_COLOR,
   type BondColorMode,
   type CustomColormap,
   type StyleState,
 } from "./appearance";
 import { CUSTOM_BONDING_MODE } from "./bondObjects";
 import { COLOR_SCHEMES, type ColorScheme } from "./colorSchemes";
-import type {
-  CrystalCameraBasis,
-  CrystalCameraScreenDirection,
-  CrystalCameraState,
-} from "./crystalCameraState";
+import type { CrystalCameraState } from "./crystalCameraState";
 import type {
   ComponentOpacityState,
   ComponentVisibilityState,
 } from "./displayState";
 import {
   EXPORT_BACKGROUND_OPTIONS,
+  EXPORT_DIMENSION_MAX,
+  EXPORT_DIMENSION_MIN,
   EXPORT_FORMAT_OPTIONS,
   EXPORT_LEGEND_LAYOUT_OPTIONS,
   EXPORT_MESH_QUALITY_OPTIONS,
+  EXPORT_RENDER_DIMENSION_MAX,
+  EXPORT_RENDER_PIXEL_MAX,
   EXPORT_SUPERSAMPLING_OPTIONS,
-  validateExportSettings,
   type ExportBackground,
   type ExportComponentSelection,
   type ExportFormat,
@@ -57,7 +55,7 @@ import {
   type FigureBondingState,
   type FigureDisplayState,
   type FigureDocumentState,
-} from "./figureSpec";
+} from "./figureDocument";
 import { MATERIAL_PRESETS, type MaterialPresetId } from "./materialPresets";
 import {
   atomObjectStyleKey,
@@ -81,79 +79,137 @@ import {
 import type { VectorTuple } from "./vector";
 import { MAX_LIGHT_STRENGTH, MIN_LIGHT_STRENGTH } from "./viewState";
 
-export type ElementStyleOverride = ElementObjectStyleOverride;
-export type AtomStyleOverride = AtomObjectStyleOverride;
+export type ExportSizing = "fixed" | "fit";
+export type ExportComposition = "combined" | "separate";
 
 export interface FigureSpecSource {
   sha256: string;
 }
 
+export interface FigureSpecPeriodicImages {
+  boundary?: boolean;
+  bondedNeighbors?: boolean;
+}
+
+export interface FigureSpecStructure {
+  visible?: boolean;
+  periodicImages?: FigureSpecPeriodicImages;
+}
+
+export interface FigureSpecBondCutoff {
+  minAngstrom: number;
+  maxAngstrom: number;
+}
+
 export interface FigureSpecBonding {
   algorithm?: BondAlgorithm;
-  cutoffs?: Record<string, BondCutoffRange>;
+  cutoffs?: Record<string, FigureSpecBondCutoff>;
 }
 
 export interface FigureSpecCamera {
-  standard?: true;
   view?: VectorTuple;
   plane?: VectorTuple;
-  roll?: number;
-  state?: CrystalCameraState;
+  up?: VectorTuple;
+  rollDegrees?: number;
 }
 
-export interface FigureSpecDisplay {
-  visibility?: Partial<ComponentVisibilityState>;
-  opacity?: Partial<ComponentOpacityState>;
-  showCrystalAxisLabels?: boolean;
-  unitCellLineStyle?: UnitCellLineStyle;
-  structureLineWidth?: Partial<StructureLineWidthState>;
+export interface FigureSpecAtomOverride {
+  visible?: boolean;
+  color?: string;
+  opacity?: number;
+  radiusAngstrom?: number;
 }
 
-export interface FigureSpecStyle {
-  materialPreset?: MaterialPresetId;
+export interface FigureSpecAtoms {
+  visible?: boolean;
+  opacity?: number;
   colorScheme?: ColorScheme;
-  distinctSimilarColors?: boolean;
-  elementColors?: Record<string, string>;
-  atomRadiusModel?: AtomRadiusModel;
-  atomRadius?: number;
-  bondThickness?: number;
-  bondColorMode?: BondColorMode;
-  bondUniformColor?: string;
-  fogEnabled?: boolean;
-  fogAffectsUnitCell?: boolean;
-  fogStart?: number;
-  fogAmount?: number;
-  elements?: Record<string, Partial<ElementStyleOverride>>;
-  atoms?: Record<string, Partial<AtomStyleOverride>>;
-  bondFamilies?: Record<string, Partial<BondFamilyStyleOverride>>;
-  bonds?: Record<string, Partial<BondStyleOverride>>;
+  autoDistinguishColors?: boolean;
+  radiusModel?: AtomRadiusModel;
+  radiusScale?: number;
+  elements?: Record<string, FigureSpecAtomOverride>;
+  sites?: Record<string, FigureSpecAtomOverride>;
 }
 
-export interface FigureSpecLighting {
-  strength?: number;
+export interface FigureSpecBondOverride {
+  visible?: boolean;
+  opacity?: number;
+  radiusAngstrom?: number;
+}
+
+export interface FigureSpecBonds {
+  visible?: boolean;
+  opacity?: number;
+  radiusAngstrom?: number;
+  color?: "byAtom" | string;
+  families?: Record<string, FigureSpecBondOverride>;
+  relations?: Record<string, FigureSpecBondOverride>;
+}
+
+export interface FigureSpecPolyhedra {
+  visible?: boolean;
+  opacity?: number;
+  edgeWidthScale?: number;
+}
+
+export interface FigureSpecUnitCell {
+  visible?: boolean;
+  opacity?: number;
+  lineStyle?: UnitCellLineStyle;
+  lineWidthScale?: number;
+}
+
+export interface FigureSpecSceneLighting {
+  intensityScale?: number;
+}
+
+export interface FigureSpecSceneFog {
+  enabled?: boolean;
+  start?: number;
+  amount?: number;
+  affectUnitCell?: boolean;
+}
+
+export interface FigureSpecScene {
+  material?: MaterialPresetId;
+  lighting?: FigureSpecSceneLighting;
+  fog?: FigureSpecSceneFog;
+}
+
+export interface FigureSpecLegend {
+  visible?: boolean;
+  layout?: ExportLegendLayout;
+}
+
+export interface FigureSpecAxes {
+  visible?: boolean;
+  labels?: boolean;
 }
 
 export interface FigureSpecExport {
-  width?: number;
-  height?: number;
-  aspectRatioLocked?: boolean;
+  widthPx?: number;
+  heightPx?: number;
+  sizing?: ExportSizing;
   format?: ExportFormat;
   background?: ExportBackground;
   supersampling?: ExportSupersampling;
   meshQuality?: ExportMeshQuality;
-  combineComponents?: boolean;
-  components?: Partial<ExportComponentSelection>;
-  legendLayout?: ExportLegendLayout;
+  composition?: ExportComposition;
 }
 
 export interface FigureSpecInput {
   version?: 1;
   source?: FigureSpecSource;
+  structure?: FigureSpecStructure;
   bonding?: FigureSpecBonding;
   camera?: FigureSpecCamera;
-  display?: FigureSpecDisplay;
-  style?: FigureSpecStyle;
-  lighting?: FigureSpecLighting;
+  atoms?: FigureSpecAtoms;
+  bonds?: FigureSpecBonds;
+  polyhedra?: FigureSpecPolyhedra;
+  unitCell?: FigureSpecUnitCell;
+  scene?: FigureSpecScene;
+  legend?: FigureSpecLegend;
+  axes?: FigureSpecAxes;
   export?: FigureSpecExport;
 }
 
@@ -167,6 +223,11 @@ export interface FigureSpecWarning {
   message: string;
 }
 
+export interface FigureSpecCameraHint {
+  camera: FigureSpecCamera | undefined;
+  quaternion: [number, number, number, number];
+}
+
 export interface ResolveFigureSpecOptions {
   sourceSha256?: string;
   strict?: boolean;
@@ -174,8 +235,20 @@ export interface ResolveFigureSpecOptions {
 
 export interface ResolveFigureSpecResult {
   figure: FigureDocumentState;
+  exportSizing: ExportSizing;
+  cameraHint: FigureSpecCameraHint;
+  connectivityDeferred: boolean;
   warnings: FigureSpecWarning[];
   resolvedSpec: FigureSpecV1;
+}
+
+export interface SerializeFigureDocumentOptions {
+  scene?: Pick<SceneSpec, "cell" | "connectivity">;
+  cellVectors?: VectorTuple[];
+  sourceSha256?: string;
+  cameraHint?: FigureSpecCameraHint;
+  exportSizing?: ExportSizing;
+  omitBondingAlgorithm?: boolean;
 }
 
 export class FigureSpecResolutionError extends Error {
@@ -199,25 +272,155 @@ const VALID_ATOM_RADIUS_MODELS = new Set<AtomRadiusModel>([
   "vdw",
   "ionic",
 ]);
-const VALID_BOND_COLOR_MODES = new Set<BondColorMode>(["unicolor", "bicolor"]);
 const VALID_UNIT_CELL_LINE_STYLES = new Set<UnitCellLineStyle>([
   "solid",
   "dashed",
 ]);
-const VALID_SCREEN_DIRECTIONS = new Set<CrystalCameraScreenDirection>([
-  "right",
-  "upward",
-  "outward",
-]);
-const VALID_CAMERA_BASES = new Set<CrystalCameraBasis>(["direct", "reciprocal"]);
 const VALID_MATERIAL_PRESET_IDS = new Set<string>(
   MATERIAL_PRESETS.map((preset) => preset.id),
 );
 const VALID_COLOR_SCHEME_IDS = new Set<string>(
   COLOR_SCHEMES.map((scheme) => scheme.id),
 );
-const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+const VALID_EXPORT_SIZINGS = new Set<ExportSizing>(["fixed", "fit"]);
+const VALID_EXPORT_COMPOSITIONS = new Set<ExportComposition>([
+  "combined",
+  "separate",
+]);
+
+const TOP_LEVEL_KEYS = new Set([
+  "version",
+  "source",
+  "structure",
+  "bonding",
+  "camera",
+  "atoms",
+  "bonds",
+  "polyhedra",
+  "unitCell",
+  "scene",
+  "legend",
+  "axes",
+  "export",
+]);
+const SOURCE_KEYS = new Set(["sha256"]);
+const STRUCTURE_KEYS = new Set(["visible", "periodicImages"]);
+const PERIODIC_IMAGES_KEYS = new Set(["boundary", "bondedNeighbors"]);
+const BONDING_KEYS = new Set(["algorithm", "cutoffs"]);
+const BOND_CUTOFF_KEYS = new Set(["minAngstrom", "maxAngstrom"]);
+const CAMERA_KEYS = new Set(["view", "plane", "up", "rollDegrees"]);
+const ATOMS_KEYS = new Set([
+  "visible",
+  "opacity",
+  "colorScheme",
+  "autoDistinguishColors",
+  "radiusModel",
+  "radiusScale",
+  "elements",
+  "sites",
+]);
+const ATOM_OVERRIDE_KEYS = new Set([
+  "visible",
+  "color",
+  "opacity",
+  "radiusAngstrom",
+]);
+const BONDS_KEYS = new Set([
+  "visible",
+  "opacity",
+  "radiusAngstrom",
+  "color",
+  "families",
+  "relations",
+]);
+const BOND_OVERRIDE_KEYS = new Set(["visible", "opacity", "radiusAngstrom"]);
+const POLYHEDRA_KEYS = new Set(["visible", "opacity", "edgeWidthScale"]);
+const UNIT_CELL_KEYS = new Set([
+  "visible",
+  "opacity",
+  "lineStyle",
+  "lineWidthScale",
+]);
+const SCENE_KEYS = new Set(["material", "lighting", "fog"]);
+const SCENE_LIGHTING_KEYS = new Set(["intensityScale"]);
+const SCENE_FOG_KEYS = new Set([
+  "enabled",
+  "start",
+  "amount",
+  "affectUnitCell",
+]);
+const LEGEND_KEYS = new Set(["visible", "layout"]);
+const AXES_KEYS = new Set(["visible", "labels"]);
+const EXPORT_KEYS = new Set([
+  "widthPx",
+  "heightPx",
+  "sizing",
+  "format",
+  "background",
+  "supersampling",
+  "meshQuality",
+  "composition",
+]);
+
+const SHA256_HEX_PATTERN = /^[0-9a-fA-F]{64}$/;
+const HEX_COLOR_6_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const ZERO_VECTOR_EPSILON = 1e-10;
+const MAX_BOND_CUTOFF_ENTRIES = 1024;
+const MIN_OVERRIDE_RADIUS_ANGSTROM = 0.01;
+const MIN_BOND_RADIUS_ANGSTROM = 0.01;
+const MAX_BOND_RADIUS_ANGSTROM = 0.2;
+const BOND_RADIUS_UNIT_ANGSTROM = 0.1;
+
+export function escapeJsonPointerSegment(segment: string): string {
+  return segment.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+export function joinJsonPointer(
+  basePath: string,
+  ...segments: Array<string | number>
+): string {
+  let result = basePath;
+  for (const segment of segments) {
+    result += `/${escapeJsonPointerSegment(String(segment))}`;
+  }
+  return result;
+}
+
+/**
+ * Keep in sync with Python's `needs_connectivity_for_spec`.
+ */
+export function specNeedsConnectivity(
+  spec: FigureSpecInput | null | undefined,
+): boolean {
+  if (!spec || typeof spec !== "object") {
+    return false;
+  }
+
+  return Boolean(
+    spec.bonding?.algorithm !== undefined ||
+      (spec.bonding?.cutoffs !== undefined &&
+        Object.keys(spec.bonding.cutoffs).length > 0) ||
+      spec.bonds?.visible === true ||
+      spec.polyhedra?.visible === true ||
+      spec.structure?.periodicImages?.bondedNeighbors === true ||
+      (spec.bonds?.families !== undefined &&
+        Object.keys(spec.bonds.families).length > 0) ||
+      (spec.bonds?.relations !== undefined &&
+        Object.keys(spec.bonds.relations).length > 0),
+  );
+}
+
+/**
+ * Validates and normalizes a standalone Clean FigureSpec v1 JSON object without a scene.
+ * Requires `version: 1` as a strict integer and forbids extra keys and explicit nulls.
+ */
+export function parseFigureSpec(raw: unknown): FigureSpecV1 {
+  const parsed = validateFigureSpecObject(raw, {
+    canonicalizePairKeys: true,
+    requireVersion: true,
+  });
+  return parsed as FigureSpecV1;
+}
 
 export function resolveFigureSpec(
   scene: SceneSpec,
@@ -227,47 +430,81 @@ export function resolveFigureSpec(
   const strict = options.strict === true;
   const warnings: FigureSpecWarning[] = [];
 
-  if (spec !== null && spec !== undefined) {
-    assertObjectValue(spec, "spec");
-    if (spec.version !== undefined && spec.version !== 1) {
-      throw new FigureSpecResolutionError(
-        `Unsupported FigureSpec version "${String(spec.version)}". Expected 1.`,
-        "unsupported-version",
-        "version",
-      );
-    }
-  }
+  const validated =
+    spec === null || spec === undefined
+      ? null
+      : validateFigureSpecObject(spec, {
+          canonicalizePairKeys: false,
+          requireVersion: false,
+        });
 
-  const defaultCamera = createDefaultCrystalCameraState(scene.cell.vectors);
-  const baseFigure = createDefaultFigureDocumentState(scene, defaultCamera);
+  const normalizedTargetSha =
+    options.sourceSha256 !== undefined
+      ? validateSourceSha256(options.sourceSha256, "/source/sha256")
+      : undefined;
+
+  const baseFigure = createDefaultFigureDocumentState(
+    scene,
+    resolveStandardCrystalCameraState(scene.cell.vectors, 0),
+  );
 
   const familyKeyByCanonicalPair = buildSceneFamilyLookup(scene);
   const presentElements = new Set(scene.atoms.map((atom) => atom.element));
 
+  const specSha = validated?.source?.sha256;
+  const fingerprintMismatch =
+    specSha !== undefined &&
+    normalizedTargetSha !== undefined &&
+    specSha !== normalizedTargetSha;
+
+  if (fingerprintMismatch) {
+    emitWarningOrThrow(warnings, strict, {
+      code: "source-fingerprint-mismatch",
+      message:
+        "FigureSpec source.sha256 does not match the target structure; skipping site-specific atoms.sites and bonds.relations overrides.",
+      path: "/source/sha256",
+    });
+  }
+
   const bonding = resolveBonding(
     scene,
     baseFigure.bonding,
-    spec?.bonding,
+    validated?.bonding,
     familyKeyByCanonicalPair,
     presentElements,
     warnings,
     strict,
   );
-  const camera = resolveCamera(scene.cell.vectors, defaultCamera, spec?.camera);
-  const display = resolveDisplay(baseFigure.display, spec?.display);
-  const style = resolveStyle(
-    scene,
-    baseFigure.style,
-    spec?.style,
-    spec?.source,
-    options.sourceSha256,
-    familyKeyByCanonicalPair,
-    presentElements,
-    warnings,
-    strict,
+
+  const { camera, cameraHint } = resolveCamera(
+    scene.cell.vectors,
+    validated?.camera,
   );
-  const lighting = resolveLighting(baseFigure.lighting, spec?.lighting);
-  const exportSettings = resolveExport(baseFigure.export, spec?.export);
+
+  const { display, style, lighting, exportSettings, exportSizing } =
+    resolveAppearanceDisplayAndExport(
+      scene,
+      baseFigure,
+      validated,
+      fingerprintMismatch,
+      familyKeyByCanonicalPair,
+      presentElements,
+      warnings,
+      strict,
+    );
+
+  // Advisory warning when fog.enabled is explicitly true against transparent export background.
+  if (
+    validated?.scene?.fog?.enabled === true &&
+    exportSettings.background === "transparent"
+  ) {
+    warnings.push({
+      code: "fog-disabled-for-transparent-background",
+      message:
+        "Depth fog is disabled when exporting with a transparent background.",
+      path: "/scene/fog/enabled",
+    });
+  }
 
   const figure: FigureDocumentState = {
     bonding,
@@ -278,11 +515,21 @@ export function resolveFigureSpec(
     style,
   };
 
+  const connectivityDeferred =
+    scene.connectivity === "deferred" && !specNeedsConnectivity(validated);
+
   const resolvedSpec = serializeFigureDocumentToSpec(figure, {
-    sourceSha256: options.sourceSha256 ?? spec?.source?.sha256,
+    cameraHint,
+    exportSizing,
+    omitBondingAlgorithm: connectivityDeferred,
+    scene,
+    sourceSha256: normalizedTargetSha ?? specSha,
   });
 
   return {
+    cameraHint,
+    connectivityDeferred,
+    exportSizing,
     figure,
     resolvedSpec,
     warnings,
@@ -291,117 +538,1033 @@ export function resolveFigureSpec(
 
 export function serializeFigureDocumentToSpec(
   figure: FigureDocumentState,
-  options: { sourceSha256?: string } = {},
+  options: SerializeFigureDocumentOptions = {},
 ): FigureSpecV1 {
-  const bonding: FigureSpecBonding =
-    figure.bonding.mode === CUSTOM_BONDING_MODE && figure.bonding.customProfile
-      ? {
-          algorithm: figure.bonding.customProfile.baseAlgorithm,
-          ...(Object.keys(figure.bonding.customProfile.cutoffOverrides).length > 0
-            ? {
-                cutoffs: cloneCutoffMap(
-                  figure.bonding.customProfile.cutoffOverrides,
-                ),
-              }
-            : {}),
-        }
-      : {
-          algorithm:
-            figure.bonding.mode === CUSTOM_BONDING_MODE
-              ? DEFAULT_BOND_ALGORITHM
-              : figure.bonding.mode,
-        };
+  const cellVectors =
+    options.cellVectors ??
+    options.scene?.cell.vectors ??
+    withDefaultCellVectors([]);
 
-  const cameraState: CrystalCameraState = {
-    direct: [...figure.camera.direct] as VectorTuple,
-    primary: figure.camera.primary,
-    ...(figure.camera.primaryBasis
-      ? { primaryBasis: figure.camera.primaryBasis }
-      : {}),
-    reciprocal: [...figure.camera.reciprocal] as VectorTuple,
-    rollDegrees: figure.camera.rollDegrees,
-    secondary: figure.camera.secondary,
-  };
-
-  const serializedAtomOverrides = collectSerializedAtomOverrides(figure.style);
-  const serializedElementOverrides = cloneOverrideRecord(
-    figure.style.objectStyles.elementOverrides,
-  );
-  const serializedBondFamilyOverrides = cloneOverrideRecord(
-    figure.style.objectStyles.bondFamilyOverrides,
-  );
-  const serializedBondOverrides = cloneOverrideRecord(
-    figure.style.objectStyles.bondOverrides,
-  );
-  const customElementColors =
-    figure.style.colorSchemeMode === "custom" &&
-    figure.style.customColormap &&
-    Object.keys(figure.style.customColormap.elements).length > 0
-      ? { ...figure.style.customColormap.elements }
+  const sourceSha256 =
+    options.sourceSha256 !== undefined
+      ? validateSourceSha256(options.sourceSha256, "/source/sha256")
       : undefined;
+
+  const bonding = serializeBonding(
+    figure.bonding,
+    options.omitBondingAlgorithm ?? options.scene?.connectivity === "deferred",
+  );
+  const camera = serializeCamera(figure.camera, cellVectors, options.cameraHint);
 
   const atomRadiusModel: AtomRadiusModel =
     figure.style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL
       ? figure.style.objectStyles.customRadiusBaseModel ?? "uniform"
       : figure.style.atomRadiusModel;
+  const atomRadiusPercent =
+    figure.style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL
+      ? figure.style.objectStyles.customRadiusPreviousScale ??
+        figure.style.atomRadius
+      : figure.style.atomRadius;
 
-  const style: FigureSpecStyle = {
-    materialPreset: figure.style.materialPreset,
-    colorScheme: baseColorSchemeForStyle(figure.style),
-    distinctSimilarColors: figure.style.distinguishSimilarColors,
-    ...(customElementColors ? { elementColors: customElementColors } : {}),
-    atomRadiusModel,
-    atomRadius: figure.style.atomRadius,
-    bondThickness: figure.style.bondThickness,
-    bondColorMode: figure.style.bondColorMode,
-    bondUniformColor: figure.style.bondColor,
-    fogEnabled: figure.style.fogEnabled,
-    fogAffectsUnitCell: figure.style.fogAffectsUnitCell,
-    fogStart: figure.style.fogStart,
-    fogAmount: figure.style.fogAmount,
-    ...(serializedElementOverrides
-      ? { elements: serializedElementOverrides }
-      : {}),
-    ...(serializedAtomOverrides ? { atoms: serializedAtomOverrides } : {}),
-    ...(serializedBondFamilyOverrides
-      ? { bondFamilies: serializedBondFamilyOverrides }
-      : {}),
-    ...(serializedBondOverrides ? { bonds: serializedBondOverrides } : {}),
-  };
+  const serializedElements = serializeAtomElementOverrides(figure.style);
+  const serializedSites = serializeAtomSiteOverrides(figure.style);
+  const serializedFamilies = serializeBondFamilyOverrides(
+    figure.style.objectStyles.bondFamilyOverrides,
+  );
+  const serializedRelations = serializeBondRelationOverrides(
+    figure.style.objectStyles.bondOverrides,
+  );
+
+  const rawBondRadiusAngstrom = cleanDecimal(
+    figure.style.bondThickness / (100 / BOND_RADIUS_UNIT_ANGSTROM),
+  );
+  const bondRadiusAngstrom =
+    rawBondRadiusAngstrom <= 0
+      ? 0
+      : Math.min(
+          MAX_BOND_RADIUS_ANGSTROM,
+          Math.max(MIN_BOND_RADIUS_ANGSTROM, rawBondRadiusAngstrom),
+        );
+
+  const exportSizing: ExportSizing = options.exportSizing ?? "fixed";
 
   return {
     version: 1,
-    ...(options.sourceSha256
-      ? { source: { sha256: options.sourceSha256 } }
-      : {}),
-    bonding,
-    camera: {
-      state: cameraState,
+    ...(sourceSha256 ? { source: { sha256: sourceSha256 } } : {}),
+    structure: {
+      periodicImages: {
+        bondedNeighbors: figure.display.visibility.oneHopBondedAtoms,
+        boundary: figure.display.visibility.boundaryAtoms,
+      },
+      visible: figure.export.components.structure,
     },
-    display: {
-      visibility: { ...figure.display.visibility },
-      opacity: { ...figure.display.opacity },
-      showCrystalAxisLabels: figure.display.showCrystalAxisLabels,
-      unitCellLineStyle: figure.display.unitCellLineStyle,
-      structureLineWidth: { ...figure.display.structureLineWidth },
+    ...(bonding ? { bonding } : {}),
+    ...(camera ? { camera } : {}),
+    atoms: {
+      autoDistinguishColors: figure.style.distinguishSimilarColors,
+      colorScheme: baseColorSchemeForStyle(figure.style),
+      ...(serializedElements ? { elements: serializedElements } : {}),
+      opacity: opacityPercentToFraction(figure.display.opacity.atoms),
+      radiusModel: atomRadiusModel,
+      radiusScale: cleanDecimal(atomRadiusPercent / 100),
+      ...(serializedSites ? { sites: serializedSites } : {}),
+      visible: figure.display.visibility.atoms,
     },
-    style,
-    lighting: {
-      strength: figure.lighting.strength,
+    bonds: {
+      color:
+        figure.style.bondColorMode === "bicolor"
+          ? "byAtom"
+          : figure.style.bondColor.toLowerCase(),
+      ...(serializedFamilies ? { families: serializedFamilies } : {}),
+      opacity: opacityPercentToFraction(figure.display.opacity.bonds),
+      radiusAngstrom: bondRadiusAngstrom,
+      ...(serializedRelations ? { relations: serializedRelations } : {}),
+      visible: figure.display.visibility.bonds,
+    },
+    polyhedra: {
+      edgeWidthScale: figure.display.structureLineWidth.polyhedra,
+      opacity: opacityPercentToFraction(figure.display.opacity.polyhedra),
+      visible: figure.display.visibility.polyhedra,
+    },
+    unitCell: {
+      lineStyle: figure.display.unitCellLineStyle,
+      lineWidthScale: figure.display.structureLineWidth.unitCell,
+      opacity: opacityPercentToFraction(figure.display.opacity.unitCell),
+      visible: figure.display.visibility.unitCell,
+    },
+    scene: {
+      fog: {
+        affectUnitCell: figure.style.fogAffectsUnitCell,
+        amount: cleanDecimal(figure.style.fogAmount / 100),
+        enabled: figure.style.fogEnabled,
+        start: cleanDecimal(figure.style.fogStart / 100),
+      },
+      lighting: {
+        intensityScale: figure.lighting.strength,
+      },
+      material: figure.style.materialPreset,
+    },
+    legend: {
+      layout: figure.export.legendLayout,
+      visible: figure.export.components.legend,
+    },
+    axes: {
+      labels: figure.display.showCrystalAxisLabels,
+      visible: figure.export.components.crystalAxes,
     },
     export: {
-      width: figure.export.width,
-      height: figure.export.height,
-      aspectRatioLocked: figure.export.aspectRatioLocked,
-      format: figure.export.format,
       background: figure.export.background,
-      supersampling: figure.export.supersampling,
-      legendLayout: figure.export.legendLayout,
+      composition: figure.export.combineComponents ? "combined" : "separate",
+      format: figure.export.format,
+      heightPx: figure.export.height,
       meshQuality: figure.export.meshQuality,
-      combineComponents: figure.export.combineComponents,
-      components: { ...figure.export.components },
+      sizing: exportSizing,
+      supersampling: figure.export.supersampling,
+      widthPx: figure.export.width,
     },
   };
+}
+
+function validateFigureSpecObject(
+  raw: unknown,
+  options: { canonicalizePairKeys: boolean; requireVersion: boolean },
+): FigureSpecInput {
+  const root = expectPlainObject(raw, "");
+  assertAllowedKeys(root, TOP_LEVEL_KEYS, "");
+
+  const result: FigureSpecInput = {};
+
+  if (options.requireVersion || root.version !== undefined) {
+    assertNotNull(root.version, "/version");
+    if (typeof root.version !== "number" || root.version !== 1) {
+      throw new FigureSpecResolutionError(
+        `Unsupported FigureSpec version "${String(root.version)}". Expected integer 1.`,
+        "unsupported-version",
+        "/version",
+      );
+    }
+    result.version = 1;
+  }
+
+  if (root.source !== undefined) {
+    result.source = validateSource(root.source, "/source");
+  }
+  if (root.structure !== undefined) {
+    result.structure = validateStructure(root.structure, "/structure");
+  }
+  if (root.bonding !== undefined) {
+    result.bonding = validateBonding(
+      root.bonding,
+      "/bonding",
+      options.canonicalizePairKeys,
+    );
+  }
+  if (root.camera !== undefined) {
+    result.camera = validateCamera(root.camera, "/camera");
+  }
+  if (root.atoms !== undefined) {
+    result.atoms = validateAtoms(root.atoms, "/atoms");
+  }
+  if (root.bonds !== undefined) {
+    result.bonds = validateBonds(
+      root.bonds,
+      "/bonds",
+      options.canonicalizePairKeys,
+    );
+  }
+  if (root.polyhedra !== undefined) {
+    result.polyhedra = validatePolyhedra(root.polyhedra, "/polyhedra");
+  }
+  if (root.unitCell !== undefined) {
+    result.unitCell = validateUnitCell(root.unitCell, "/unitCell");
+  }
+  if (root.scene !== undefined) {
+    result.scene = validateScene(root.scene, "/scene");
+  }
+  if (root.legend !== undefined) {
+    result.legend = validateLegend(root.legend, "/legend");
+  }
+  if (root.axes !== undefined) {
+    result.axes = validateAxes(root.axes, "/axes");
+  }
+  if (root.export !== undefined) {
+    result.export = validateExport(root.export, "/export");
+  }
+
+  // Cross-section invariant: at least one of structure, legend, or axes must be visible.
+  const effectiveStructureVisible = result.structure?.visible ?? true;
+  const effectiveLegendVisible = result.legend?.visible ?? false;
+  const effectiveAxesVisible = result.axes?.visible ?? false;
+  if (
+    !effectiveStructureVisible &&
+    !effectiveLegendVisible &&
+    !effectiveAxesVisible
+  ) {
+    throw new FigureSpecResolutionError(
+      "At least one of structure.visible, legend.visible, or axes.visible must be true.",
+      "no-components",
+      "",
+    );
+  }
+
+  return result;
+}
+
+function validateSource(raw: unknown, path: string): FigureSpecSource {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, SOURCE_KEYS, path);
+  if (obj.sha256 === undefined) {
+    throw new FigureSpecResolutionError(
+      "source.sha256 is required when source is specified.",
+      "missing-field",
+      joinJsonPointer(path, "sha256"),
+    );
+  }
+  return {
+    sha256: validateSourceSha256(obj.sha256, joinJsonPointer(path, "sha256")),
+  };
+}
+
+function validateSourceSha256(value: unknown, path: string): string {
+  assertNotNull(value, path);
+  if (typeof value !== "string" || !SHA256_HEX_PATTERN.test(value)) {
+    throw new FigureSpecResolutionError(
+      `${path} must be a 64-character hexadecimal SHA-256 string.`,
+      "invalid-source-sha256",
+      path,
+    );
+  }
+  return value.toLowerCase();
+}
+
+function validateStructure(raw: unknown, path: string): FigureSpecStructure {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, STRUCTURE_KEYS, path);
+
+  const result: FigureSpecStructure = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.periodicImages !== undefined) {
+    const piPath = joinJsonPointer(path, "periodicImages");
+    const piObj = expectPlainObject(obj.periodicImages, piPath);
+    assertAllowedKeys(piObj, PERIODIC_IMAGES_KEYS, piPath);
+    const periodicImages: FigureSpecPeriodicImages = {};
+    if (piObj.boundary !== undefined) {
+      periodicImages.boundary = expectBoolean(
+        piObj.boundary,
+        joinJsonPointer(piPath, "boundary"),
+      );
+    }
+    if (piObj.bondedNeighbors !== undefined) {
+      periodicImages.bondedNeighbors = expectBoolean(
+        piObj.bondedNeighbors,
+        joinJsonPointer(piPath, "bondedNeighbors"),
+      );
+    }
+    result.periodicImages = periodicImages;
+  }
+  return result;
+}
+
+function validateBonding(
+  raw: unknown,
+  path: string,
+  canonicalizePairKeys: boolean,
+): FigureSpecBonding {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, BONDING_KEYS, path);
+
+  const result: FigureSpecBonding = {};
+  if (obj.algorithm !== undefined) {
+    const algPath = joinJsonPointer(path, "algorithm");
+    assertNotNull(obj.algorithm, algPath);
+    if (
+      typeof obj.algorithm !== "string" ||
+      !VALID_BOND_ALGORITHMS.has(obj.algorithm)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid bonding algorithm "${String(obj.algorithm)}".`,
+        "invalid-bond-algorithm",
+        algPath,
+      );
+    }
+    result.algorithm = obj.algorithm as BondAlgorithm;
+  }
+
+  if (obj.cutoffs !== undefined) {
+    const cutoffsPath = joinJsonPointer(path, "cutoffs");
+    const cutoffsObj = expectPlainObject(obj.cutoffs, cutoffsPath);
+    const entries = Object.entries(cutoffsObj);
+    if (entries.length > MAX_BOND_CUTOFF_ENTRIES) {
+      throw new FigureSpecResolutionError(
+        `bonding.cutoffs exceeds maximum of ${MAX_BOND_CUTOFF_ENTRIES} entries (got ${entries.length}).`,
+        "too-many-cutoffs",
+        cutoffsPath,
+      );
+    }
+    const seenCanonical = new Map<string, string>();
+    const normalizedEntries: Array<[string, FigureSpecBondCutoff]> = [];
+
+    for (const [rawKey, rawRange] of entries) {
+      const entryPath = joinJsonPointer(cutoffsPath, rawKey);
+      const pair = parseElementPairKey(rawKey);
+      if (!pair) {
+        throw new FigureSpecResolutionError(
+          `Invalid bonding cutoff pair "${rawKey}". Expected "ElementA|ElementB" with non-empty trimmed symbols.`,
+          "invalid-bond-family-key",
+          entryPath,
+        );
+      }
+      const canonicalKey = canonicalElementPairId(pair[0], pair[1]);
+      const previousKey = seenCanonical.get(canonicalKey);
+      if (previousKey !== undefined) {
+        throw new FigureSpecResolutionError(
+          `Duplicate unordered element pair "${rawKey}" conflicts with "${previousKey}" in bonding.cutoffs.`,
+          "duplicate-bond-family-key",
+          entryPath,
+        );
+      }
+      seenCanonical.set(canonicalKey, rawKey);
+
+      const rangeObj = expectPlainObject(rawRange, entryPath);
+      assertAllowedKeys(rangeObj, BOND_CUTOFF_KEYS, entryPath);
+      const minPath = joinJsonPointer(entryPath, "minAngstrom");
+      const maxPath = joinJsonPointer(entryPath, "maxAngstrom");
+      if (rangeObj.minAngstrom === undefined) {
+        throw new FigureSpecResolutionError(
+          `${minPath} is required.`,
+          "missing-field",
+          minPath,
+        );
+      }
+      if (rangeObj.maxAngstrom === undefined) {
+        throw new FigureSpecResolutionError(
+          `${maxPath} is required.`,
+          "missing-field",
+          maxPath,
+        );
+      }
+      const minAngstrom = expectFiniteNumber(rangeObj.minAngstrom, minPath);
+      const maxAngstrom = expectFiniteNumber(rangeObj.maxAngstrom, maxPath);
+      if (minAngstrom < 0) {
+        throw new FigureSpecResolutionError(
+          `${minPath} must be >= 0, got ${minAngstrom}.`,
+          "invalid-bond-cutoff-range",
+          minPath,
+        );
+      }
+      if (maxAngstrom <= minAngstrom) {
+        throw new FigureSpecResolutionError(
+          `${maxPath} must be > minAngstrom (${minAngstrom}), got ${maxAngstrom}.`,
+          "invalid-bond-cutoff-range",
+          maxPath,
+        );
+      }
+      normalizedEntries.push([
+        canonicalizePairKeys ? canonicalKey : rawKey,
+        { maxAngstrom, minAngstrom },
+      ]);
+    }
+
+    if (canonicalizePairKeys) {
+      normalizedEntries.sort(([left], [right]) => left.localeCompare(right));
+    }
+    result.cutoffs = Object.fromEntries(normalizedEntries);
+  }
+
+  return result;
+}
+
+function validateCamera(raw: unknown, path: string): FigureSpecCamera {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, CAMERA_KEYS, path);
+
+  const result: FigureSpecCamera = {};
+  if (obj.view !== undefined) {
+    result.view = expectNonZeroVectorTuple(
+      obj.view,
+      joinJsonPointer(path, "view"),
+    );
+  }
+  if (obj.plane !== undefined) {
+    result.plane = expectNonZeroVectorTuple(
+      obj.plane,
+      joinJsonPointer(path, "plane"),
+    );
+  }
+  if (result.view !== undefined && result.plane !== undefined) {
+    throw new FigureSpecResolutionError(
+      "camera.view and camera.plane are mutually exclusive.",
+      "ambiguous-camera",
+      path,
+    );
+  }
+  if (obj.up !== undefined) {
+    const upPath = joinJsonPointer(path, "up");
+    result.up = expectNonZeroVectorTuple(obj.up, upPath);
+    if (result.view === undefined && result.plane === undefined) {
+      throw new FigureSpecResolutionError(
+        "camera.up must be paired with camera.view or camera.plane.",
+        "invalid-camera",
+        upPath,
+      );
+    }
+    if (result.view !== undefined && areVectorsCollinear(result.view, result.up)) {
+      throw new FigureSpecResolutionError(
+        "camera.up must not be collinear with camera.view.",
+        "degenerate-camera-up",
+        upPath,
+      );
+    }
+  }
+  if (obj.rollDegrees !== undefined) {
+    result.rollDegrees = normalizeRollDegrees(
+      expectFiniteNumber(obj.rollDegrees, joinJsonPointer(path, "rollDegrees")),
+    );
+  }
+
+  return result;
+}
+
+function validateAtoms(raw: unknown, path: string): FigureSpecAtoms {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, ATOMS_KEYS, path);
+
+  const result: FigureSpecAtoms = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.opacity !== undefined) {
+    result.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.colorScheme !== undefined) {
+    const schemePath = joinJsonPointer(path, "colorScheme");
+    assertNotNull(obj.colorScheme, schemePath);
+    if (
+      typeof obj.colorScheme !== "string" ||
+      !VALID_COLOR_SCHEME_IDS.has(obj.colorScheme)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Unknown color scheme "${String(obj.colorScheme)}".`,
+        "unknown-color-scheme",
+        schemePath,
+      );
+    }
+    result.colorScheme = obj.colorScheme;
+  }
+  if (obj.autoDistinguishColors !== undefined) {
+    result.autoDistinguishColors = expectBoolean(
+      obj.autoDistinguishColors,
+      joinJsonPointer(path, "autoDistinguishColors"),
+    );
+  }
+  if (obj.radiusModel !== undefined) {
+    const modelPath = joinJsonPointer(path, "radiusModel");
+    assertNotNull(obj.radiusModel, modelPath);
+    if (
+      typeof obj.radiusModel !== "string" ||
+      !VALID_ATOM_RADIUS_MODELS.has(obj.radiusModel as AtomRadiusModel)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid atoms.radiusModel "${String(obj.radiusModel)}".`,
+        "invalid-atom-radius-model",
+        modelPath,
+      );
+    }
+    result.radiusModel = obj.radiusModel as AtomRadiusModel;
+  }
+  if (obj.radiusScale !== undefined) {
+    result.radiusScale = expectNumberInRange(
+      obj.radiusScale,
+      0,
+      1,
+      joinJsonPointer(path, "radiusScale"),
+    );
+  }
+  if (obj.elements !== undefined) {
+    const elementsPath = joinJsonPointer(path, "elements");
+    const elementsObj = expectPlainObject(obj.elements, elementsPath);
+    const parsedElements: Record<string, FigureSpecAtomOverride> = {};
+    for (const [key, rawOverride] of Object.entries(elementsObj)) {
+      const entryPath = joinJsonPointer(elementsPath, key);
+      assertNonEmptyTrimmedKey(key, entryPath, "element key");
+      parsedElements[key] = validateAtomOverride(rawOverride, entryPath);
+    }
+    result.elements = parsedElements;
+  }
+  if (obj.sites !== undefined) {
+    const sitesPath = joinJsonPointer(path, "sites");
+    const sitesObj = expectPlainObject(obj.sites, sitesPath);
+    const parsedSites: Record<string, FigureSpecAtomOverride> = {};
+    for (const [key, rawOverride] of Object.entries(sitesObj)) {
+      const entryPath = joinJsonPointer(sitesPath, key);
+      assertNonEmptyTrimmedKey(key, entryPath, "site ID");
+      parsedSites[key] = validateAtomOverride(rawOverride, entryPath);
+    }
+    result.sites = parsedSites;
+  }
+
+  return result;
+}
+
+function validateAtomOverride(
+  raw: unknown,
+  path: string,
+): FigureSpecAtomOverride {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, ATOM_OVERRIDE_KEYS, path);
+
+  const override: FigureSpecAtomOverride = {};
+  if (obj.visible !== undefined) {
+    override.visible = expectBoolean(
+      obj.visible,
+      joinJsonPointer(path, "visible"),
+    );
+  }
+  if (obj.color !== undefined) {
+    override.color = expectHexColor6(
+      obj.color,
+      joinJsonPointer(path, "color"),
+    );
+  }
+  if (obj.opacity !== undefined) {
+    override.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.radiusAngstrom !== undefined) {
+    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
+    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
+    if (radius < MIN_OVERRIDE_RADIUS_ANGSTROM) {
+      throw new FigureSpecResolutionError(
+        `${radiusPath} must be >= ${MIN_OVERRIDE_RADIUS_ANGSTROM}, got ${radius}.`,
+        "out-of-range",
+        radiusPath,
+      );
+    }
+    override.radiusAngstrom = radius;
+  }
+  return override;
+}
+
+function validateBonds(
+  raw: unknown,
+  path: string,
+  canonicalizePairKeys: boolean,
+): FigureSpecBonds {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, BONDS_KEYS, path);
+
+  const result: FigureSpecBonds = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.opacity !== undefined) {
+    result.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.radiusAngstrom !== undefined) {
+    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
+    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
+    const valid =
+      radius === 0 ||
+      (radius >= MIN_BOND_RADIUS_ANGSTROM && radius <= MAX_BOND_RADIUS_ANGSTROM);
+    if (!valid) {
+      throw new FigureSpecResolutionError(
+        `${radiusPath} must be 0 or in [${MIN_BOND_RADIUS_ANGSTROM}, ${MAX_BOND_RADIUS_ANGSTROM}], got ${radius}.`,
+        "out-of-range",
+        radiusPath,
+      );
+    }
+    result.radiusAngstrom = radius;
+  }
+  if (obj.color !== undefined) {
+    const colorPath = joinJsonPointer(path, "color");
+    assertNotNull(obj.color, colorPath);
+    if (obj.color === "byAtom") {
+      result.color = "byAtom";
+    } else if (
+      typeof obj.color === "string" &&
+      HEX_COLOR_6_PATTERN.test(obj.color)
+    ) {
+      result.color = obj.color.toLowerCase();
+    } else {
+      throw new FigureSpecResolutionError(
+        `${colorPath} must be "byAtom" or a #RRGGBB hex color.`,
+        "invalid-bond-color",
+        colorPath,
+      );
+    }
+  }
+  if (obj.families !== undefined) {
+    const familiesPath = joinJsonPointer(path, "families");
+    const familiesObj = expectPlainObject(obj.families, familiesPath);
+    const seenCanonical = new Map<string, string>();
+    const normalizedEntries: Array<[string, FigureSpecBondOverride]> = [];
+
+    for (const [rawKey, rawOverride] of Object.entries(familiesObj)) {
+      const entryPath = joinJsonPointer(familiesPath, rawKey);
+      const pair = parseElementPairKey(rawKey);
+      if (!pair) {
+        throw new FigureSpecResolutionError(
+          `Invalid bond family key "${rawKey}". Expected "ElementA|ElementB" with non-empty trimmed symbols.`,
+          "invalid-bond-family-key",
+          entryPath,
+        );
+      }
+      const canonicalKey = canonicalElementPairId(pair[0], pair[1]);
+      const previousKey = seenCanonical.get(canonicalKey);
+      if (previousKey !== undefined) {
+        throw new FigureSpecResolutionError(
+          `Duplicate unordered bond family "${rawKey}" conflicts with "${previousKey}" in bonds.families.`,
+          "duplicate-bond-family-key",
+          entryPath,
+        );
+      }
+      seenCanonical.set(canonicalKey, rawKey);
+      normalizedEntries.push([
+        canonicalizePairKeys ? canonicalKey : rawKey,
+        validateBondOverride(rawOverride, entryPath),
+      ]);
+    }
+
+    if (canonicalizePairKeys) {
+      normalizedEntries.sort(([left], [right]) => left.localeCompare(right));
+    }
+    result.families = Object.fromEntries(normalizedEntries);
+  }
+  if (obj.relations !== undefined) {
+    const relationsPath = joinJsonPointer(path, "relations");
+    const relationsObj = expectPlainObject(obj.relations, relationsPath);
+    const parsedRelations: Record<string, FigureSpecBondOverride> = {};
+    for (const [key, rawOverride] of Object.entries(relationsObj)) {
+      const entryPath = joinJsonPointer(relationsPath, key);
+      assertNonEmptyTrimmedKey(key, entryPath, "bond relation ID");
+      parsedRelations[key] = validateBondOverride(rawOverride, entryPath);
+    }
+    result.relations = parsedRelations;
+  }
+
+  return result;
+}
+
+function validateBondOverride(
+  raw: unknown,
+  path: string,
+): FigureSpecBondOverride {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, BOND_OVERRIDE_KEYS, path);
+
+  const override: FigureSpecBondOverride = {};
+  if (obj.visible !== undefined) {
+    override.visible = expectBoolean(
+      obj.visible,
+      joinJsonPointer(path, "visible"),
+    );
+  }
+  if (obj.opacity !== undefined) {
+    override.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.radiusAngstrom !== undefined) {
+    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
+    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
+    if (radius < MIN_OVERRIDE_RADIUS_ANGSTROM) {
+      throw new FigureSpecResolutionError(
+        `${radiusPath} must be >= ${MIN_OVERRIDE_RADIUS_ANGSTROM}, got ${radius}.`,
+        "out-of-range",
+        radiusPath,
+      );
+    }
+    override.radiusAngstrom = radius;
+  }
+  return override;
+}
+
+function validatePolyhedra(raw: unknown, path: string): FigureSpecPolyhedra {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, POLYHEDRA_KEYS, path);
+
+  const result: FigureSpecPolyhedra = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.opacity !== undefined) {
+    result.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.edgeWidthScale !== undefined) {
+    result.edgeWidthScale = expectNumberInRange(
+      obj.edgeWidthScale,
+      STRUCTURE_LINE_WIDTH_MIN,
+      STRUCTURE_LINE_WIDTH_MAX,
+      joinJsonPointer(path, "edgeWidthScale"),
+    );
+  }
+  return result;
+}
+
+function validateUnitCell(raw: unknown, path: string): FigureSpecUnitCell {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, UNIT_CELL_KEYS, path);
+
+  const result: FigureSpecUnitCell = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.opacity !== undefined) {
+    result.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.lineStyle !== undefined) {
+    const stylePath = joinJsonPointer(path, "lineStyle");
+    assertNotNull(obj.lineStyle, stylePath);
+    if (
+      typeof obj.lineStyle !== "string" ||
+      !VALID_UNIT_CELL_LINE_STYLES.has(obj.lineStyle as UnitCellLineStyle)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid unitCell.lineStyle "${String(obj.lineStyle)}".`,
+        "invalid-unit-cell-line-style",
+        stylePath,
+      );
+    }
+    result.lineStyle = obj.lineStyle as UnitCellLineStyle;
+  }
+  if (obj.lineWidthScale !== undefined) {
+    result.lineWidthScale = expectNumberInRange(
+      obj.lineWidthScale,
+      STRUCTURE_LINE_WIDTH_MIN,
+      STRUCTURE_LINE_WIDTH_MAX,
+      joinJsonPointer(path, "lineWidthScale"),
+    );
+  }
+  return result;
+}
+
+function validateScene(raw: unknown, path: string): FigureSpecScene {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, SCENE_KEYS, path);
+
+  const result: FigureSpecScene = {};
+  if (obj.material !== undefined) {
+    const materialPath = joinJsonPointer(path, "material");
+    assertNotNull(obj.material, materialPath);
+    if (
+      typeof obj.material !== "string" ||
+      !VALID_MATERIAL_PRESET_IDS.has(obj.material)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Unknown material preset "${String(obj.material)}".`,
+        "unknown-material-preset",
+        materialPath,
+      );
+    }
+    result.material = obj.material as MaterialPresetId;
+  }
+  if (obj.lighting !== undefined) {
+    const lightingPath = joinJsonPointer(path, "lighting");
+    const lightingObj = expectPlainObject(obj.lighting, lightingPath);
+    assertAllowedKeys(lightingObj, SCENE_LIGHTING_KEYS, lightingPath);
+    const lighting: FigureSpecSceneLighting = {};
+    if (lightingObj.intensityScale !== undefined) {
+      lighting.intensityScale = expectNumberInRange(
+        lightingObj.intensityScale,
+        MIN_LIGHT_STRENGTH,
+        MAX_LIGHT_STRENGTH,
+        joinJsonPointer(lightingPath, "intensityScale"),
+      );
+    }
+    result.lighting = lighting;
+  }
+  if (obj.fog !== undefined) {
+    const fogPath = joinJsonPointer(path, "fog");
+    const fogObj = expectPlainObject(obj.fog, fogPath);
+    assertAllowedKeys(fogObj, SCENE_FOG_KEYS, fogPath);
+    const fog: FigureSpecSceneFog = {};
+    if (fogObj.enabled !== undefined) {
+      fog.enabled = expectBoolean(
+        fogObj.enabled,
+        joinJsonPointer(fogPath, "enabled"),
+      );
+    }
+    if (fogObj.start !== undefined) {
+      fog.start = expectNumberInRange(
+        fogObj.start,
+        0,
+        1,
+        joinJsonPointer(fogPath, "start"),
+      );
+    }
+    if (fogObj.amount !== undefined) {
+      fog.amount = expectNumberInRange(
+        fogObj.amount,
+        0,
+        1,
+        joinJsonPointer(fogPath, "amount"),
+      );
+    }
+    if (fogObj.affectUnitCell !== undefined) {
+      fog.affectUnitCell = expectBoolean(
+        fogObj.affectUnitCell,
+        joinJsonPointer(fogPath, "affectUnitCell"),
+      );
+    }
+    result.fog = fog;
+  }
+  return result;
+}
+
+function validateLegend(raw: unknown, path: string): FigureSpecLegend {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, LEGEND_KEYS, path);
+
+  const result: FigureSpecLegend = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.layout !== undefined) {
+    const layoutPath = joinJsonPointer(path, "layout");
+    assertNotNull(obj.layout, layoutPath);
+    if (
+      typeof obj.layout !== "string" ||
+      !EXPORT_LEGEND_LAYOUT_OPTIONS.includes(obj.layout as ExportLegendLayout)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid legend.layout "${String(obj.layout)}".`,
+        "invalid-export-legend-layout",
+        layoutPath,
+      );
+    }
+    result.layout = obj.layout as ExportLegendLayout;
+  }
+  return result;
+}
+
+function validateAxes(raw: unknown, path: string): FigureSpecAxes {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, AXES_KEYS, path);
+
+  const result: FigureSpecAxes = {};
+  if (obj.visible !== undefined) {
+    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
+  }
+  if (obj.labels !== undefined) {
+    result.labels = expectBoolean(obj.labels, joinJsonPointer(path, "labels"));
+  }
+  return result;
+}
+
+function validateExport(raw: unknown, path: string): FigureSpecExport {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, EXPORT_KEYS, path);
+
+  const result: FigureSpecExport = {};
+
+  if (obj.widthPx !== undefined) {
+    result.widthPx = expectIntegerInRange(
+      obj.widthPx,
+      EXPORT_DIMENSION_MIN,
+      EXPORT_DIMENSION_MAX,
+      joinJsonPointer(path, "widthPx"),
+    );
+  }
+  if (obj.heightPx !== undefined) {
+    result.heightPx = expectIntegerInRange(
+      obj.heightPx,
+      EXPORT_DIMENSION_MIN,
+      EXPORT_DIMENSION_MAX,
+      joinJsonPointer(path, "heightPx"),
+    );
+  }
+  if (obj.sizing !== undefined) {
+    const sizingPath = joinJsonPointer(path, "sizing");
+    assertNotNull(obj.sizing, sizingPath);
+    if (
+      typeof obj.sizing !== "string" ||
+      !VALID_EXPORT_SIZINGS.has(obj.sizing as ExportSizing)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.sizing "${String(obj.sizing)}".`,
+        "invalid-export-sizing",
+        sizingPath,
+      );
+    }
+    result.sizing = obj.sizing as ExportSizing;
+  }
+  if (obj.format !== undefined) {
+    const formatPath = joinJsonPointer(path, "format");
+    assertNotNull(obj.format, formatPath);
+    if (
+      typeof obj.format !== "string" ||
+      !EXPORT_FORMAT_OPTIONS.includes(obj.format as ExportFormat)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.format "${String(obj.format)}".`,
+        "invalid-export-format",
+        formatPath,
+      );
+    }
+    result.format = obj.format as ExportFormat;
+  }
+  if (obj.background !== undefined) {
+    const bgPath = joinJsonPointer(path, "background");
+    assertNotNull(obj.background, bgPath);
+    if (
+      typeof obj.background !== "string" ||
+      !EXPORT_BACKGROUND_OPTIONS.includes(obj.background as ExportBackground)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.background "${String(obj.background)}".`,
+        "invalid-export-background",
+        bgPath,
+      );
+    }
+    result.background = obj.background as ExportBackground;
+  }
+  if (obj.supersampling !== undefined) {
+    const ssPath = joinJsonPointer(path, "supersampling");
+    assertNotNull(obj.supersampling, ssPath);
+    if (
+      typeof obj.supersampling !== "number" ||
+      !Number.isInteger(obj.supersampling) ||
+      !EXPORT_SUPERSAMPLING_OPTIONS.includes(
+        obj.supersampling as ExportSupersampling,
+      )
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.supersampling "${String(obj.supersampling)}".`,
+        "supersampling-invalid",
+        ssPath,
+      );
+    }
+    result.supersampling = obj.supersampling as ExportSupersampling;
+  }
+  if (obj.meshQuality !== undefined) {
+    const mqPath = joinJsonPointer(path, "meshQuality");
+    assertNotNull(obj.meshQuality, mqPath);
+    if (
+      typeof obj.meshQuality !== "string" ||
+      !EXPORT_MESH_QUALITY_OPTIONS.includes(
+        obj.meshQuality as ExportMeshQuality,
+      )
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.meshQuality "${String(obj.meshQuality)}".`,
+        "invalid-export-mesh-quality",
+        mqPath,
+      );
+    }
+    result.meshQuality = obj.meshQuality as ExportMeshQuality;
+  }
+  if (obj.composition !== undefined) {
+    const compPath = joinJsonPointer(path, "composition");
+    assertNotNull(obj.composition, compPath);
+    if (
+      typeof obj.composition !== "string" ||
+      !VALID_EXPORT_COMPOSITIONS.has(obj.composition as ExportComposition)
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid export.composition "${String(obj.composition)}".`,
+        "invalid-export-composition",
+        compPath,
+      );
+    }
+    result.composition = obj.composition as ExportComposition;
+  }
+
+  const effectiveFormat = result.format ?? "png";
+  if (effectiveFormat === "jpg" && result.background === "transparent") {
+    throw new FigureSpecResolutionError(
+      'JPG export does not support "transparent" background; use "white" or "black".',
+      "jpg-needs-opaque-background",
+      joinJsonPointer(path, "background"),
+    );
+  }
+
+  const effectiveWidth = result.widthPx ?? 2000;
+  const effectiveHeight = result.heightPx ?? 2000;
+  const effectiveSupersampling = result.supersampling ?? 2;
+  const renderWidth = effectiveWidth * effectiveSupersampling;
+  const renderHeight = effectiveHeight * effectiveSupersampling;
+  if (
+    renderWidth > EXPORT_RENDER_DIMENSION_MAX ||
+    renderHeight > EXPORT_RENDER_DIMENSION_MAX ||
+    renderWidth * renderHeight > EXPORT_RENDER_PIXEL_MAX
+  ) {
+    throw new FigureSpecResolutionError(
+      `Render pixel budget exceeded (${renderWidth}x${renderHeight} exceeds ${EXPORT_RENDER_DIMENSION_MAX}x${EXPORT_RENDER_DIMENSION_MAX}).`,
+      "size-too-large",
+      path,
+    );
+  }
+
+  return result;
 }
 
 function resolveBonding(
@@ -416,22 +1579,9 @@ function resolveBonding(
   if (input === undefined) {
     return base;
   }
-  assertObjectValue(input, "bonding");
 
-  let baseAlgorithm: BondAlgorithm = defaultBondAlgorithmForScene(scene);
-  if (input.algorithm !== undefined) {
-    if (
-      typeof input.algorithm !== "string" ||
-      !VALID_BOND_ALGORITHMS.has(input.algorithm)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid bonding algorithm "${String(input.algorithm)}".`,
-        "invalid-bond-algorithm",
-        "bonding.algorithm",
-      );
-    }
-    baseAlgorithm = input.algorithm;
-  }
+  const baseAlgorithm: BondAlgorithm =
+    input.algorithm ?? defaultBondAlgorithmForScene(scene);
 
   if (input.cutoffs === undefined) {
     return {
@@ -440,56 +1590,27 @@ function resolveBonding(
     };
   }
 
-  assertObjectValue(input.cutoffs, "bonding.cutoffs");
-  const seenCanonicalPairs = new Map<string, string>();
   const resolvedCutoffs: Record<string, BondCutoffRange> = {};
-
-  for (const [rawKey, rawRange] of Object.entries(input.cutoffs)) {
-    const pair = parseElementPairKey(rawKey);
-    if (!pair) {
-      throw new FigureSpecResolutionError(
-        `Invalid bonding cutoff pair "${rawKey}". Expected "El1|El2".`,
-        "invalid-bond-family-key",
-        `bonding.cutoffs.${rawKey}`,
-      );
-    }
+  for (const [rawKey, range] of Object.entries(input.cutoffs)) {
+    const pair = parseElementPairKey(rawKey)!;
     const canonicalId = canonicalElementPairId(pair[0], pair[1]);
-    const previousKey = seenCanonicalPairs.get(canonicalId);
-    if (previousKey !== undefined) {
-      throw new FigureSpecResolutionError(
-        `Duplicate unordered element pair "${rawKey}" conflicts with "${previousKey}" in bonding.cutoffs.`,
-        "duplicate-bond-family-key",
-        `bonding.cutoffs.${rawKey}`,
-      );
-    }
-    seenCanonicalPairs.set(canonicalId, rawKey);
-
-    assertObjectValue(rawRange, `bonding.cutoffs.${rawKey}`);
-    const min = expectFiniteNumber(rawRange.min, `bonding.cutoffs.${rawKey}.min`);
-    const max = expectFiniteNumber(rawRange.max, `bonding.cutoffs.${rawKey}.max`);
-    if (min < 0 || max <= min) {
-      throw new FigureSpecResolutionError(
-        `Bonding cutoff for "${rawKey}" requires 0 <= min < max, got [${min}, ${max}].`,
-        "invalid-bond-cutoff-range",
-        `bonding.cutoffs.${rawKey}`,
-      );
-    }
-
     const targetFamilyKey = familyKeyByCanonicalPair.get(canonicalId);
     if (targetFamilyKey !== undefined) {
-      resolvedCutoffs[targetFamilyKey] = { min, max };
+      resolvedCutoffs[targetFamilyKey] = {
+        max: range.maxAngstrom,
+        min: range.minAngstrom,
+      };
     } else if (presentElements.has(pair[0]) && presentElements.has(pair[1])) {
-      resolvedCutoffs[canonicalId] = { min, max };
+      resolvedCutoffs[canonicalId] = {
+        max: range.maxAngstrom,
+        min: range.minAngstrom,
+      };
     } else {
-      emitWarningOrThrow(
-        warnings,
-        strict,
-        {
-          code: "unknown-bond-family",
-          message: `Bonding cutoff pair "${rawKey}" does not match any element pair in the target structure.`,
-          path: `bonding.cutoffs.${rawKey}`,
-        },
-      );
+      emitWarningOrThrow(warnings, strict, {
+        code: "unknown-bond-family",
+        message: `Bonding cutoff pair "${rawKey}" does not match any element pair in the target structure.`,
+        path: joinJsonPointer("/bonding/cutoffs", rawKey),
+      });
     }
   }
 
@@ -511,680 +1632,603 @@ function resolveBonding(
 
 function resolveCamera(
   cellVectors: VectorTuple[],
-  defaultCamera: CrystalCameraState,
   input: FigureSpecCamera | undefined,
-): CrystalCameraState {
-  if (input === undefined) {
-    return defaultCamera;
-  }
-  assertObjectValue(input, "camera");
+): { camera: CrystalCameraState; cameraHint: FigureSpecCameraHint } {
+  const rollDegrees = normalizeRollDegrees(input?.rollDegrees ?? 0);
 
-  if (input.standard !== undefined && input.standard !== true) {
-    throw new FigureSpecResolutionError(
-      'camera.standard must be true when specified.',
-      "invalid-camera",
-      "camera.standard",
-    );
-  }
+  let camera: CrystalCameraState;
+  let canonicalCamera: FigureSpecCamera | undefined;
 
-  const specifiedModes = [
-    input.standard ? "standard" : null,
-    input.view !== undefined ? "view" : null,
-    input.plane !== undefined ? "plane" : null,
-    input.state !== undefined ? "state" : null,
-  ].filter((mode): mode is string => mode !== null);
-
-  if (specifiedModes.length > 1) {
-    throw new FigureSpecResolutionError(
-      `camera must specify at most one of standard, view, plane, or state (got ${specifiedModes.join(", ")}).`,
-      "ambiguous-camera",
-      "camera",
-    );
-  }
-
-  const roll =
-    input.roll !== undefined
-      ? expectFiniteNumber(input.roll, "camera.roll")
-      : undefined;
-
-  if (input.state !== undefined) {
-    const validatedState = validateCrystalCameraState(input.state, "camera.state");
-    return roll !== undefined
-      ? applyCrystalCameraRoll(cellVectors, validatedState, roll)
-      : validatedState;
-  }
-
-  if (input.view !== undefined) {
-    const directVector = expectNonZeroVectorTuple(input.view, "camera.view");
-    const zeroRollBase = applyCrystalCameraRoll(
-      cellVectors,
-      {
-        direct: normalizeCoefficients(directVector),
-        primary: "outward",
-        reciprocal: [0, 0, 0],
-        rollDegrees: 0,
-        secondary: defaultSecondaryDirectionForPrimary("outward"),
-      },
-      0,
-    );
-    return roll !== undefined
-      ? applyCrystalCameraRoll(cellVectors, zeroRollBase, roll)
-      : zeroRollBase;
-  }
-
-  if (input.plane !== undefined) {
-    const reciprocalVector = expectNonZeroVectorTuple(input.plane, "camera.plane");
-    const zeroRollBase = applyCrystalCameraRoll(
-      cellVectors,
-      {
-        direct: [0, 0, 0],
-        primary: "outward",
-        primaryBasis: "reciprocal",
-        reciprocal: normalizeCoefficients(reciprocalVector),
-        rollDegrees: 0,
-        secondary: defaultSecondaryDirectionForPrimary("outward"),
-      },
-      0,
-    );
-    return roll !== undefined
-      ? applyCrystalCameraRoll(cellVectors, zeroRollBase, roll)
-      : zeroRollBase;
-  }
-
-  return roll !== undefined
-    ? applyCrystalCameraRoll(cellVectors, defaultCamera, roll)
-    : defaultCamera;
-}
-
-function resolveDisplay(
-  base: FigureDisplayState,
-  input: FigureSpecDisplay | undefined,
-): FigureDisplayState {
-  if (input === undefined) {
-    return base;
-  }
-  assertObjectValue(input, "display");
-
-  const visibility: ComponentVisibilityState = { ...base.visibility };
-  if (input.visibility !== undefined) {
-    assertObjectValue(input.visibility, "display.visibility");
-    for (const key of [
-      "atoms",
-      "unitCell",
-      "bonds",
-      "polyhedra",
-      "boundaryAtoms",
-      "oneHopBondedAtoms",
-    ] as const) {
-      const value = input.visibility[key];
-      if (value !== undefined) {
-        visibility[key] = expectBoolean(value, `display.visibility.${key}`);
-      }
-    }
-  }
-
-  const opacity: ComponentOpacityState = { ...base.opacity };
-  if (input.opacity !== undefined) {
-    assertObjectValue(input.opacity, "display.opacity");
-    for (const key of ["atoms", "unitCell", "bonds", "polyhedra"] as const) {
-      const value = input.opacity[key];
-      if (value !== undefined) {
-        opacity[key] = expectOpacity(value, `display.opacity.${key}`);
-      }
-    }
-  }
-
-  const showCrystalAxisLabels =
-    input.showCrystalAxisLabels !== undefined
-      ? expectBoolean(
-          input.showCrystalAxisLabels,
-          "display.showCrystalAxisLabels",
-        )
-      : base.showCrystalAxisLabels;
-
-  let unitCellLineStyle = base.unitCellLineStyle;
-  if (input.unitCellLineStyle !== undefined) {
-    if (
-      typeof input.unitCellLineStyle !== "string" ||
-      !VALID_UNIT_CELL_LINE_STYLES.has(input.unitCellLineStyle)
-    ) {
+  if (input?.view !== undefined) {
+    const resolved = resolveDirectionalCrystalCameraState(cellVectors, {
+      basis: "direct",
+      direction: input.view,
+      rollDegrees,
+      up: input.up,
+    });
+    if ("error" in resolved) {
       throw new FigureSpecResolutionError(
-        `Invalid display.unitCellLineStyle "${String(input.unitCellLineStyle)}".`,
-        "invalid-unit-cell-line-style",
-        "display.unitCellLineStyle",
+        resolved.error === "degenerate-up"
+          ? "camera.up projects to zero perpendicular to camera.view."
+          : "camera.view resolves to a degenerate zero vector.",
+        resolved.error === "degenerate-up"
+          ? "degenerate-camera-up"
+          : "zero-vector",
+        resolved.error === "degenerate-up" ? "/camera/up" : "/camera/view",
       );
     }
-    unitCellLineStyle = input.unitCellLineStyle;
+    camera = resolved.state;
+    canonicalCamera = {
+      view: [...input.view] as VectorTuple,
+      ...(input.up ? { up: [...input.up] as VectorTuple } : {}),
+      ...(rollDegrees !== 0 ? { rollDegrees } : {}),
+    };
+  } else if (input?.plane !== undefined) {
+    const resolved = resolveDirectionalCrystalCameraState(cellVectors, {
+      basis: "reciprocal",
+      direction: input.plane,
+      rollDegrees,
+      up: input.up,
+    });
+    if ("error" in resolved) {
+      throw new FigureSpecResolutionError(
+        resolved.error === "degenerate-up"
+          ? "camera.up projects to zero perpendicular to camera.plane."
+          : "camera.plane resolves to a degenerate zero vector.",
+        resolved.error === "degenerate-up"
+          ? "degenerate-camera-up"
+          : "zero-vector",
+        resolved.error === "degenerate-up" ? "/camera/up" : "/camera/plane",
+      );
+    }
+    camera = resolved.state;
+    canonicalCamera = {
+      plane: [...input.plane] as VectorTuple,
+      ...(input.up ? { up: [...input.up] as VectorTuple } : {}),
+      ...(rollDegrees !== 0 ? { rollDegrees } : {}),
+    };
+  } else {
+    camera = resolveStandardCrystalCameraState(cellVectors, rollDegrees);
+    canonicalCamera = rollDegrees !== 0 ? { rollDegrees } : undefined;
   }
+
+  const pose = computeCrystalCameraPose(cellVectors, camera, 1);
+  const cameraHint: FigureSpecCameraHint = {
+    camera: canonicalCamera,
+    quaternion: [
+      pose.quaternion.x,
+      pose.quaternion.y,
+      pose.quaternion.z,
+      pose.quaternion.w,
+    ],
+  };
+
+  return { camera, cameraHint };
+}
+
+function resolveAppearanceDisplayAndExport(
+  scene: SceneSpec,
+  baseFigure: FigureDocumentState,
+  input: FigureSpecInput | null,
+  fingerprintMismatch: boolean,
+  familyKeyByCanonicalPair: Map<string, string>,
+  presentElements: ReadonlySet<string>,
+  warnings: FigureSpecWarning[],
+  strict: boolean,
+): {
+  display: FigureDisplayState;
+  style: StyleState;
+  lighting: FigureDocumentState["lighting"];
+  exportSettings: ExportSettingsState;
+  exportSizing: ExportSizing;
+} {
+  const visibility: ComponentVisibilityState = {
+    atoms: input?.atoms?.visible ?? baseFigure.display.visibility.atoms,
+    bonds: input?.bonds?.visible ?? baseFigure.display.visibility.bonds,
+    boundaryAtoms:
+      input?.structure?.periodicImages?.boundary ??
+      baseFigure.display.visibility.boundaryAtoms,
+    oneHopBondedAtoms:
+      input?.structure?.periodicImages?.bondedNeighbors ??
+      baseFigure.display.visibility.oneHopBondedAtoms,
+    polyhedra:
+      input?.polyhedra?.visible ?? baseFigure.display.visibility.polyhedra,
+    unitCell:
+      input?.unitCell?.visible ?? baseFigure.display.visibility.unitCell,
+  };
+
+  const opacity: ComponentOpacityState = {
+    atoms:
+      input?.atoms?.opacity !== undefined
+        ? clampAtomOpacity(input.atoms.opacity * 100)
+        : baseFigure.display.opacity.atoms,
+    bonds:
+      input?.bonds?.opacity !== undefined
+        ? clampAtomOpacity(input.bonds.opacity * 100)
+        : baseFigure.display.opacity.bonds,
+    polyhedra:
+      input?.polyhedra?.opacity !== undefined
+        ? clampAtomOpacity(input.polyhedra.opacity * 100)
+        : baseFigure.display.opacity.polyhedra,
+    unitCell:
+      input?.unitCell?.opacity !== undefined
+        ? clampAtomOpacity(input.unitCell.opacity * 100)
+        : baseFigure.display.opacity.unitCell,
+  };
 
   const structureLineWidth: StructureLineWidthState = {
-    ...base.structureLineWidth,
+    polyhedra:
+      input?.polyhedra?.edgeWidthScale ??
+      baseFigure.display.structureLineWidth.polyhedra,
+    unitCell:
+      input?.unitCell?.lineWidthScale ??
+      baseFigure.display.structureLineWidth.unitCell,
   };
-  if (input.structureLineWidth !== undefined) {
-    assertObjectValue(input.structureLineWidth, "display.structureLineWidth");
-    for (const key of ["polyhedra", "unitCell"] as const) {
-      const value = input.structureLineWidth[key];
-      if (value !== undefined) {
-        structureLineWidth[key] = expectNumberInRange(
-          value,
-          STRUCTURE_LINE_WIDTH_MIN,
-          STRUCTURE_LINE_WIDTH_MAX,
-          `display.structureLineWidth.${key}`,
-        );
-      }
-    }
-  }
 
-  return {
+  const display: FigureDisplayState = {
     opacity,
-    showCrystalAxisLabels,
+    showCrystalAxisLabels:
+      input?.axes?.labels ?? baseFigure.display.showCrystalAxisLabels,
     structureLineWidth,
-    unitCellLineStyle,
+    unitCellLineStyle:
+      input?.unitCell?.lineStyle ?? baseFigure.display.unitCellLineStyle,
     visibility,
   };
-}
 
-function resolveStyle(
-  scene: SceneSpec,
-  base: StyleState,
-  input: FigureSpecStyle | undefined,
-  source: FigureSpecSource | undefined,
-  targetSourceSha256: string | undefined,
-  familyKeyByCanonicalPair: Map<string, string>,
-  presentElements: ReadonlySet<string>,
-  warnings: FigureSpecWarning[],
-  strict: boolean,
-): StyleState {
-  if (input === undefined) {
-    return base;
-  }
-  assertObjectValue(input, "style");
-
-  let materialPreset = base.materialPreset;
-  if (input.materialPreset !== undefined) {
-    if (
-      typeof input.materialPreset !== "string" ||
-      !VALID_MATERIAL_PRESET_IDS.has(input.materialPreset)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Unknown material preset "${String(input.materialPreset)}".`,
-        "unknown-material-preset",
-        "style.materialPreset",
-      );
-    }
-    materialPreset = input.materialPreset;
-  }
-
-  let colorScheme = base.colorScheme;
-  if (input.colorScheme !== undefined) {
-    if (
-      typeof input.colorScheme !== "string" ||
-      !VALID_COLOR_SCHEME_IDS.has(input.colorScheme)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Unknown color scheme "${String(input.colorScheme)}".`,
-        "unknown-color-scheme",
-        "style.colorScheme",
-      );
-    }
-    colorScheme = input.colorScheme;
-  }
-
+  const colorScheme = input?.atoms?.colorScheme ?? baseFigure.style.colorScheme;
   const distinguishSimilarColors =
-    input.distinctSimilarColors !== undefined
-      ? expectBoolean(
-          input.distinctSimilarColors,
-          "style.distinctSimilarColors",
-        )
-      : base.distinguishSimilarColors;
+    input?.atoms?.autoDistinguishColors ??
+    baseFigure.style.distinguishSimilarColors;
 
-  let colorSchemeMode = base.colorSchemeMode;
-  let customColormap: CustomColormap | null = base.customColormap;
-  if (input.elementColors !== undefined) {
-    assertObjectValue(input.elementColors, "style.elementColors");
-    const normalizedColors: Record<string, string> = {};
-    for (const [element, color] of Object.entries(input.elementColors)) {
-      normalizedColors[element] = expectHexColor(
-        color,
-        `style.elementColors.${element}`,
-      );
-    }
-    if (Object.keys(normalizedColors).length > 0) {
-      colorSchemeMode = "custom";
-      customColormap = {
-        baseColorScheme: colorScheme,
-        elements: normalizedColors,
-      };
-    }
-  }
+  const objectStyles: ObjectStyleState = createDefaultObjectStyleState();
+  const customElementColors: Record<string, string> = {};
 
-  let atomRadiusModel = base.atomRadiusModel;
-  if (input.atomRadiusModel !== undefined) {
-    if (
-      typeof input.atomRadiusModel !== "string" ||
-      !VALID_ATOM_RADIUS_MODELS.has(input.atomRadiusModel)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid style.atomRadiusModel "${String(input.atomRadiusModel)}".`,
-        "invalid-atom-radius-model",
-        "style.atomRadiusModel",
-      );
-    }
-    atomRadiusModel = input.atomRadiusModel;
-  }
-
-  const atomRadius =
-    input.atomRadius !== undefined
-      ? expectNumberInRange(
-          input.atomRadius,
-          STYLE_SCALE_MIN.atomRadius,
-          STYLE_SCALE_MAX.atomRadius,
-          "style.atomRadius",
-        )
-      : base.atomRadius;
-
-  const bondThickness =
-    input.bondThickness !== undefined
-      ? expectNumberInRange(
-          input.bondThickness,
-          STYLE_SCALE_MIN.bondThickness,
-          STYLE_SCALE_MAX.bondThickness,
-          "style.bondThickness",
-        )
-      : base.bondThickness;
-
-  let bondColorMode = base.bondColorMode;
-  if (input.bondColorMode !== undefined) {
-    if (
-      typeof input.bondColorMode !== "string" ||
-      !VALID_BOND_COLOR_MODES.has(input.bondColorMode)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid style.bondColorMode "${String(input.bondColorMode)}".`,
-        "invalid-bond-color-mode",
-        "style.bondColorMode",
-      );
-    }
-    bondColorMode = input.bondColorMode;
-  }
-
-  const bondColor =
-    input.bondUniformColor !== undefined
-      ? expectHexColor(input.bondUniformColor, "style.bondUniformColor")
-      : base.bondColor;
-
-  const fogEnabled =
-    input.fogEnabled !== undefined
-      ? expectBoolean(input.fogEnabled, "style.fogEnabled")
-      : base.fogEnabled;
-
-  const fogAffectsUnitCell =
-    input.fogAffectsUnitCell !== undefined
-      ? expectBoolean(input.fogAffectsUnitCell, "style.fogAffectsUnitCell")
-      : base.fogAffectsUnitCell;
-
-  const fogStart =
-    input.fogStart !== undefined
-      ? expectNumberInRange(
-          input.fogStart,
-          STYLE_FOG_START_MIN,
-          STYLE_FOG_START_MAX,
-          "style.fogStart",
-        )
-      : base.fogStart;
-
-  const fogAmount =
-    input.fogAmount !== undefined
-      ? expectNumberInRange(
-          input.fogAmount,
-          STYLE_FOG_AMOUNT_MIN,
-          STYLE_FOG_AMOUNT_MAX,
-          "style.fogAmount",
-        )
-      : base.fogAmount;
-
-  const objectStyles = resolveObjectStyles(
-    scene,
-    input,
-    source,
-    targetSourceSha256,
-    familyKeyByCanonicalPair,
-    presentElements,
-    warnings,
-    strict,
-  );
-
-  return {
-    atomRadius,
-    atomRadiusModel,
-    bondColor,
-    bondColorMode,
-    bondThickness,
-    colorScheme,
-    colorSchemeMode,
-    customColormap,
-    distinguishSimilarColors,
-    fogAffectsUnitCell,
-    fogAmount,
-    fogEnabled,
-    fogStart,
-    materialPreset,
-    objectStyles,
-  };
-}
-
-function resolveObjectStyles(
-  scene: SceneSpec,
-  input: FigureSpecStyle,
-  source: FigureSpecSource | undefined,
-  targetSourceSha256: string | undefined,
-  familyKeyByCanonicalPair: Map<string, string>,
-  presentElements: ReadonlySet<string>,
-  warnings: FigureSpecWarning[],
-  strict: boolean,
-): ObjectStyleState {
-  const objectStyles = createDefaultObjectStyleState();
-
-  if (input.elements !== undefined) {
-    assertObjectValue(input.elements, "style.elements");
-    for (const [element, rawOverride] of Object.entries(input.elements)) {
+  if (input?.atoms?.elements) {
+    for (const [element, override] of Object.entries(input.atoms.elements)) {
       if (!presentElements.has(element)) {
         emitWarningOrThrow(warnings, strict, {
           code: "unknown-element",
           message: `Element "${element}" is not present in the target structure.`,
-          path: `style.elements.${element}`,
+          path: joinJsonPointer("/atoms/elements", element),
         });
         continue;
       }
-      const override = parseElementStyleOverride(
-        rawOverride,
-        `style.elements.${element}`,
-      );
-      if (hasAnyDefinedKey(override)) {
-        objectStyles.elementOverrides[element] = override;
+      if (override.color !== undefined) {
+        customElementColors[element] = override.color;
+      }
+      const elementOverride: ElementObjectStyleOverride = {};
+      if (override.visible !== undefined) {
+        elementOverride.visible = override.visible;
+      }
+      if (override.opacity !== undefined) {
+        elementOverride.opacity = clampAtomOpacity(override.opacity * 100);
+      }
+      if (override.radiusAngstrom !== undefined) {
+        elementOverride.radius = clampAtomRadius(override.radiusAngstrom);
+      }
+      if (hasAnyDefinedKey(elementOverride)) {
+        objectStyles.elementOverrides[element] = elementOverride;
       }
     }
   }
 
-  if (input.bondFamilies !== undefined) {
-    assertObjectValue(input.bondFamilies, "style.bondFamilies");
-    const seenCanonicalPairs = new Map<string, string>();
-    for (const [rawKey, rawOverride] of Object.entries(input.bondFamilies)) {
-      const pair = parseElementPairKey(rawKey);
-      if (!pair) {
-        throw new FigureSpecResolutionError(
-          `Invalid bond family key "${rawKey}". Expected "El1|El2".`,
-          "invalid-bond-family-key",
-          `style.bondFamilies.${rawKey}`,
-        );
-      }
-      const canonicalId = canonicalElementPairId(pair[0], pair[1]);
-      const previousKey = seenCanonicalPairs.get(canonicalId);
-      if (previousKey !== undefined) {
-        throw new FigureSpecResolutionError(
-          `Duplicate unordered bond family "${rawKey}" conflicts with "${previousKey}" in style.bondFamilies.`,
-          "duplicate-bond-family-key",
-          `style.bondFamilies.${rawKey}`,
-        );
-      }
-      seenCanonicalPairs.set(canonicalId, rawKey);
-
-      const targetFamilyKey = familyKeyByCanonicalPair.get(canonicalId);
+  if (input?.bonds?.families) {
+    for (const [rawKey, override] of Object.entries(input.bonds.families)) {
+      const pair = parseElementPairKey(rawKey)!;
+      const canonicalKey = canonicalElementPairId(pair[0], pair[1]);
+      const targetFamilyKey = familyKeyByCanonicalPair.get(canonicalKey);
       if (targetFamilyKey === undefined) {
         emitWarningOrThrow(warnings, strict, {
           code: "unknown-bond-family",
           message: `Bond family "${rawKey}" is not present in the target structure.`,
-          path: `style.bondFamilies.${rawKey}`,
+          path: joinJsonPointer("/bonds/families", rawKey),
         });
         continue;
       }
-      const override = parseBondStyleOverride(
-        rawOverride,
-        `style.bondFamilies.${rawKey}`,
-      );
-      if (hasAnyDefinedKey(override)) {
-        objectStyles.bondFamilyOverrides[targetFamilyKey] = override;
+      const bondFamilyOverride: BondFamilyStyleOverride = {};
+      if (override.visible !== undefined) {
+        bondFamilyOverride.visible = override.visible;
+      }
+      if (override.opacity !== undefined) {
+        bondFamilyOverride.opacity = clampAtomOpacity(override.opacity * 100);
+      }
+      if (override.radiusAngstrom !== undefined) {
+        bondFamilyOverride.radius = clampBondRadius(override.radiusAngstrom);
+      }
+      if (hasAnyDefinedKey(bondFamilyOverride)) {
+        objectStyles.bondFamilyOverrides[targetFamilyKey] = bondFamilyOverride;
       }
     }
   }
 
-  const hasAtomOverrides =
-    input.atoms !== undefined && Object.keys(input.atoms).length > 0;
-  const hasBondOverrides =
-    input.bonds !== undefined && Object.keys(input.bonds).length > 0;
-
-  if (input.atoms !== undefined) {
-    assertObjectValue(input.atoms, "style.atoms");
-  }
-  if (input.bonds !== undefined) {
-    assertObjectValue(input.bonds, "style.bonds");
-  }
-
-  const specSha = source?.sha256?.trim().toLowerCase();
-  const targetSha = targetSourceSha256?.trim().toLowerCase();
-  const fingerprintMismatch =
-    Boolean(specSha) && Boolean(targetSha) && specSha !== targetSha;
-
-  if (fingerprintMismatch && (hasAtomOverrides || hasBondOverrides)) {
-    emitWarningOrThrow(warnings, strict, {
-      code: "source-fingerprint-mismatch",
-      message:
-        "FigureSpec source.sha256 does not match the target structure; skipping site-specific style.atoms and style.bonds overrides.",
-      path: "source.sha256",
-    });
-    return objectStyles;
-  }
-
-  if (input.atoms !== undefined) {
-    const validSiteIds = new Set(scene.atoms.map((atom) => atomObjectStyleKey(atom)));
-    for (const [siteId, rawOverride] of Object.entries(input.atoms)) {
-      if (!validSiteIds.has(siteId)) {
-        emitWarningOrThrow(warnings, strict, {
-          code: "unknown-atom-site",
-          message: `Atom site "${siteId}" is not present in the target structure.`,
-          path: `style.atoms.${siteId}`,
-        });
-        continue;
-      }
-      const override = parseAtomStyleOverride(
-        rawOverride,
-        `style.atoms.${siteId}`,
+  if (!fingerprintMismatch) {
+    if (input?.atoms?.sites) {
+      const validSiteIds = new Set(
+        scene.atoms.map((atom) => atomObjectStyleKey(atom)),
       );
-      if (hasAnyDefinedKey(override)) {
-        objectStyles.atomOverrides[siteId] = override;
+      for (const [siteId, override] of Object.entries(input.atoms.sites)) {
+        if (!validSiteIds.has(siteId)) {
+          emitWarningOrThrow(warnings, strict, {
+            code: "unknown-atom-site",
+            message: `Atom site "${siteId}" is not present in the target structure.`,
+            path: joinJsonPointer("/atoms/sites", siteId),
+          });
+          continue;
+        }
+        const atomOverride: AtomObjectStyleOverride = {};
+        if (override.visible !== undefined) {
+          atomOverride.visible = override.visible;
+        }
+        if (override.color !== undefined) {
+          atomOverride.color = override.color;
+        }
+        if (override.opacity !== undefined) {
+          atomOverride.opacity = clampAtomOpacity(override.opacity * 100);
+        }
+        if (override.radiusAngstrom !== undefined) {
+          atomOverride.radius = clampAtomRadius(override.radiusAngstrom);
+        }
+        if (hasAnyDefinedKey(atomOverride)) {
+          objectStyles.atomOverrides[siteId] = atomOverride;
+        }
+      }
+    }
+
+    if (input?.bonds?.relations) {
+      const validRelationIds = new Set(
+        scene.bonds.map((bond) => bond.relationId),
+      );
+      for (const [relationId, override] of Object.entries(
+        input.bonds.relations,
+      )) {
+        if (!validRelationIds.has(relationId)) {
+          emitWarningOrThrow(warnings, strict, {
+            code: "unknown-bond-relation",
+            message: `Bond relation "${relationId}" is not present in the target structure.`,
+            path: joinJsonPointer("/bonds/relations", relationId),
+          });
+          continue;
+        }
+        const bondOverride: BondStyleOverride = {};
+        if (override.visible !== undefined) {
+          bondOverride.visible = override.visible;
+        }
+        if (override.opacity !== undefined) {
+          bondOverride.opacity = clampAtomOpacity(override.opacity * 100);
+        }
+        if (override.radiusAngstrom !== undefined) {
+          bondOverride.radius = clampBondRadius(override.radiusAngstrom);
+        }
+        if (hasAnyDefinedKey(bondOverride)) {
+          objectStyles.bondOverrides[relationId] = bondOverride;
+        }
       }
     }
   }
 
-  if (input.bonds !== undefined) {
-    const validRelationIds = new Set(scene.bonds.map((bond) => bond.relationId));
-    for (const [relationId, rawOverride] of Object.entries(input.bonds)) {
-      if (!validRelationIds.has(relationId)) {
-        emitWarningOrThrow(warnings, strict, {
-          code: "unknown-bond-relation",
-          message: `Bond relation "${relationId}" is not present in the target structure.`,
-          path: `style.bonds.${relationId}`,
-        });
-        continue;
+  const hasCustomElementColors = Object.keys(customElementColors).length > 0;
+  const colorSchemeMode = hasCustomElementColors ? "custom" : "preset";
+  const customColormap: CustomColormap | null = hasCustomElementColors
+    ? {
+        baseColorScheme: colorScheme,
+        elements: customElementColors,
       }
-      const override = parseBondStyleOverride(
-        rawOverride,
-        `style.bonds.${relationId}`,
-      );
-      if (hasAnyDefinedKey(override)) {
-        objectStyles.bondOverrides[relationId] = override;
-      }
+    : null;
+
+  let bondColorMode: BondColorMode = baseFigure.style.bondColorMode;
+  let bondColor = baseFigure.style.bondColor;
+  if (input?.bonds?.color !== undefined) {
+    if (input.bonds.color === "byAtom") {
+      bondColorMode = "bicolor";
+      bondColor = DEFAULT_BOND_COLOR;
+    } else {
+      bondColorMode = "unicolor";
+      bondColor = input.bonds.color;
     }
   }
 
-  return objectStyles;
-}
-
-function resolveLighting(
-  base: FigureDocumentState["lighting"],
-  input: FigureSpecLighting | undefined,
-): FigureDocumentState["lighting"] {
-  if (input === undefined) {
-    return base;
-  }
-  assertObjectValue(input, "lighting");
-  if (input.strength === undefined) {
-    return base;
-  }
-  return {
-    strength: expectNumberInRange(
-      input.strength,
-      MIN_LIGHT_STRENGTH,
-      MAX_LIGHT_STRENGTH,
-      "lighting.strength",
-    ),
+  const style: StyleState = {
+    atomRadius:
+      input?.atoms?.radiusScale !== undefined
+        ? cleanDecimal(input.atoms.radiusScale * 100)
+        : baseFigure.style.atomRadius,
+    atomRadiusModel:
+      input?.atoms?.radiusModel ?? baseFigure.style.atomRadiusModel,
+    bondColor,
+    bondColorMode,
+    bondThickness:
+      input?.bonds?.radiusAngstrom !== undefined
+        ? cleanDecimal(
+            input.bonds.radiusAngstrom * (100 / BOND_RADIUS_UNIT_ANGSTROM),
+          )
+        : baseFigure.style.bondThickness,
+    colorScheme,
+    colorSchemeMode,
+    customColormap,
+    distinguishSimilarColors,
+    fogAffectsUnitCell:
+      input?.scene?.fog?.affectUnitCell ?? baseFigure.style.fogAffectsUnitCell,
+    fogAmount:
+      input?.scene?.fog?.amount !== undefined
+        ? cleanDecimal(input.scene.fog.amount * 100)
+        : baseFigure.style.fogAmount,
+    fogEnabled: input?.scene?.fog?.enabled ?? baseFigure.style.fogEnabled,
+    fogStart:
+      input?.scene?.fog?.start !== undefined
+        ? cleanDecimal(input.scene.fog.start * 100)
+        : baseFigure.style.fogStart,
+    materialPreset: input?.scene?.material ?? baseFigure.style.materialPreset,
+    objectStyles,
   };
-}
 
-function resolveExport(
-  base: ExportSettingsState,
-  input: FigureSpecExport | undefined,
-): ExportSettingsState {
-  if (input === undefined) {
-    return base;
-  }
-  assertObjectValue(input, "export");
+  const lighting = {
+    strength:
+      input?.scene?.lighting?.intensityScale ?? baseFigure.lighting.strength,
+  };
 
-  let format = base.format;
-  if (input.format !== undefined) {
-    if (
-      typeof input.format !== "string" ||
-      !EXPORT_FORMAT_OPTIONS.includes(input.format)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid export.format "${String(input.format)}".`,
-        "invalid-export-format",
-        "export.format",
-      );
-    }
-    format = input.format;
-  }
+  const format = input?.export?.format ?? baseFigure.export.format;
+  const background: ExportBackground =
+    input?.export?.background ??
+    (format === "jpg" ? "white" : baseFigure.export.background);
+  const components: ExportComponentSelection = {
+    crystalAxes:
+      input?.axes?.visible ?? baseFigure.export.components.crystalAxes,
+    legend: input?.legend?.visible ?? baseFigure.export.components.legend,
+    structure:
+      input?.structure?.visible ?? baseFigure.export.components.structure,
+  };
+  const exportSizing: ExportSizing = input?.export?.sizing ?? "fixed";
 
-  let background: ExportBackground;
-  if (input.background !== undefined) {
-    if (
-      typeof input.background !== "string" ||
-      !EXPORT_BACKGROUND_OPTIONS.includes(input.background)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid export.background "${String(input.background)}".`,
-        "invalid-export-background",
-        "export.background",
-      );
-    }
-    if (format === "jpg" && input.background === "transparent") {
-      throw new FigureSpecResolutionError(
-        'JPG export does not support "transparent" background; use "white" or "black".',
-        "jpg-needs-opaque-background",
-        "export.background",
-      );
-    }
-    background = input.background;
-  } else {
-    background = format === "jpg" ? "white" : base.background;
-  }
-
-  const width =
-    input.width !== undefined
-      ? expectFiniteNumber(input.width, "export.width")
-      : base.width;
-  const height =
-    input.height !== undefined
-      ? expectFiniteNumber(input.height, "export.height")
-      : base.height;
-  const aspectRatioLocked =
-    input.aspectRatioLocked !== undefined
-      ? expectBoolean(input.aspectRatioLocked, "export.aspectRatioLocked")
-      : base.aspectRatioLocked;
-  const combineComponents =
-    input.combineComponents !== undefined
-      ? expectBoolean(input.combineComponents, "export.combineComponents")
-      : base.combineComponents;
-
-  let supersampling = base.supersampling;
-  if (input.supersampling !== undefined) {
-    if (
-      typeof input.supersampling !== "number" ||
-      !EXPORT_SUPERSAMPLING_OPTIONS.includes(input.supersampling)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid export.supersampling "${String(input.supersampling)}".`,
-        "supersampling-invalid",
-        "export.supersampling",
-      );
-    }
-    supersampling = input.supersampling;
-  }
-
-  let meshQuality = base.meshQuality;
-  if (input.meshQuality !== undefined) {
-    if (
-      typeof input.meshQuality !== "string" ||
-      !EXPORT_MESH_QUALITY_OPTIONS.includes(input.meshQuality)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid export.meshQuality "${String(input.meshQuality)}".`,
-        "invalid-export-mesh-quality",
-        "export.meshQuality",
-      );
-    }
-    meshQuality = input.meshQuality;
-  }
-
-  let legendLayout = base.legendLayout;
-  if (input.legendLayout !== undefined) {
-    if (
-      typeof input.legendLayout !== "string" ||
-      !EXPORT_LEGEND_LAYOUT_OPTIONS.includes(input.legendLayout)
-    ) {
-      throw new FigureSpecResolutionError(
-        `Invalid export.legendLayout "${String(input.legendLayout)}".`,
-        "invalid-export-legend-layout",
-        "export.legendLayout",
-      );
-    }
-    legendLayout = input.legendLayout;
-  }
-
-  const components: ExportComponentSelection = { ...base.components };
-  if (input.components !== undefined) {
-    assertObjectValue(input.components, "export.components");
-    for (const key of ["structure", "crystalAxes", "legend"] as const) {
-      const value = input.components[key];
-      if (value !== undefined) {
-        components[key] = expectBoolean(value, `export.components.${key}`);
-      }
-    }
-  }
-
-  const resolved: ExportSettingsState = {
-    aspectRatioLocked,
+  const exportSettings: ExportSettingsState = {
+    // GUI's private aspectRatioLocked is never driven by FigureSpec export.sizing.
+    aspectRatioLocked: false,
     background,
-    combineComponents,
+    combineComponents:
+      input?.export?.composition !== undefined
+        ? input.export.composition === "combined"
+        : baseFigure.export.combineComponents,
     components,
     format,
-    height,
-    legendLayout,
-    meshQuality,
-    supersampling,
-    width,
+    height: input?.export?.heightPx ?? baseFigure.export.height,
+    legendLayout: input?.legend?.layout ?? baseFigure.export.legendLayout,
+    meshQuality: input?.export?.meshQuality ?? baseFigure.export.meshQuality,
+    supersampling:
+      input?.export?.supersampling ?? baseFigure.export.supersampling,
+    width: input?.export?.widthPx ?? baseFigure.export.width,
   };
 
-  const validation = validateExportSettings(resolved);
-  if (!validation.valid) {
-    throw new FigureSpecResolutionError(
-      `Invalid export settings (${validation.code}).`,
-      validation.code,
-      "export",
-    );
+  return {
+    display,
+    exportSettings,
+    exportSizing,
+    lighting,
+    style,
+  };
+}
+
+function serializeBonding(
+  bonding: FigureBondingState,
+  omitBondingAlgorithm: boolean,
+): FigureSpecBonding | undefined {
+  const customCutoffs =
+    bonding.mode === CUSTOM_BONDING_MODE && bonding.customProfile
+      ? bonding.customProfile.cutoffOverrides
+      : undefined;
+  const hasCutoffs =
+    customCutoffs !== undefined && Object.keys(customCutoffs).length > 0;
+
+  if (omitBondingAlgorithm && !hasCutoffs) {
+    return undefined;
   }
 
-  return resolved;
+  const algorithm: BondAlgorithm =
+    bonding.mode === CUSTOM_BONDING_MODE
+      ? bonding.customProfile?.baseAlgorithm ?? DEFAULT_BOND_ALGORITHM
+      : bonding.mode;
+
+  if (!hasCutoffs || !customCutoffs) {
+    return { algorithm };
+  }
+
+  const normalizedEntries: Array<[string, FigureSpecBondCutoff]> = [];
+  for (const [rawKey, range] of Object.entries(customCutoffs)) {
+    const pair = parseElementPairKey(rawKey);
+    const key = pair ? canonicalElementPairId(pair[0], pair[1]) : rawKey;
+    normalizedEntries.push([
+      key,
+      { maxAngstrom: range.max, minAngstrom: range.min },
+    ]);
+  }
+  normalizedEntries.sort(([left], [right]) => left.localeCompare(right));
+
+  return {
+    algorithm,
+    cutoffs: Object.fromEntries(normalizedEntries),
+  };
+}
+
+function serializeCamera(
+  camera: CrystalCameraState,
+  cellVectors: VectorTuple[],
+  cameraHint: FigureSpecCameraHint | undefined,
+): FigureSpecCamera | undefined {
+  const currentPose = computeCrystalCameraPose(cellVectors, camera, 1);
+
+  if (cameraHint) {
+    const hintQuaternion = new Quaternion(...cameraHint.quaternion).normalize();
+    if (cameraQuaternionsEquivalent(currentPose.quaternion, hintQuaternion)) {
+      return cameraHint.camera
+        ? cloneFigureSpecCamera(cameraHint.camera)
+        : undefined;
+    }
+  }
+
+  const standardCamera = resolveStandardCrystalCameraState(cellVectors, 0);
+  const standardPose = computeCrystalCameraPose(cellVectors, standardCamera, 1);
+  if (
+    cameraQuaternionsEquivalent(currentPose.quaternion, standardPose.quaternion)
+  ) {
+    return undefined;
+  }
+
+  const { view, up } = serializeCrystalCameraToDirectViewUp(
+    cellVectors,
+    camera,
+  );
+  return { up, view };
+}
+
+function cloneFigureSpecCamera(camera: FigureSpecCamera): FigureSpecCamera {
+  return {
+    ...(camera.view ? { view: [...camera.view] as VectorTuple } : {}),
+    ...(camera.plane ? { plane: [...camera.plane] as VectorTuple } : {}),
+    ...(camera.up ? { up: [...camera.up] as VectorTuple } : {}),
+    ...(camera.rollDegrees !== undefined
+      ? { rollDegrees: normalizeRollDegrees(camera.rollDegrees) }
+      : {}),
+  };
+}
+
+function serializeAtomElementOverrides(
+  style: StyleState,
+): Record<string, FigureSpecAtomOverride> | undefined {
+  const customElements =
+    style.colorSchemeMode === "custom" ? style.customColormap?.elements : null;
+  const keys = new Set<string>([
+    ...Object.keys(style.objectStyles.elementOverrides),
+    ...(customElements ? Object.keys(customElements) : []),
+  ]);
+
+  if (keys.size === 0) {
+    return undefined;
+  }
+
+  const entries: Array<[string, FigureSpecAtomOverride]> = [];
+  for (const element of Array.from(keys).sort((a, b) => a.localeCompare(b))) {
+    const styleOverride = style.objectStyles.elementOverrides[element];
+    const color = customElements?.[element];
+    const serialized: FigureSpecAtomOverride = {
+      ...(styleOverride?.visible !== undefined
+        ? { visible: styleOverride.visible }
+        : {}),
+      ...(color !== undefined ? { color: color.toLowerCase() } : {}),
+      ...(styleOverride?.opacity !== undefined
+        ? { opacity: opacityPercentToFraction(styleOverride.opacity) }
+        : {}),
+      ...(styleOverride?.radius !== undefined
+        ? { radiusAngstrom: styleOverride.radius }
+        : {}),
+    };
+    if (hasAnyDefinedKey(serialized)) {
+      entries.push([element, serialized]);
+    }
+  }
+
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function serializeAtomSiteOverrides(
+  style: StyleState,
+): Record<string, FigureSpecAtomOverride> | undefined {
+  const merged: Record<string, AtomObjectStyleOverride> = {};
+  for (const [siteId, override] of Object.entries(
+    style.objectStyles.atomOverrides,
+  )) {
+    if (hasAnyDefinedKey(override)) {
+      merged[siteId] = { ...override };
+    }
+  }
+  if (style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL) {
+    for (const [siteId, radius] of Object.entries(
+      style.objectStyles.customAtomRadii,
+    )) {
+      if (merged[siteId]?.radius === undefined) {
+        merged[siteId] = {
+          ...merged[siteId],
+          radius,
+        };
+      }
+    }
+  }
+
+  const keys = Object.keys(merged).sort((a, b) => a.localeCompare(b));
+  if (keys.length === 0) {
+    return undefined;
+  }
+
+  const entries: Array<[string, FigureSpecAtomOverride]> = [];
+  for (const siteId of keys) {
+    const override = merged[siteId]!;
+    const serialized: FigureSpecAtomOverride = {
+      ...(override.visible !== undefined ? { visible: override.visible } : {}),
+      ...(override.color !== undefined
+        ? { color: override.color.toLowerCase() }
+        : {}),
+      ...(override.opacity !== undefined
+        ? { opacity: opacityPercentToFraction(override.opacity) }
+        : {}),
+      ...(override.radius !== undefined
+        ? { radiusAngstrom: override.radius }
+        : {}),
+    };
+    if (hasAnyDefinedKey(serialized)) {
+      entries.push([siteId, serialized]);
+    }
+  }
+
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+function serializeBondFamilyOverrides(
+  record: Record<string, BondFamilyStyleOverride>,
+): Record<string, FigureSpecBondOverride> | undefined {
+  const entries: Array<[string, FigureSpecBondOverride]> = [];
+  for (const [rawKey, override] of Object.entries(record)) {
+    const serialized = serializeBondOverrideEntry(override);
+    if (!serialized) {
+      continue;
+    }
+    const pair = parseElementPairKey(rawKey);
+    const key = pair ? canonicalElementPairId(pair[0], pair[1]) : rawKey;
+    entries.push([key, serialized]);
+  }
+  if (entries.length === 0) {
+    return undefined;
+  }
+  entries.sort(([left], [right]) => left.localeCompare(right));
+  return Object.fromEntries(entries);
+}
+
+function serializeBondRelationOverrides(
+  record: Record<string, BondStyleOverride>,
+): Record<string, FigureSpecBondOverride> | undefined {
+  const entries: Array<[string, FigureSpecBondOverride]> = [];
+  for (const [relationId, override] of Object.entries(record)) {
+    const serialized = serializeBondOverrideEntry(override);
+    if (serialized) {
+      entries.push([relationId, serialized]);
+    }
+  }
+  if (entries.length === 0) {
+    return undefined;
+  }
+  entries.sort(([left], [right]) => left.localeCompare(right));
+  return Object.fromEntries(entries);
+}
+
+function serializeBondOverrideEntry(
+  override: BondStyleOverride,
+): FigureSpecBondOverride | undefined {
+  const serialized: FigureSpecBondOverride = {
+    ...(override.visible !== undefined ? { visible: override.visible } : {}),
+    ...(override.opacity !== undefined
+      ? { opacity: opacityPercentToFraction(override.opacity) }
+      : {}),
+    ...(override.radius !== undefined
+      ? { radiusAngstrom: override.radius }
+      : {}),
+  };
+  return hasAnyDefinedKey(serialized) ? serialized : undefined;
 }
 
 function buildSceneFamilyLookup(scene: SceneSpec): Map<string, string> {
@@ -1204,9 +2248,14 @@ export function parseElementPairKey(key: string): [string, string] | null {
   if (parts.length !== 2) {
     return null;
   }
-  const left = parts[0]!.trim();
-  const right = parts[1]!.trim();
-  if (!left || !right) {
+  const left = parts[0]!;
+  const right = parts[1]!;
+  if (
+    left.length === 0 ||
+    right.length === 0 ||
+    left.trim() !== left ||
+    right.trim() !== right
+  ) {
     return null;
   }
   return [left, right];
@@ -1231,181 +2280,62 @@ function emitWarningOrThrow(
   warnings.push(warning);
 }
 
-function validateCrystalCameraState(
-  raw: unknown,
+function assertAllowedKeys(
+  obj: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
   path: string,
-): CrystalCameraState {
-  assertPlainObject(raw, path);
-  const direct = expectVectorTuple(raw.direct, `${path}.direct`);
-  const reciprocal = expectVectorTuple(raw.reciprocal, `${path}.reciprocal`);
-  const primary = expectScreenDirection(raw.primary, `${path}.primary`);
-  const secondary = expectScreenDirection(raw.secondary, `${path}.secondary`);
-  if (primary === secondary) {
-    throw new FigureSpecResolutionError(
-      `${path}.secondary ("${secondary}") must differ from ${path}.primary.`,
-      "invalid-camera-state",
-      `${path}.secondary`,
-    );
-  }
-  let primaryBasis: CrystalCameraBasis | undefined;
-  if (raw.primaryBasis !== undefined) {
-    if (
-      typeof raw.primaryBasis !== "string" ||
-      !VALID_CAMERA_BASES.has(raw.primaryBasis as CrystalCameraBasis)
-    ) {
+): void {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
       throw new FigureSpecResolutionError(
-        `Invalid ${path}.primaryBasis "${String(raw.primaryBasis)}".`,
-        "invalid-camera-state",
-        `${path}.primaryBasis`,
+        `Unknown field "${key}" at "${path || "/"}".`,
+        "unknown-field",
+        joinJsonPointer(path, key),
       );
     }
-    primaryBasis = raw.primaryBasis as CrystalCameraBasis;
   }
-  const rollDegrees = normalizeRollDegrees(
-    expectFiniteNumber(raw.rollDegrees, `${path}.rollDegrees`),
-  );
-
-  return {
-    direct,
-    primary,
-    ...(primaryBasis ? { primaryBasis } : {}),
-    reciprocal,
-    rollDegrees,
-    secondary,
-  };
 }
 
-function parseElementStyleOverride(
-  raw: unknown,
-  path: string,
-): ElementStyleOverride {
-  assertPlainObject(raw, path);
-  const override: ElementStyleOverride = {};
-  if (raw.visible !== undefined) {
-    override.visible = expectBoolean(raw.visible, `${path}.visible`);
-  }
-  if (raw.opacity !== undefined) {
-    override.opacity = expectOpacity(raw.opacity, `${path}.opacity`);
-  }
-  if (raw.radius !== undefined) {
-    override.radius = clampAtomRadius(
-      expectPositiveNumber(raw.radius, `${path}.radius`),
-    );
-  }
-  return override;
-}
-
-function parseAtomStyleOverride(raw: unknown, path: string): AtomStyleOverride {
-  assertPlainObject(raw, path);
-  const override: AtomStyleOverride = {};
-  if (raw.color !== undefined) {
-    override.color = expectHexColor(raw.color, `${path}.color`);
-  }
-  if (raw.visible !== undefined) {
-    override.visible = expectBoolean(raw.visible, `${path}.visible`);
-  }
-  if (raw.opacity !== undefined) {
-    override.opacity = expectOpacity(raw.opacity, `${path}.opacity`);
-  }
-  if (raw.radius !== undefined) {
-    override.radius = clampAtomRadius(
-      expectPositiveNumber(raw.radius, `${path}.radius`),
-    );
-  }
-  return override;
-}
-
-function parseBondStyleOverride(
-  raw: unknown,
-  path: string,
-): BondStyleOverride {
-  assertPlainObject(raw, path);
-  const override: BondStyleOverride = {};
-  if (raw.visible !== undefined) {
-    override.visible = expectBoolean(raw.visible, `${path}.visible`);
-  }
-  if (raw.opacity !== undefined) {
-    override.opacity = expectOpacity(raw.opacity, `${path}.opacity`);
-  }
-  if (raw.radius !== undefined) {
-    override.radius = clampBondRadius(
-      expectPositiveNumber(raw.radius, `${path}.radius`),
-    );
-  }
-  return override;
-}
-
-function collectSerializedAtomOverrides(
-  style: StyleState,
-): Record<string, AtomStyleOverride> | undefined {
-  const result: Record<string, AtomStyleOverride> = {};
-  for (const [siteId, override] of Object.entries(
-    style.objectStyles.atomOverrides,
-  )) {
-    if (hasAnyDefinedKey(override)) {
-      result[siteId] = { ...override };
-    }
-  }
-  if (style.atomRadiusModel === CUSTOM_ATOM_RADIUS_MODEL) {
-    for (const [siteId, radius] of Object.entries(
-      style.objectStyles.customAtomRadii,
-    )) {
-      if (result[siteId]?.radius === undefined) {
-        result[siteId] = {
-          ...result[siteId],
-          radius,
-        };
-      }
-    }
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
-}
-
-function cloneOverrideRecord<T extends object>(
-  record: Record<string, T>,
-): Record<string, T> | undefined {
-  const entries = Object.entries(record).filter(([, value]) =>
-    hasAnyDefinedKey(value),
-  );
-  if (entries.length === 0) {
-    return undefined;
-  }
-  return Object.fromEntries(entries.map(([key, value]) => [key, { ...value }]));
-}
-
-function cloneCutoffMap(
-  cutoffs: Record<string, BondCutoffRange>,
-): Record<string, BondCutoffRange> {
-  return Object.fromEntries(
-    Object.entries(cutoffs).map(([key, range]) => [
-      key,
-      { max: range.max, min: range.min },
-    ]),
-  );
-}
-
-function hasAnyDefinedKey(value: object): boolean {
-  return Object.values(value).some((entry) => entry !== undefined);
-}
-
-function assertObjectValue(value: unknown, path: string): void {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+function assertNotNull(value: unknown, path: string): void {
+  if (value === null) {
     throw new FigureSpecResolutionError(
-      `${path} must be an object.`,
+      `${path || "/"} must not be null.`,
       "invalid-type",
       path,
     );
   }
 }
 
-function assertPlainObject(
+function assertNonEmptyTrimmedKey(
+  key: string,
+  path: string,
+  label: string,
+): void {
+  if (key.length === 0 || key.trim() !== key) {
+    throw new FigureSpecResolutionError(
+      `Invalid ${label} "${key}": must be non-empty with no leading or trailing whitespace.`,
+      "invalid-key",
+      path,
+    );
+  }
+}
+
+function expectPlainObject(
   value: unknown,
   path: string,
-): asserts value is Record<string, unknown> {
-  assertObjectValue(value, path);
+): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new FigureSpecResolutionError(
+      `${path || "/"} must be an object.`,
+      "invalid-type",
+      path,
+    );
+  }
+  return value as Record<string, unknown>;
 }
 
 function expectBoolean(value: unknown, path: string): boolean {
+  assertNotNull(value, path);
   if (typeof value !== "boolean") {
     throw new FigureSpecResolutionError(
       `${path} must be a boolean.`,
@@ -1417,6 +2347,7 @@ function expectBoolean(value: unknown, path: string): boolean {
 }
 
 function expectFiniteNumber(value: unknown, path: string): number {
+  assertNotNull(value, path);
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new FigureSpecResolutionError(
       `${path} must be a finite number.`,
@@ -1425,18 +2356,6 @@ function expectFiniteNumber(value: unknown, path: string): number {
     );
   }
   return value;
-}
-
-function expectPositiveNumber(value: unknown, path: string): number {
-  const parsed = expectFiniteNumber(value, path);
-  if (parsed <= 0) {
-    throw new FigureSpecResolutionError(
-      `${path} must be greater than 0.`,
-      "out-of-range",
-      path,
-    );
-  }
-  return parsed;
 }
 
 function expectNumberInRange(
@@ -1456,23 +2375,44 @@ function expectNumberInRange(
   return parsed;
 }
 
-function expectOpacity(value: unknown, path: string): number {
-  const parsed = expectNumberInRange(value, 0, 100, path);
-  return clampAtomOpacity(parsed);
+function expectIntegerInRange(
+  value: unknown,
+  min: number,
+  max: number,
+  path: string,
+): number {
+  const parsed = expectFiniteNumber(value, path);
+  if (!Number.isInteger(parsed)) {
+    throw new FigureSpecResolutionError(
+      `${path} must be an integer, got ${parsed}.`,
+      "invalid-integer",
+      path,
+    );
+  }
+  if (parsed < min || parsed > max) {
+    throw new FigureSpecResolutionError(
+      `${path} must be between ${min} and ${max}, got ${parsed}.`,
+      "out-of-range",
+      path,
+    );
+  }
+  return parsed;
 }
 
-function expectHexColor(value: unknown, path: string): string {
-  if (typeof value !== "string" || !HEX_COLOR_PATTERN.test(value.trim())) {
+function expectHexColor6(value: unknown, path: string): string {
+  assertNotNull(value, path);
+  if (typeof value !== "string" || !HEX_COLOR_6_PATTERN.test(value)) {
     throw new FigureSpecResolutionError(
-      `${path} must be a #RRGGBB or #RRGGBBAA hex color.`,
+      `${path} must be a 6-digit #RRGGBB hex color.`,
       "invalid-color",
       path,
     );
   }
-  return value.trim().toLowerCase();
+  return value.toLowerCase();
 }
 
-function expectVectorTuple(value: unknown, path: string): VectorTuple {
+function expectNonZeroVectorTuple(value: unknown, path: string): VectorTuple {
+  assertNotNull(value, path);
   if (!Array.isArray(value) || value.length !== 3) {
     throw new FigureSpecResolutionError(
       `${path} must be a 3-element numeric tuple.`,
@@ -1481,18 +2421,14 @@ function expectVectorTuple(value: unknown, path: string): VectorTuple {
     );
   }
   const tuple = value.map((entry, index) =>
-    expectFiniteNumber(entry, `${path}[${index}]`),
+    expectFiniteNumber(entry, joinJsonPointer(path, index)),
   ) as VectorTuple;
-  return tuple;
-}
-
-function expectNonZeroVectorTuple(value: unknown, path: string): VectorTuple {
-  const tuple = expectVectorTuple(value, path);
-  if (
-    Math.abs(tuple[0]) < ZERO_VECTOR_EPSILON &&
-    Math.abs(tuple[1]) < ZERO_VECTOR_EPSILON &&
-    Math.abs(tuple[2]) < ZERO_VECTOR_EPSILON
-  ) {
+  const maxAbs = Math.max(
+    Math.abs(tuple[0]),
+    Math.abs(tuple[1]),
+    Math.abs(tuple[2]),
+  );
+  if (maxAbs < ZERO_VECTOR_EPSILON) {
     throw new FigureSpecResolutionError(
       `${path} must be a non-zero vector.`,
       "zero-vector",
@@ -1502,19 +2438,27 @@ function expectNonZeroVectorTuple(value: unknown, path: string): VectorTuple {
   return tuple;
 }
 
-function expectScreenDirection(
-  value: unknown,
-  path: string,
-): CrystalCameraScreenDirection {
-  if (
-    typeof value !== "string" ||
-    !VALID_SCREEN_DIRECTIONS.has(value as CrystalCameraScreenDirection)
-  ) {
-    throw new FigureSpecResolutionError(
-      `${path} must be one of "right", "upward", or "outward".`,
-      "invalid-camera-state",
-      path,
-    );
+function areVectorsCollinear(left: VectorTuple, right: VectorTuple): boolean {
+  const cx = left[1] * right[2] - left[2] * right[1];
+  const cy = left[2] * right[0] - left[0] * right[2];
+  const cz = left[0] * right[1] - left[1] * right[0];
+  const crossNorm = Math.hypot(cx, cy, cz);
+  const leftNorm = Math.hypot(left[0], left[1], left[2]);
+  const rightNorm = Math.hypot(right[0], right[1], right[2]);
+  return crossNorm < ZERO_VECTOR_EPSILON * leftNorm * rightNorm;
+}
+
+function opacityPercentToFraction(percent: number): number {
+  return cleanDecimal(percent / 100);
+}
+
+function cleanDecimal(value: number): number {
+  if (!Number.isFinite(value) || value === 0) {
+    return 0;
   }
-  return value as CrystalCameraScreenDirection;
+  return Number(value.toPrecision(12));
+}
+
+function hasAnyDefinedKey(value: object): boolean {
+  return Object.values(value).some((entry) => entry !== undefined);
 }

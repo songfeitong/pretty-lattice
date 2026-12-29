@@ -16,7 +16,9 @@ import {
   type RenderJobResultMeta,
 } from "../src/render/bootstrap";
 
-function createMinimalScene(): SceneSpec {
+const SHA_ABC = "a".repeat(64);
+
+function createMinimalScene(overrides: Partial<SceneSpec> = {}): SceneSpec {
   return {
     atoms: [
       {
@@ -66,6 +68,7 @@ function createMinimalScene(): SceneSpec {
         spaceGroupNumber: null,
       },
     },
+    ...overrides,
   };
 }
 
@@ -73,24 +76,26 @@ describe("render bootstrap (/render)", () => {
   test("fetches job, resolves spec, exports with strictFonts, posts multipart result, and disposes renderer", async () => {
     const job: RenderJobPayload = {
       fileName: "NaCl.cif",
-      fitToAspect: false,
       includeResolvedSpec: true,
       outputKind: "single",
       scene: createMinimalScene(),
-      sourceSha256: "abc123",
+      sourceSha256: SHA_ABC,
       spec: {
-        camera: { view: [0, 0, 1] },
-        export: {
-          format: "png",
-          height: 800,
-          supersampling: 1,
-          width: 1000,
-        },
-        style: {
+        atoms: {
           elements: {
             Fe: { visible: false },
           },
-          materialPreset: "glossy",
+        },
+        camera: { view: [0, 0, 1] },
+        export: {
+          format: "png",
+          heightPx: 800,
+          sizing: "fixed",
+          supersampling: 1,
+          widthPx: 1000,
+        },
+        scene: {
+          material: "glossy",
         },
       },
       strict: false,
@@ -170,8 +175,10 @@ describe("render bootstrap (/render)", () => {
     expect(parsedMeta.webglRenderer).toBe("ANGLE (Test GPU)");
     expect(parsedMeta.warnings.map((w) => w.code)).toEqual(["unknown-element"]);
     expect(parsedMeta.resolvedSpec?.version).toBe(1);
-    expect(parsedMeta.resolvedSpec?.source).toEqual({ sha256: "abc123" });
-    expect(parsedMeta.resolvedSpec?.style?.materialPreset).toBe("glossy");
+    expect(parsedMeta.resolvedSpec?.source).toEqual({ sha256: SHA_ABC });
+    expect(parsedMeta.resolvedSpec?.scene?.material).toBe("glossy");
+    expect(parsedMeta.resolvedSpec?.camera).toEqual({ view: [0, 0, 1] });
+    expect(parsedMeta.resolvedSpec?.export?.sizing).toBe("fixed");
   });
 
   test("packs multiple export files or zip outputKind into a ZIP upload", async () => {
@@ -179,16 +186,14 @@ describe("render bootstrap (/render)", () => {
       fileName: "NaCl.cif",
       outputKind: "zip",
       scene: createMinimalScene(),
-      sourceSha256: "abc123",
+      sourceSha256: SHA_ABC,
       spec: {
+        axes: { visible: true },
         export: {
-          combineComponents: false,
-          components: {
-            crystalAxes: true,
-            legend: false,
-            structure: true,
-          },
+          composition: "separate",
         },
+        legend: { visible: false },
+        structure: { visible: true },
       },
     };
 
@@ -260,10 +265,10 @@ describe("render bootstrap (/render)", () => {
           const invalidJob: RenderJobPayload = {
             fileName: "NaCl.cif",
             scene: createMinimalScene(),
-            sourceSha256: "abc123",
+            sourceSha256: SHA_ABC,
             spec: {
-              style: {
-                materialPreset: "invalid-preset",
+              scene: {
+                material: "invalid-preset" as unknown as "glossy",
               },
             },
           };
@@ -302,7 +307,7 @@ describe("render bootstrap (/render)", () => {
           const validJob: RenderJobPayload = {
             fileName: "NaCl.cif",
             scene: createMinimalScene(),
-            sourceSha256: "abc123",
+            sourceSha256: SHA_ABC,
             spec: null,
           };
           return new Response(JSON.stringify(validJob), {
@@ -405,16 +410,14 @@ describe("render bootstrap (/render)", () => {
       {
         fileName: "NaCl.cif",
         scene: createMinimalScene(),
-        sourceSha256: "abc123",
+        sourceSha256: SHA_ABC,
         spec: {
+          axes: { visible: false },
           export: {
-            combineComponents: false,
-            components: {
-              crystalAxes: false,
-              legend: true,
-              structure: false,
-            },
+            composition: "separate",
           },
+          legend: { visible: true },
+          structure: { visible: false },
         },
       },
       {
@@ -434,5 +437,85 @@ describe("render bootstrap (/render)", () => {
 
     expect(resetWebGLRenderer).toHaveBeenCalledTimes(1);
     expect(meta.webglRenderer).toBeNull();
+  });
+
+  test("Bug #4: fitted --write-spec writes realized dimensions with sizing: fixed for pixel-idempotent replay, and omits bonding.algorithm on deferred scenes", async () => {
+    const rectangularScene = createMinimalScene({
+      cell: {
+        vectors: [
+          [10, 0, 0],
+          [0, 4.4, 0],
+          [0, 0, 2],
+        ],
+      },
+      connectivity: "deferred",
+    });
+
+    const firstPass = await executeRenderJob(
+      {
+        fileName: "Slab.cif",
+        includeResolvedSpec: true,
+        scene: rectangularScene,
+        sourceSha256: SHA_ABC,
+        spec: {
+          camera: { view: [0, 0, 1] },
+          export: {
+            heightPx: 2000,
+            sizing: "fit",
+            widthPx: 2001,
+          },
+        },
+      },
+      {
+        createExportFiles: async (options) => [
+          {
+            blob: new Blob(["png"]),
+            fileName: "Slab.png",
+            format: "png",
+            height: options.settings.height,
+            width: options.settings.width,
+          },
+        ],
+      },
+    );
+
+    expect(firstPass.meta.width).toBe(2001);
+    expect(firstPass.meta.height).toBeLessThan(2000);
+    expect(firstPass.meta.resolvedSpec?.export?.widthPx).toBe(
+      firstPass.meta.width ?? undefined,
+    );
+    expect(firstPass.meta.resolvedSpec?.export?.heightPx).toBe(
+      firstPass.meta.height ?? undefined,
+    );
+    expect(firstPass.meta.resolvedSpec?.export?.sizing).toBe("fixed");
+    expect(firstPass.meta.resolvedSpec?.camera).toEqual({ view: [0, 0, 1] });
+    // Deferred connectivity without explicit request must omit bonding.algorithm
+    expect(firstPass.meta.resolvedSpec?.bonding).toBeUndefined();
+
+    // Replay the written spec -> zero dimension drift!
+    const secondPass = await executeRenderJob(
+      {
+        fileName: "Slab.cif",
+        includeResolvedSpec: true,
+        scene: rectangularScene,
+        sourceSha256: SHA_ABC,
+        spec: firstPass.meta.resolvedSpec!,
+      },
+      {
+        createExportFiles: async (options) => [
+          {
+            blob: new Blob(["png"]),
+            fileName: "Slab.png",
+            format: "png",
+            height: options.settings.height,
+            width: options.settings.width,
+          },
+        ],
+      },
+    );
+
+    expect(secondPass.meta.width).toBe(firstPass.meta.width);
+    expect(secondPass.meta.height).toBe(firstPass.meta.height);
+    expect(secondPass.meta.resolvedSpec).toEqual(firstPass.meta.resolvedSpec);
   });
 });

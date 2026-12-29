@@ -26,6 +26,11 @@ import {
   setOffscreenExportRendererRuntimeForTesting,
 } from "../src/scene/exportRenderer";
 
+const SHA_A = "a".repeat(64);
+const SHA_B = "b".repeat(64);
+const SHA_C = "c".repeat(64);
+const SHA_D = "d".repeat(64);
+
 function createMinimalScene(element = "Na"): SceneSpec {
   return {
     atoms: [
@@ -195,16 +200,16 @@ describe("persistent /render worker loop", () => {
       includeResolvedSpec: false,
       outputKind: "single",
       scene: createMinimalScene("Na"),
-      sourceSha256: "sha-a",
-      spec: { export: { format: "png", height: 400, width: 600 } },
+      sourceSha256: SHA_A,
+      spec: { export: { format: "png", heightPx: 400, widthPx: 600 } },
     };
     const jobB: RenderJobPayload = {
       fileName: "Fe.cif",
       includeResolvedSpec: true,
       outputKind: "single",
       scene: createMinimalScene("Fe"),
-      sourceSha256: "sha-b",
-      spec: { export: { format: "jpg", height: 500, width: 500 } },
+      sourceSha256: SHA_B,
+      spec: { export: { format: "jpg", heightPx: 500, widthPx: 500 } },
     };
 
     const nextResponses: Array<() => Response> = [
@@ -328,7 +333,7 @@ describe("persistent /render worker loop", () => {
       url: "/api/render-worker/jobs/job-b-2/result",
     });
     expect(uploadedResults[1]!.meta.mimeType).toBe("image/jpeg");
-    expect(uploadedResults[1]!.meta.resolvedSpec?.source).toEqual({ sha256: "sha-b" });
+    expect(uploadedResults[1]!.meta.resolvedSpec?.source).toEqual({ sha256: SHA_B });
     expect(uploadedResults[2]).toMatchObject({
       fileText: "rendered:Na.cif",
       renderToken: "job-a-3",
@@ -366,23 +371,27 @@ describe("persistent /render worker loop", () => {
       const structureJob: RenderJobPayload = {
         fileName: "Na.cif",
         scene: createMinimalScene("Na"),
-        sourceSha256: "sha-struct",
+        sourceSha256: SHA_A,
         spec: {
+          axes: { visible: true },
           export: {
-            combineComponents: false,
-            components: { crystalAxes: true, legend: false, structure: false },
+            composition: "separate",
           },
+          legend: { visible: false },
+          structure: { visible: false },
         },
       };
       const legendOnlyJob: RenderJobPayload = {
         fileName: "Na.cif",
         scene: createMinimalScene("Na"),
-        sourceSha256: "sha-legend",
+        sourceSha256: SHA_B,
         spec: {
+          axes: { visible: false },
           export: {
-            combineComponents: false,
-            components: { crystalAxes: false, legend: true, structure: false },
+            composition: "separate",
           },
+          legend: { visible: true },
+          structure: { visible: false },
         },
       };
 
@@ -473,16 +482,16 @@ describe("persistent /render worker loop", () => {
     const invalidPresetJob: RenderJobPayload = {
       fileName: "Na.cif",
       scene: createMinimalScene("Na"),
-      sourceSha256: "sha-1",
-      spec: { style: { materialPreset: "unknown-preset" } },
+      sourceSha256: SHA_A,
+      spec: { scene: { material: "unknown-preset" as unknown as "glossy" } },
     };
     const strictMismatchJob: RenderJobPayload = {
       fileName: "Na.cif",
       scene: createMinimalScene("Na"),
-      sourceSha256: "sha-actual",
+      sourceSha256: SHA_B,
       spec: {
-        source: { sha256: "sha-different" },
-        style: { atoms: { "Na-0": { visible: false } } },
+        atoms: { sites: { "Na-0": { visible: false } } },
+        source: { sha256: SHA_C },
         version: 1,
       },
       strict: true,
@@ -490,13 +499,13 @@ describe("persistent /render worker loop", () => {
     const renderCrashJob: RenderJobPayload = {
       fileName: "Na.cif",
       scene: createMinimalScene("Na"),
-      sourceSha256: "sha-3",
+      sourceSha256: SHA_C,
       spec: null,
     };
     const validRecoveryJob: RenderJobPayload = {
       fileName: "Na.cif",
       scene: createMinimalScene("Na"),
-      sourceSha256: "sha-4",
+      sourceSha256: SHA_D,
       spec: null,
     };
 

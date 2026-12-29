@@ -5,7 +5,10 @@ import {
   type BondAlgorithm,
   type BondCutoffRange,
 } from "../../api/scene";
-import type { FigureSpecInput } from "../../model/figureSpecResolver";
+import {
+  specNeedsConnectivity,
+  type FigureSpecInput,
+} from "../../model/figureSpecResolver";
 
 export const LAUNCH_TOKEN_HEADER = "x-pretty-lattice-launch-token";
 const LAUNCH_HASH_PREFIX = "#launch=";
@@ -68,35 +71,21 @@ export function launchUploadOptionsForSpec(
   }
 
   const options: LaunchUploadOptions = {};
-  let needsConnectivity = false;
+  const needsConnectivity = specNeedsConnectivity(spec);
 
   if (spec.bonding?.algorithm !== undefined) {
     options.bondAlgorithm = spec.bonding.algorithm;
-    needsConnectivity = true;
   }
 
-  if (
-    spec.bonding?.cutoffs &&
-    Object.keys(spec.bonding.cutoffs).length > 0
-  ) {
-    options.cutoffOverrides = spec.bonding.cutoffs;
-    needsConnectivity = true;
-  }
-
-  if (
-    spec.display?.visibility?.bonds === true ||
-    spec.display?.visibility?.polyhedra === true ||
-    spec.display?.visibility?.oneHopBondedAtoms === true
-  ) {
-    needsConnectivity = true;
-  }
-
-  if (
-    (spec.style?.bondFamilies &&
-      Object.keys(spec.style.bondFamilies).length > 0) ||
-    (spec.style?.bonds && Object.keys(spec.style.bonds).length > 0)
-  ) {
-    needsConnectivity = true;
+  if (spec.bonding?.cutoffs && Object.keys(spec.bonding.cutoffs).length > 0) {
+    const cutoffOverrides: Record<string, BondCutoffRange> = {};
+    for (const [pair, range] of Object.entries(spec.bonding.cutoffs)) {
+      cutoffOverrides[pair] = {
+        max: range.maxAngstrom,
+        min: range.minAngstrom,
+      };
+    }
+    options.cutoffOverrides = cutoffOverrides;
   }
 
   if (needsConnectivity) {

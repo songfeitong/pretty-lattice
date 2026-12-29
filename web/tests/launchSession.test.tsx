@@ -21,6 +21,9 @@ import { DEFAULT_MATERIAL_PRESET_ID } from "../src/model/materialPresets";
 import { createPreviewFpsStore } from "../src/model/previewFpsStore";
 import { computeCrystalCameraPose } from "../src/scene/crystalCamera";
 
+const SHA_TIO2 = "a".repeat(64);
+const SHA_STALE = "b".repeat(64);
+
 function createTestScene(bondAlgorithm: BondAlgorithm = "crystal-nn"): SceneSpec {
   return {
     atoms: [
@@ -127,13 +130,21 @@ describe("GUI launch session (#launch=<token>)", () => {
     expect(window.location.hash).toBe("");
   });
 
-  test("derives bonding upload options from FigureSpec", () => {
+  test("derives bonding upload options from Clean FigureSpec v1 including minAngstrom/maxAngstrom conversion and connectivity triggers", () => {
     expect(launchUploadOptionsForSpec(null)).toEqual({});
+    expect(
+      launchUploadOptionsForSpec({
+        atoms: { colorScheme: "jmol" },
+        bonds: { opacity: 0.8, visible: false },
+        polyhedra: { visible: false },
+        structure: { periodicImages: { bondedNeighbors: false } },
+      }),
+    ).toEqual({});
     expect(
       launchUploadOptionsForSpec({
         bonding: {
           algorithm: "minimum-distance",
-          cutoffs: { "Ti|O": { max: 2.4, min: 1.4 } },
+          cutoffs: { "Ti|O": { maxAngstrom: 2.4, minAngstrom: 1.4 } },
         },
       }),
     ).toEqual({
@@ -141,6 +152,27 @@ describe("GUI launch session (#launch=<token>)", () => {
       cutoffOverrides: { "Ti|O": { max: 2.4, min: 1.4 } },
       includeConnectivity: true,
     });
+    expect(
+      launchUploadOptionsForSpec({ bonds: { visible: true } }),
+    ).toEqual({ includeConnectivity: true });
+    expect(
+      launchUploadOptionsForSpec({ polyhedra: { visible: true } }),
+    ).toEqual({ includeConnectivity: true });
+    expect(
+      launchUploadOptionsForSpec({
+        structure: { periodicImages: { bondedNeighbors: true } },
+      }),
+    ).toEqual({ includeConnectivity: true });
+    expect(
+      launchUploadOptionsForSpec({
+        bonds: { families: { "Ti|O": { opacity: 0.5 } } },
+      }),
+    ).toEqual({ includeConnectivity: true });
+    expect(
+      launchUploadOptionsForSpec({
+        bonds: { relations: { "rel-Ti-O-0": { visible: false } } },
+      }),
+    ).toEqual({ includeConnectivity: true });
   });
 
   test("loads #launch=<token> file + FigureSpec atomically, supports Reset All natively, and clears #launch on manual file open", async () => {
@@ -148,27 +180,29 @@ describe("GUI launch session (#launch=<token>)", () => {
 
     const launchPayload: LaunchSessionPayload = {
       fileName: "TiO2.cif",
-      sourceSha256: "sha-tio2",
+      sourceSha256: SHA_TIO2,
       spec: {
+        axes: {
+          labels: false,
+        },
         bonding: {
           algorithm: "minimum-distance",
           cutoffs: {
-            "Ti|O": { max: 2.4, min: 1.2 },
+            "Ti|O": { maxAngstrom: 2.4, minAngstrom: 1.2 },
           },
         },
         camera: {
           plane: [0, 0, 1],
-          roll: 30,
+          rollDegrees: 30,
         },
-        display: {
-          showCrystalAxisLabels: false,
-          unitCellLineStyle: "dashed",
+        scene: {
+          lighting: {
+            intensityScale: 1.4,
+          },
+          material: "glossy",
         },
-        lighting: {
-          strength: 1.4,
-        },
-        style: {
-          materialPreset: "glossy",
+        unitCell: {
+          lineStyle: "dashed",
         },
       },
     };
@@ -422,8 +456,8 @@ describe("GUI launch session (#launch=<token>)", () => {
           new Response(
             JSON.stringify({
               fileName: "StaleLaunch.cif",
-              sourceSha256: "stale",
-              spec: { style: { materialPreset: "glossy" } },
+              sourceSha256: SHA_STALE,
+              spec: { scene: { material: "glossy" } },
             } satisfies LaunchSessionPayload),
             {
               headers: { "content-type": "application/json" },
