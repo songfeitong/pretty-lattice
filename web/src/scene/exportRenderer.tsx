@@ -511,6 +511,9 @@ async function withPooledOffscreenRenderer<T>(
           if (cleanupState?.scene) {
             cleanupState.scene.fog = null;
             cleanupState.scene.background = null;
+            cleanupState.gl.setScissorTest?.(false);
+            cleanupState.gl.setClearColor("#000000", 0);
+            cleanupState.gl.resetState?.();
           }
           if (isRendererContextLost(pooled, state)) {
             disposePooledRendererEntry(pooled);
@@ -581,26 +584,18 @@ export async function renderStructureRasterCanvas({
     structureLineWidth.unitCell,
   );
 
-  return enqueueOffscreenRender(async () =>
-    withPooledOffscreenRenderer(
-      {
-        camera: {
-          far: Math.max(1000, layout.standardPose.distance + layout.span * 8),
-          near: 0.01,
-          position: layout.standardPose.cameraPosition,
-          zoom: 1,
-        },
-        dpr: 1,
-        frameloop: "never",
-        gl: EXPORT_RENDERER_PARAMETERS,
-        orthographic: true,
-        size: {
-          height: renderHeight,
-          left: 0,
-          top: 0,
-          width: renderWidth,
-        },
-      },
+  const canvas = await renderOffscreenSceneCanvas({
+    backgroundColor,
+    width,
+    height,
+    supersampling,
+    initialCamera: {
+      far: Math.max(1000, layout.standardPose.distance + layout.span * 8),
+      near: 0.01,
+      position: layout.standardPose.cameraPosition,
+      zoom: 1,
+    },
+    element: (
       <>
         <ExportSceneContent
           backgroundColor={backgroundColor}
@@ -625,39 +620,72 @@ export async function renderStructureRasterCanvas({
           intensityScale={lightStrength}
           lighting={materialFamily.lighting}
         />
-      </>,
+      </>
+    ),
+    configureFrame(state) {
+      applyCameraPoseSnapshot(
+        state.camera,
+        cameraPose,
+        layout.standardPose.distance,
+        layout.span,
+      );
+      if (state.camera instanceof OrthographicCamera) {
+        applyOrthographicExportFrame(state.camera, exportFramePlan);
+      }
+    },
+  });
+  return {
+    canvas,
+    contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
+    height,
+    width,
+  };
+}
+
+export function renderOffscreenSceneCanvas({
+  backgroundColor,
+  configureFrame,
+  element,
+  height,
+  initialCamera,
+  supersampling,
+  width,
+}: {
+  backgroundColor: string | null;
+  configureFrame: (state: RootState) => void;
+  element: ReactNode;
+  height: number;
+  initialCamera?: { position: [number, number, number]; near: number; far: number; zoom: number };
+  supersampling: ExportSupersampling;
+  width: number;
+}): Promise<HTMLCanvasElement> {
+  const renderWidth = width * supersampling;
+  const renderHeight = height * supersampling;
+  assertExportCanvasSize(renderWidth, renderHeight, "scene");
+
+  return enqueueOffscreenRender(async () =>
+    withPooledOffscreenRenderer(
+      {
+        camera: initialCamera,
+        dpr: 1,
+        frameloop: "never",
+        gl: EXPORT_RENDERER_PARAMETERS,
+        orthographic: true,
+        size: { height: renderHeight, left: 0, top: 0, width: renderWidth },
+      },
+      element,
       (pooled, state) => {
         state.gl.setPixelRatio(1);
         state.gl.setSize(renderWidth, renderHeight, false);
         state.gl.setScissorTest?.(false);
         state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
-        applyCameraPoseSnapshot(
-          state.camera,
-          cameraPose,
-          layout.standardPose.distance,
-          layout.span,
-        );
-        if (state.camera instanceof OrthographicCamera) {
-          applyOrthographicExportFrame(state.camera, exportFramePlan);
-        }
+        configureFrame(state);
         state.camera.updateMatrixWorld(true);
         state.scene.updateMatrixWorld(true);
-
         assertRendererContextAlive(pooled, state);
         state.advance(performance.now(), true);
         assertRendererContextAlive(pooled, state);
-
-        const outputCanvas =
-          supersampling === 1
-            ? copyCanvas(pooled.canvas)
-            : downsampleCanvas(pooled.canvas, width, height);
-
-        return {
-          canvas: outputCanvas,
-          contentBounds: structureFrameContentBounds(exportFramePlan, supersampling),
-          height,
-          width,
-        };
+        return downsampleCanvas(pooled.canvas, width, height);
       },
     ),
   );
