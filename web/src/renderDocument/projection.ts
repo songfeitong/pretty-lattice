@@ -1,7 +1,7 @@
 import { OrthographicCamera, Vector3 } from "three";
 
 import { cameraBasis } from "./basis";
-import type { RenderDocument, Vec3 } from "./schema";
+import { isVisible, type RenderDocument, type Vec3 } from "./schema";
 
 export interface ProjectionMetadata {
   widthPx: number;
@@ -23,15 +23,11 @@ export interface PreparedRenderDocument {
   cameraDistance: number;
 }
 
-export function isVisible({ opacity }: { opacity: number }): boolean {
-  return opacity > 0.0001;
-}
-
 export function localPoint(point: Vec3, origin: Vec3): Vec3 {
   return [point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]];
 }
 
-function dot(a: Vec3, b: Vec3): number {
+export function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
@@ -97,12 +93,19 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
     const tip = include(arrow.end, radius, 0);
     includeDepth(tip - arrow.headLength * axis.dot(n), radius * radial);
   }
+  let maxLineWidthPx = 0;
   for (const mesh of document.meshes) {
-    if (!mesh.triangles.length || (!isVisible(mesh) && !(mesh.edges && isVisible(mesh.edges)))) continue;
-    for (const point of mesh.vertices) include(point);
+    const { vertices, triangles, edges } = mesh;
+    if (!triangles.length) continue;
+    if (edges && isVisible(edges)) maxLineWidthPx = Math.max(maxLineWidthPx, edges.widthPx);
+    else if (!isVisible(mesh)) continue;
+    for (const triangle of triangles) {
+      for (const index of triangle) include(vertices[index]!);
+    }
   }
   for (const line of document.lines) {
     if (!isVisible(line)) continue;
+    maxLineWidthPx = Math.max(maxLineWidthPx, line.widthPx);
     include(line.start);
     include(line.end);
   }
@@ -110,14 +113,18 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
   let cx = 0, cy = 0, pixelsPerAngstrom: number;
   if (frame.mode === "fit") {
     if (back === Infinity) throw new Error("Cannot fit a document with no visible geometry.");
+    const padding = frame.paddingPx + Math.ceil(maxLineWidthPx / 2);
+    if (2 * padding >= Math.min(widthPx, heightPx)) {
+      throw new Error("Cannot fit document: padding and stroke width leave no drawable area.");
+    }
     const dx = rightmost - left;
     const dy = top - bottom;
     if (!dx && !dy) throw new Error("Cannot fit geometry with zero projected span on both axes.");
     cx = (left + rightmost) / 2;
     cy = (bottom + top) / 2;
     pixelsPerAngstrom = Math.min(
-      dx ? (widthPx - 2 * frame.paddingPx) / dx : Infinity,
-      dy ? (heightPx - 2 * frame.paddingPx) / dy : Infinity,
+      dx ? (widthPx - 2 * padding) / dx : Infinity,
+      dy ? (heightPx - 2 * padding) / dy : Infinity,
     );
   } else {
     pixelsPerAngstrom = frame.pixelsPerAngstrom;

@@ -1,6 +1,6 @@
 // Run outside the GUI test process, where other suites mock @react-three/fiber.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import type { OrthographicCamera, Scene, WebGLRenderer } from "three";
+import type { Material, OrthographicCamera, Scene, WebGLRenderer } from "three";
 
 import type { SceneSpec } from "../src/api/scene";
 import { executeRenderJob, type RenderJobPayload } from "../src/render/executeRenderJob";
@@ -45,6 +45,11 @@ setOffscreenExportRendererRuntimeForTesting({
           fog: scene.fog?.color.getHexString() ?? null,
           zoom: camera.zoom,
           children: scene.children.map(c => c.type),
+          passes: scene.children.flatMap(c => {
+            if (!("material" in c)) return [];
+            const { depthTest, depthWrite, transparent, forceSinglePass } = c.material as Material;
+            return [{ order: c.renderOrder, depthTest, depthWrite, transparent, forceSinglePass }];
+          }),
         });
       },
       resetState() { resets++; },
@@ -69,6 +74,7 @@ const crystal: RenderJobPayload = {
   spec: { version: 1, export: { widthPx: 160, heightPx: 128, supersampling: 1, format: "png" } },
 };
 const doc = allPrimitives();
+doc.meshes[0]!.opacity = 0.5;
 doc.background = "#123abc";
 doc.fog = { start: 0.1, amount: 0.7 };
 doc.labels = [{ ...label, anchor: [1, 0, 0], align: "center", offsetPx: [2, 3] }];

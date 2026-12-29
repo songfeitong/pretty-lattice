@@ -6,12 +6,13 @@ import {
 import { setBatchedInstanceRgba } from "../scene/batchedInstanceRgba";
 import type { StructureMaterialTarget } from "../scene/materialPresetResolver";
 import { EXPORT_SCENE_MESH_DETAIL_PRESETS } from "../scene/StructureSceneObjects";
-import { isVisible, localPoint, type PreparedRenderDocument } from "./projection";
-import type { DocumentMesh, Vec3 } from "./schema";
+import { localPoint, type PreparedRenderDocument } from "./projection";
+import { isVisible, type DocumentMesh, type RenderDocument, type Vec3 } from "./schema";
 
 export interface SolidBatch {
   target: StructureMaterialTarget;
   transparent: boolean;
+  depthWrite: boolean;
   mesh: BatchedMesh;
 }
 
@@ -66,81 +67,96 @@ function surfaceBatch(items: DocumentMesh[], origin: Vec3) {
   return mesh;
 }
 
-export function buildSolidBatches({ document: doc, origin }: PreparedRenderDocument): SolidBatch[] {
+export interface Tube {
+  kind: "cylinder" | "arrow";
+  shape: 0 | 1 | 2 | 3;
+  start: Vec3;
+  end: Vec3;
+  radius: number;
+  color: string;
+  opacity: number;
+}
+
+export function* tubeParts({ document: doc, origin }: PreparedRenderDocument): Generator<Tube> {
+  const mid = new Vector3();
+  for (const c of doc.cylinders) {
+    if (!isVisible(c)) continue;
+    const start = localPoint(c.start, origin);
+    const end = localPoint(c.end, origin);
+    const { radius, opacity } = c;
+    if (c.startColor === c.endColor) {
+      yield { kind: "cylinder", shape: 0, start, end, radius, color: c.startColor, opacity };
+    } else {
+      const middle = mid.set(...start).lerp(new Vector3(...end), 0.5).toArray();
+      yield { kind: "cylinder", shape: 1, start, end: middle, radius, color: c.startColor, opacity };
+      yield { kind: "cylinder", shape: 2, start: middle, end, radius, color: c.endColor, opacity };
+    }
+  }
+  for (const arrow of doc.arrows) {
+    if (!isVisible(arrow)) continue;
+    const start = localPoint(arrow.start, origin);
+    const end = localPoint(arrow.end, origin);
+    const { color, opacity } = arrow;
+    const tip = new Vector3(...end);
+    const base = mid.set(...start).sub(tip).setLength(arrow.headLength).add(tip).toArray();
+    yield { kind: "arrow", shape: 0, start, end: base, radius: arrow.shaftRadius, color, opacity };
+    yield { kind: "arrow", shape: 3, start: base, end, radius: arrow.headRadius, color, opacity };
+  }
+}
+
+export type SolidRun =
+  | { kind: "sphere"; items: RenderDocument["spheres"] }
+  | { kind: "cylinder" | "arrow"; items: Tube[] }
+  | { kind: "mesh"; items: DocumentMesh[] };
+
+export function buildSolidBatch(
+  run: SolidRun, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
+): SolidBatch {
   const detail = EXPORT_SCENE_MESH_DETAIL_PRESETS[doc.export.meshQuality];
   const segments = detail.bondRadialSegments;
-  const batches: SolidBatch[] = [];
   const matrix = new Matrix4();
   const color = new Color();
+
+  function batch(mesh: BatchedMesh, target: StructureMaterialTarget) {
+    // Keep the global depth order instead of sorting again by bounding spheres.
+    mesh.sortObjects = !transparent;
+    return { mesh, target, transparent, depthWrite: !transparent };
+  }
+  if (run.kind === "mesh") return batch(surfaceBatch(run.items, origin), "polyhedron");
+  if (run.kind === "sphere") {
+    const mesh = allocateBatch(run.items.length, [
+      new SphereGeometry(1, detail.sphereWidthSegments, detail.sphereHeightSegments),
+    ]);
+    for (const sphere of run.items) {
+      const id = mesh.addInstance(0);
+      const { radius } = sphere;
+      matrix.makeScale(radius, radius, radius).setPosition(...localPoint(sphere.center, origin));
+      mesh.setMatrixAt(id, matrix);
+      setBatchedInstanceRgba(mesh, id, color.set(sphere.color), sphere.opacity);
+    }
+    return batch(mesh, "atom");
+  }
+
+  const mesh = allocateBatch(run.items.length, [
+    new CylinderGeometry(1, 1, 1, segments),
+    halfCylinder(segments, "bottom"),
+    halfCylinder(segments, "top"),
+    new ConeGeometry(1, 1, segments),
+  ]);
   const axis = new Vector3(0, 1, 0);
   const rotation = new Quaternion();
   const scale = new Vector3();
   const center = new Vector3();
   const delta = new Vector3();
-  const from = new Vector3();
-  const to = new Vector3();
-  const mid = new Vector3();
-
-  for (const transparent of [false, true]) {
-    const inBatch = (item: { opacity: number }) => isVisible(item) && (item.opacity < 1) === transparent;
-    const spheres = doc.spheres.filter(inBatch);
-    if (spheres.length) {
-      const mesh = allocateBatch(spheres.length, [
-        new SphereGeometry(1, detail.sphereWidthSegments, detail.sphereHeightSegments),
-      ]);
-      for (const sphere of spheres) {
-        const id = mesh.addInstance(0);
-        const { radius } = sphere;
-        matrix.makeScale(radius, radius, radius).setPosition(...localPoint(sphere.center, origin));
-        mesh.setMatrixAt(id, matrix);
-        setBatchedInstanceRgba(mesh, id, color.set(sphere.color), sphere.opacity);
-      }
-      batches.push({ mesh, target: "atom", transparent });
-    }
-
-    const cylinders = doc.cylinders.filter(inBatch);
-    const arrows = doc.arrows.filter(inBatch);
-    const count = cylinders.reduce((n, c) => n + (c.startColor === c.endColor ? 1 : 2), 2 * arrows.length);
-    if (count) {
-      const mesh = allocateBatch(count, [
-        new CylinderGeometry(1, 1, 1, segments),
-        halfCylinder(segments, "bottom"),
-        halfCylinder(segments, "top"),
-        new ConeGeometry(1, 1, segments),
-      ]);
-      function tube(shape: number, a: Vector3, b: Vector3, radius: number, hex: string, opacity: number) {
-        const id = mesh.addInstance(shape);
-        center.addVectors(a, b).multiplyScalar(0.5);
-        delta.subVectors(b, a);
-        scale.set(radius, delta.length(), radius);
-        rotation.setFromUnitVectors(axis, delta.normalize());
-        mesh.setMatrixAt(id, matrix.compose(center, rotation, scale));
-        setBatchedInstanceRgba(mesh, id, color.set(hex), opacity);
-      }
-      for (const c of cylinders) {
-        from.set(...localPoint(c.start, origin));
-        to.set(...localPoint(c.end, origin));
-        if (c.startColor === c.endColor) {
-          tube(0, from, to, c.radius, c.startColor, c.opacity);
-        } else {
-          mid.lerpVectors(from, to, 0.5);
-          tube(1, from, mid, c.radius, c.startColor, c.opacity);
-          tube(2, mid, to, c.radius, c.endColor, c.opacity);
-        }
-      }
-      for (const arrow of arrows) {
-        from.set(...localPoint(arrow.start, origin));
-        to.set(...localPoint(arrow.end, origin));
-        mid.subVectors(from, to).setLength(arrow.headLength).add(to);
-        tube(0, from, mid, arrow.shaftRadius, arrow.color, arrow.opacity);
-        tube(3, mid, to, arrow.headRadius, arrow.color, arrow.opacity);
-      }
-      batches.push({ mesh, target: "bond", transparent });
-    }
-    const surfaces = doc.meshes.filter(item => inBatch(item) && item.triangles.length);
-    if (surfaces.length) {
-      batches.push({ mesh: surfaceBatch(surfaces, origin), target: "polyhedron", transparent });
-    }
+  for (const { shape, start, end, radius, color: hex, opacity } of run.items) {
+    const id = mesh.addInstance(shape);
+    center.set(...start);
+    delta.set(...end).sub(center);
+    center.addScaledVector(delta, 0.5);
+    scale.set(radius, delta.length(), radius);
+    rotation.setFromUnitVectors(axis, delta.normalize());
+    mesh.setMatrixAt(id, matrix.compose(center, rotation, scale));
+    setBatchedInstanceRgba(mesh, id, color.set(hex), opacity);
   }
-  return batches;
+  return batch(mesh, "bond");
 }

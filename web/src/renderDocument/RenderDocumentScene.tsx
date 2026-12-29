@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from "react";
-import { Color, DoubleSide, Fog } from "three";
+import { Color, DoubleSide, Fog, type Material } from "three";
 
 import {
   batchedInstanceRgbaProgramCacheKey,
@@ -9,23 +9,20 @@ import { renderOffscreenSceneCanvas } from "../scene/exportRenderer";
 import { MaterialPresetLights } from "../scene/MaterialPresetLights";
 import { resolveStructureMaterialFamiliesForStyle } from "../scene/materialPresetResolver";
 import { StructureMaterial } from "../scene/StructureMaterial";
-import { buildLineBatches } from "./lineBatches";
 import { configureDocumentCamera, type PreparedRenderDocument } from "./projection";
-import { buildSolidBatches } from "./solidBatches";
+import { buildSceneBatches } from "./sceneBatches";
+
+function preserveShellOrder(material: Material | null) {
+  // Three otherwise draws every back face in the batch before any front face.
+  if (material) material.forceSinglePass = true;
+}
 
 export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocument }) {
   const { document: doc } = prepared;
   const families = resolveStructureMaterialFamiliesForStyle({ materialPreset: doc.material });
-  const solids = useMemo(() => buildSolidBatches(prepared), [prepared]);
-  const lines = useMemo(() => buildLineBatches(prepared), [prepared]);
+  const { solids, lines, dispose } = useMemo(() => buildSceneBatches(prepared), [prepared]);
   // R3F never disposes externally constructed primitive objects.
-  useLayoutEffect(() => () => {
-    for (const batch of solids) batch.mesh.dispose();
-    for (const line of lines) {
-      line.geometry.dispose();
-      line.material.dispose();
-    }
-  }, [solids, lines]);
+  useLayoutEffect(() => dispose, [dispose]);
 
   return (
     <>
@@ -33,14 +30,15 @@ export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocu
         lighting={families.atom.lighting}
         intensityScale={doc.lighting.intensityScale}
       />
-      {solids.map(({ mesh, transparent, target }) => {
+      {solids.map(({ mesh, transparent, depthWrite, target }) => {
         const shell = target === "polyhedron";
         return (
           <primitive key={mesh.uuid} object={mesh}>
             <StructureMaterial
               materialFamily={families[target]}
+              materialRef={shell && transparent ? preserveShellOrder : undefined}
               color="#ffffff"
-              depthWrite
+              depthWrite={depthWrite}
               opacity={1}
               toneMapped={doc.material !== "2d"}
               transparent={transparent}
