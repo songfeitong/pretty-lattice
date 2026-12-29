@@ -16,6 +16,10 @@ import {
   type FigureSpecV1,
   type FigureSpecWarning,
 } from "../model/figureSpecResolver";
+import { encodeDocumentCanvas } from "../renderDocument/labelRenderer";
+import { prepareRenderDocument, type ProjectionMetadata } from "../renderDocument/projection";
+import { renderDocumentCanvas } from "../renderDocument/RenderDocumentScene";
+import { validateRenderDocument } from "../renderDocument/schema";
 import { createCameraPoseSnapshot } from "../scene/cameraPose";
 import { computeCrystalCameraPose } from "../scene/crystalCamera";
 import {
@@ -26,7 +30,12 @@ import {
 export const RENDER_TOKEN_HEADER = "x-pretty-lattice-render-token";
 export const SESSION_TOKEN_HEADER = "x-pretty-lattice-session-token";
 
-export interface RenderJobPayload {
+export type RenderJobPayload =
+  | CrystalRenderJobPayload
+  | { kind: "document"; fileName: string; document: unknown };
+
+export interface CrystalRenderJobPayload {
+  kind?: "crystal";
   fileName: string;
   sourceSha256: string;
   scene: SceneSpec;
@@ -37,6 +46,8 @@ export interface RenderJobPayload {
 }
 
 export interface RenderJobResultMeta {
+  kind?: "crystal" | "document";
+  projection?: ProjectionMetadata;
   fileName: string;
   mimeType: string;
   width: number | null;
@@ -99,6 +110,39 @@ export async function executeRenderJob(
   resetWebGLRenderer();
 
   deps.onStageChange?.("resolve");
+  if (job.kind === "document") {
+    const doc = validateRenderDocument(job.document);
+    deps.onStageChange?.("prepare");
+    const prepared = prepareRenderDocument(doc);
+    const warnings: FigureSpecWarning[] = [];
+    if (doc.fog && doc.background === "transparent") {
+      warnings.push({
+        code: "fog-disabled-for-transparent-background",
+        path: "/fog",
+        message: "Depth fog requires an opaque background and was disabled.",
+      });
+    }
+    deps.onStageChange?.("render");
+    const canvas = await renderDocumentCanvas(prepared);
+    const blob = await encodeDocumentCanvas(prepared, canvas, warnings);
+    return {
+      blob,
+      meta: {
+        kind: "document",
+        fileName: `${exportFileStem(job.fileName)}.${doc.export.format}`,
+        mimeType: blob.type,
+        width: doc.frame.widthPx,
+        height: doc.frame.heightPx,
+        projection: prepared.projection,
+        warnings,
+        webglRenderer: getWebGLRenderer(),
+      },
+    };
+  }
+  if (job.kind !== undefined && job.kind !== "crystal") {
+    throw new RenderJobStageError("Unknown render job kind.", "invalid-render-kind");
+  }
+
   const resolved = resolveFigureSpec(job.scene, job.spec, {
     sourceSha256: job.sourceSha256,
     strict: job.strict,

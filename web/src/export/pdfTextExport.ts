@@ -33,18 +33,8 @@ export async function encodeRasterTextPdf(
   rasterImage: RasterExportImage,
   options: EncodeRasterTextPdfOptions = {},
 ): Promise<Blob> {
-  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
-  const pdf = await PDFDocument.create();
-  const page = pdf.addPage([rasterImage.width, rasterImage.height]);
-  const imageBytes = new Uint8Array(await rasterImage.blob.arrayBuffer());
-  const image = await pdf.embedPng(imageBytes);
-
-  page.drawImage(image, {
-    height: rasterImage.height,
-    width: rasterImage.width,
-    x: 0,
-    y: 0,
-  });
+  const { StandardFonts, rgb } = await import("pdf-lib");
+  const { pdf, page } = await createRasterPdf(rasterImage);
 
   const textItems = rasterImage.textItems ?? [];
   if (textItems.length > 0) {
@@ -93,6 +83,27 @@ export async function encodeRasterTextPdf(
     }
   }
 
+  return savePdfBlob(pdf);
+}
+
+export async function createRasterPdf(rasterImage: RasterExportImage) {
+  const { PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([rasterImage.width, rasterImage.height]);
+  const imageBytes = new Uint8Array(await rasterImage.blob.arrayBuffer());
+  const image = await pdf.embedPng(imageBytes);
+
+  page.drawImage(image, {
+    height: rasterImage.height,
+    width: rasterImage.width,
+    x: 0,
+    y: 0,
+  });
+
+  return { pdf, page };
+}
+
+export async function savePdfBlob(pdf: PDFDocument): Promise<Blob> {
   const pdfBytes = await pdf.save();
   const pdfBuffer = new ArrayBuffer(pdfBytes.byteLength);
   new Uint8Array(pdfBuffer).set(pdfBytes);
@@ -118,7 +129,7 @@ async function embedPdfTextFonts(
     const fontkit = fontkitModule.default ?? fontkitModule;
     pdf.registerFontkit(fontkit);
     const [regularFontBytes, italicFontBytes] = await Promise.all([
-      fetchCachedFontBytes(GEIST_PDF_REGULAR_FONT_URL),
+      geistRegularBytes(),
       fetchCachedFontBytes(GEIST_PDF_ITALIC_FONT_URL),
     ]);
 
@@ -140,6 +151,10 @@ async function embedPdfTextFonts(
     }
     return fallbackFonts();
   }
+}
+
+export function geistRegularBytes() {
+  return fetchCachedFontBytes(GEIST_PDF_REGULAR_FONT_URL);
 }
 
 function fetchCachedFontBytes(url: string): Promise<Uint8Array> {

@@ -150,7 +150,9 @@ export async function runRenderWorkerLoop(
         typeof envelope.jobToken !== "string" ||
         envelope.jobToken.length === 0 ||
         !("job" in envelope) ||
-        !envelope.job
+        !envelope.job ||
+        typeof envelope.job !== "object" ||
+        Array.isArray(envelope.job)
       ) {
         exitReason = "malformed-response";
         break;
