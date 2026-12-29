@@ -127,6 +127,19 @@ def test_idle_shutdown_ignores_status_probes(private_runtime, monkeypatch):
     assert not list(private_runtime.glob("*.json"))
 
 
+def test_linux_fingerprint_tracks_display(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    headless = runtime.fingerprint(BROWSER, "auto", 5.0)
+    monkeypatch.setenv("DISPLAY", ":1")
+    x11 = runtime.fingerprint(BROWSER, "auto", 5.0)
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    wayland = runtime.fingerprint(BROWSER, "auto", 5.0)
+    assert len({headless, x11, wayland}) == 3
+
+
 def test_fingerprint_isolates_asset_browser_and_backend_changes(tmp_path, monkeypatch):
     browser = tmp_path / "chrome"
     browser.write_bytes(b"v1")

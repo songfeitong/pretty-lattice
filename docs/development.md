@@ -39,7 +39,13 @@ uv run prl tests/fixtures/structures/SrTiO3.cif --spec fig.json
 Use `--browser PATH` or `PRETTY_LATTICE_BROWSER` to select an executable.
 The default `--backend auto` tries GPU rendering and retries with SwiftShader only
 on WebGL2 context creation failure. Both attempts share the browser timeout.
-Use `--backend software` to start with SwiftShader.
+The session reuses a successful fallback and reports
+`webgl2-gpu-fallback-to-software` on every affected render. Use `--backend gpu`
+to disable fallback or `--backend software` to start with SwiftShader.
+
+On Linux without `DISPLAY` or `WAYLAND_DISPLAY`, GPU launches request ANGLE
+with EGL. Changing either display variable selects a separate worker. Check
+`result.webgl_renderer` to see which driver Chromium actually used.
 
 Single-file renders start a local worker on demand. Use `prl worker status --json`
 to check its PID, backend, uptime, pending jobs and completed renders. Workers
