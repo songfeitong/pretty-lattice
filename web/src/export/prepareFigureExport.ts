@@ -1,5 +1,7 @@
 import type { SceneSpec } from "../api/scene";
 import {
+  EXPORT_DIMENSION_MAX,
+  EXPORT_DIMENSION_MIN,
   computeExportProjectedScale,
   createDefaultExportProjectionState,
   syncExportSettingsProjectedSize,
@@ -67,8 +69,33 @@ export function prepareFigureExport({
             projectedSize: null,
           };
     nextSettings = figure.export;
+  } else if (fitToAspect) {
+    // Single-pass fit keeps the limiting axis exact without mutating GUI aspectRatioLocked.
+    const fittedSettings = fitExportDimensionsToProjectedSize(
+      figure.export,
+      projectedSize,
+    );
+    const projectedSizeChanged = !areExportProjectedSizesEqual(
+      previousProjection.projectedSize,
+      projectedSize,
+    );
+    const nextPixelsPerProjectedUnit = computeExportProjectedScale(
+      fittedSettings,
+      projectedSize,
+    );
+    const scaleChanged =
+      nextPixelsPerProjectedUnit !== previousProjection.pixelsPerProjectedUnit;
+
+    nextSettings = fittedSettings;
+    nextProjection =
+      !projectedSizeChanged && !scaleChanged
+        ? previousProjection
+        : {
+            pixelsPerProjectedUnit: nextPixelsPerProjectedUnit,
+            projectedSize,
+          };
   } else {
-    const lockAspect = fitToAspect || figure.export.aspectRatioLocked;
+    const lockAspect = figure.export.aspectRatioLocked;
     const projectedSizeChanged = !areExportProjectedSizesEqual(
       previousProjection.projectedSize,
       projectedSize,
@@ -77,17 +104,10 @@ export function prepareFigureExport({
       previousProjection.pixelsPerProjectedUnit !== null &&
       Number.isFinite(previousProjection.pixelsPerProjectedUnit) &&
       previousProjection.pixelsPerProjectedUnit > 0;
-    const baseSettings =
-      fitToAspect && !figure.export.aspectRatioLocked
-        ? {
-            ...figure.export,
-            aspectRatioLocked: true,
-          }
-        : figure.export;
     const nextPixelsPerProjectedUnit = lockAspect
-      ? hasValidScale && !fitToAspect
+      ? hasValidScale
         ? previousProjection.pixelsPerProjectedUnit
-        : computeExportProjectedScale(baseSettings, projectedSize)
+        : computeExportProjectedScale(figure.export, projectedSize)
       : null;
     const scaleChanged =
       nextPixelsPerProjectedUnit !== previousProjection.pixelsPerProjectedUnit;
@@ -95,9 +115,9 @@ export function prepareFigureExport({
     // Avoid re-rounding user-entered dimensions when projected bounds did not
     // change and the locked scale is already initialized.
     nextSettings =
-      fitToAspect || projectedSizeChanged || scaleChanged
+      projectedSizeChanged || scaleChanged
         ? syncExportSettingsProjectedSize(
-            baseSettings,
+            figure.export,
             projectedSize,
             nextPixelsPerProjectedUnit,
           )
@@ -148,4 +168,45 @@ export function areExportProjectedSizesEqual(
     Math.abs(left.width - right.width) <= 1e-9 &&
     Math.abs(left.height - right.height) <= 1e-9
   );
+}
+
+function fitExportDimensionsToProjectedSize(
+  settings: ExportSettingsState,
+  projectedSize: ExportProjectedSize,
+): ExportSettingsState {
+  if (
+    !Number.isFinite(projectedSize.width) ||
+    !Number.isFinite(projectedSize.height) ||
+    projectedSize.width <= 0 ||
+    projectedSize.height <= 0
+  ) {
+    return settings;
+  }
+
+  const aspect = projectedSize.width / projectedSize.height;
+  const boxAspect = settings.width / settings.height;
+  let nextWidth = settings.width;
+  let nextHeight = settings.height;
+
+  if (boxAspect > aspect) {
+    nextWidth = Math.min(
+      EXPORT_DIMENSION_MAX,
+      Math.max(EXPORT_DIMENSION_MIN, Math.round(settings.height * aspect)),
+    );
+  } else {
+    nextHeight = Math.min(
+      EXPORT_DIMENSION_MAX,
+      Math.max(EXPORT_DIMENSION_MIN, Math.round(settings.width / aspect)),
+    );
+  }
+
+  if (nextWidth === settings.width && nextHeight === settings.height) {
+    return settings;
+  }
+
+  return {
+    ...settings,
+    height: nextHeight,
+    width: nextWidth,
+  };
 }

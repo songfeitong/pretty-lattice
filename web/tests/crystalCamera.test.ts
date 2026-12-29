@@ -3,10 +3,15 @@ import { Vector3 } from "three";
 
 import {
   applyCrystalCameraRoll,
+  cameraQuaternionsEquivalent,
   computeCrystalBasisVectors,
+  computeCrystalCameraPose,
   computeCrystalCameraVectors,
   createDefaultCrystalCameraState,
   normalizeCoefficients,
+  resolveDirectionalCrystalCameraState,
+  resolveStandardCrystalCameraState,
+  serializeCrystalCameraToDirectViewUp,
   stateFromViewVectors,
   stateWithDirectAxis,
 } from "../src/scene/crystalCamera";
@@ -351,6 +356,59 @@ describe("crystal camera math", () => {
       vectors.up.y,
       vectors.up.z,
     ]);
+  });
+
+  test("Bug #3: monoclinic and triclinic standard views preserve exact identity at roll 0 and full-precision view/up round-trip", () => {
+    const monoclinicCell: VectorTuple[] = [
+      [4, 0, 0],
+      [0, 3, 0],
+      [2, 0, 4],
+    ];
+    const triclinicCell: VectorTuple[] = [
+      [5, 0, 0],
+      [1.5, 4.5, 0],
+      [1, 1.2, 4],
+    ];
+
+    for (const cell of [monoclinicCell, triclinicCell]) {
+      const defaultState = createDefaultCrystalCameraState(cell);
+      const rolledZeroState = resolveStandardCrystalCameraState(cell, 0);
+      const defaultPose = computeCrystalCameraPose(cell, defaultState, 1);
+      const rolledZeroPose = computeCrystalCameraPose(cell, rolledZeroState, 1);
+
+      expect(
+        cameraQuaternionsEquivalent(
+          defaultPose.quaternion,
+          rolledZeroPose.quaternion,
+          1e-14,
+        ),
+      ).toBe(true);
+
+      const serialized = serializeCrystalCameraToDirectViewUp(
+        cell,
+        resolveStandardCrystalCameraState(cell, 37.25),
+      );
+      const replayed = resolveDirectionalCrystalCameraState(cell, {
+        basis: "direct",
+        direction: serialized.view,
+        up: serialized.up,
+      });
+      expect("state" in replayed).toBe(true);
+      if (!("state" in replayed)) throw new Error("expected valid state");
+      const expectedPose = computeCrystalCameraPose(
+        cell,
+        resolveStandardCrystalCameraState(cell, 37.25),
+        1,
+      );
+      const actualPose = computeCrystalCameraPose(cell, replayed.state, 1);
+      expect(
+        cameraQuaternionsEquivalent(
+          expectedPose.quaternion,
+          actualPose.quaternion,
+          1e-13,
+        ),
+      ).toBe(true);
+    }
   });
 });
 

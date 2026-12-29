@@ -66,15 +66,144 @@ const FALLBACK_DIRECT_AXES: Record<CrystalAxisLabel, VectorTuple> = {
 export function createDefaultCrystalCameraState(
   vectors: VectorTuple[] = [],
 ): CrystalCameraState {
-  const standardView = computeStandardViewVectors(vectors);
+  return resolveStandardCrystalCameraState(vectors, 0);
+}
 
-  return stateFromViewVectors(
+/**
+ * Resolves the standard Naumann crystallographic camera pose with an optional
+ * right-handed roll around the outward viewing vector toward the viewer.
+ * Rolling by 0 degrees is an exact identity transform on every lattice system.
+ */
+export function resolveStandardCrystalCameraState(
+  vectors: VectorTuple[],
+  rollDegrees = 0,
+): CrystalCameraState {
+  const standardView = computeStandardViewVectors(vectors);
+  const normalizedRoll = normalizeRollDegrees(rollDegrees);
+  const rolledUp =
+    normalizedRoll === 0
+      ? standardView.up
+      : standardView.up
+          .clone()
+          .applyAxisAngle(
+            standardView.outward,
+            degreesToRadians(normalizedRoll),
+          )
+          .normalize();
+
+  return stateFromViewVectorsExact(
     vectors,
     "outward",
     "upward",
-    standardView.up,
+    rolledUp,
     standardView.outward,
+    "direct",
   );
+}
+
+export type DirectionalCameraResolution =
+  | { state: CrystalCameraState }
+  | { error: "degenerate-direction" | "degenerate-up" };
+
+/**
+ * Resolves a crystallographic viewing direction (`direct` [u v w] or `reciprocal` (h k l))
+ * with optional direct-lattice `up` reference (projected perpendicular to outward) and
+ * right-handed `rollDegrees` around the outward viewing vector toward the viewer.
+ */
+export function resolveDirectionalCrystalCameraState(
+  vectors: VectorTuple[],
+  options: {
+    basis: CrystalCameraBasis;
+    direction: VectorTuple;
+    rollDegrees?: number;
+    up?: VectorTuple;
+  },
+): DirectionalCameraResolution {
+  const basis = computeCrystalBasisVectors(vectors);
+  const rawOutward = vectorFromBasisCoefficients(
+    options.direction,
+    options.basis === "reciprocal" ? basis.reciprocal : basis.direct,
+  );
+  if (rawOutward.length() < EPSILON) {
+    return { error: "degenerate-direction" };
+  }
+  const outward = rawOutward.normalize();
+
+  let baseUp: Vector3;
+  if (options.up !== undefined) {
+    const rawUp = vectorFromBasisCoefficients(options.up, basis.direct);
+    const rawUpLength = rawUp.length();
+    if (rawUpLength < EPSILON) {
+      return { error: "degenerate-up" };
+    }
+    const projectedUp = rawUp
+      .clone()
+      .sub(outward.clone().multiplyScalar(rawUp.dot(outward)));
+    const projectedLength = projectedUp.length();
+    if (projectedLength < EPSILON * rawUpLength || projectedLength < EPSILON) {
+      return { error: "degenerate-up" };
+    }
+    baseUp = projectedUp.normalize();
+  } else {
+    const anchorRight = cyclicSecondaryForPrimary(
+      basis,
+      outward,
+      options.basis,
+    );
+    const frame = completeScreenFrame("outward", outward, "right", anchorRight);
+    baseUp = frame.upward;
+  }
+
+  const normalizedRoll = normalizeRollDegrees(options.rollDegrees ?? 0);
+  const rolledUp =
+    normalizedRoll === 0
+      ? baseUp
+      : baseUp
+          .clone()
+          .applyAxisAngle(outward, degreesToRadians(normalizedRoll))
+          .normalize();
+
+  return {
+    state: stateFromViewVectorsExact(
+      vectors,
+      "outward",
+      "upward",
+      rolledUp,
+      outward,
+      options.basis,
+    ),
+  };
+}
+
+/**
+ * Serializes any CrystalCameraState to exact float64 direct-lattice `(view, up)`
+ * vectors so re-resolving reproduces the exact camera quaternion.
+ */
+export function serializeCrystalCameraToDirectViewUp(
+  vectors: VectorTuple[],
+  state: CrystalCameraState,
+): { up: VectorTuple; view: VectorTuple } {
+  const basis = computeCrystalBasisVectors(vectors);
+  const cameraVectors = computeCrystalCameraVectors(vectors, state);
+  return {
+    up: normalizeCoefficientsExact(
+      vectorToDirectCoefficients(cameraVectors.up, basis),
+    ),
+    view: normalizeCoefficientsExact(
+      vectorToDirectCoefficients(cameraVectors.outward, basis),
+    ),
+  };
+}
+
+/**
+ * Compares two unit quaternions accounting for double-cover sign equivalence (q === -q).
+ */
+export function cameraQuaternionsEquivalent(
+  left: Quaternion,
+  right: Quaternion,
+  tolerance = 1e-9,
+): boolean {
+  return Math.abs(left.dot(right)) >= 1 - tolerance;
 }
 
 export function defaultSecondaryDirectionForPrimary(
@@ -269,6 +398,45 @@ export function stateFromViewVectors(
   outward: Vector3,
   primaryBasis: CrystalCameraBasis = "direct",
 ): CrystalCameraState {
+  return buildStateFromViewVectors(
+    vectors,
+    primary,
+    secondary,
+    up,
+    outward,
+    primaryBasis,
+    normalizeCoefficients,
+  );
+}
+
+export function stateFromViewVectorsExact(
+  vectors: VectorTuple[],
+  primary: CrystalCameraPrimaryDirection,
+  secondary: CrystalCameraScreenDirection,
+  up: Vector3,
+  outward: Vector3,
+  primaryBasis: CrystalCameraBasis = "direct",
+): CrystalCameraState {
+  return buildStateFromViewVectors(
+    vectors,
+    primary,
+    secondary,
+    up,
+    outward,
+    primaryBasis,
+    normalizeCoefficientsExact,
+  );
+}
+
+function buildStateFromViewVectors(
+  vectors: VectorTuple[],
+  primary: CrystalCameraPrimaryDirection,
+  secondary: CrystalCameraScreenDirection,
+  up: Vector3,
+  outward: Vector3,
+  primaryBasis: CrystalCameraBasis,
+  normalizeVectorCoefficients: (coefficients: VectorTuple) => VectorTuple,
+): CrystalCameraState {
   const basis = computeCrystalBasisVectors(vectors);
   const safeSecondaryDirection = normalizeSecondaryDirection(
     primary,
@@ -298,12 +466,12 @@ export function stateFromViewVectors(
 
   if (primaryBasis === "reciprocal") {
     return {
-      direct: normalizeCoefficients(
+      direct: normalizeVectorCoefficients(
         vectorToDirectCoefficients(safeSecondary, basis),
       ),
       primary,
       primaryBasis: "reciprocal",
-      reciprocal: normalizeCoefficients(
+      reciprocal: normalizeVectorCoefficients(
         vectorToReciprocalCoefficients(safePrimary, basis),
       ),
       secondary: safeSecondaryDirection,
@@ -312,11 +480,11 @@ export function stateFromViewVectors(
   }
 
   return {
-    direct: normalizeCoefficients(
+    direct: normalizeVectorCoefficients(
       vectorToDirectCoefficients(safePrimary, basis),
     ),
     primary,
-    reciprocal: normalizeCoefficients(
+    reciprocal: normalizeVectorCoefficients(
       vectorToReciprocalCoefficients(safeSecondary, basis),
     ),
     secondary: safeSecondaryDirection,
@@ -351,6 +519,24 @@ export function normalizeCoefficients(coefficients: VectorTuple): VectorTuple {
   }
 
   return finite.map((value) => snapCoefficient(value / maxAbs)) as VectorTuple;
+}
+
+export function normalizeCoefficientsExact(
+  coefficients: VectorTuple,
+): VectorTuple {
+  const finite = coefficients.map((value) =>
+    Number.isFinite(value) ? value : 0,
+  ) as VectorTuple;
+  const maxAbs = Math.max(...finite.map((value) => Math.abs(value)));
+
+  if (maxAbs < EPSILON) {
+    return [0, 0, 0];
+  }
+
+  return finite.map((value) => {
+    const normalized = value / maxAbs;
+    return Math.abs(normalized) < 1e-15 ? 0 : normalized;
+  }) as VectorTuple;
 }
 
 export function parseVectorCoefficients(
