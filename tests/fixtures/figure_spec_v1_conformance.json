@@ -231,6 +231,59 @@
       "expectedPath": "/camera/up"
     },
     {
+      "name": "camera-collinear-view-and-up",
+      "spec": {
+        "version": 1,
+        "camera": {
+          "view": [2, 0, 0],
+          "up": [1, 0, 0]
+        }
+      },
+      "expectedPath": "/camera/up"
+    },
+    {
+      "name": "leading-whitespace-element-key",
+      "spec": {
+        "version": 1,
+        "atoms": {
+          "elements": {
+            " Ti": {
+              "opacity": 0.5
+            }
+          }
+        }
+      },
+      "expectedPath": "/atoms/elements/ Ti"
+    },
+    {
+      "name": "trailing-whitespace-site-key",
+      "spec": {
+        "version": 1,
+        "atoms": {
+          "sites": {
+            "abc ": {
+              "opacity": 0.5
+            }
+          }
+        }
+      },
+      "expectedPath": "/atoms/sites/abc "
+    },
+    {
+      "name": "trailing-whitespace-relation-key",
+      "spec": {
+        "version": 1,
+        "bonds": {
+          "relations": {
+            "rel ": {
+              "visible": false
+            }
+          }
+        }
+      },
+      "expectedPath": "/bonds/relations/rel "
+    },
+    {
       "name": "camera-zero-vector",
       "spec": {
         "version": 1,

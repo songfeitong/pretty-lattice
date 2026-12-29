@@ -12,7 +12,7 @@ import {
 import {
   cameraQuaternionsEquivalent,
   computeCrystalCameraPose,
-  normalizeRollDegrees,
+  normalizeRollDegreesExact,
   resolveDirectionalCrystalCameraState,
   resolveStandardCrystalCameraState,
   serializeCrystalCameraToDirectViewUp,
@@ -636,7 +636,12 @@ export function serializeFigureDocumentToSpec(
       fog: {
         affectUnitCell: figure.style.fogAffectsUnitCell,
         amount: cleanDecimal(figure.style.fogAmount / 100),
-        enabled: figure.style.fogEnabled,
+        // Omit default enabled: true on transparent background so replaying a
+        // --write-spec snapshot does not trigger the explicit-fog advisory warning.
+        ...(figure.export.background === "transparent" &&
+        figure.style.fogEnabled
+          ? {}
+          : { enabled: figure.style.fogEnabled }),
         start: cleanDecimal(figure.style.fogStart / 100),
       },
       lighting: {
@@ -959,7 +964,7 @@ function validateCamera(raw: unknown, path: string): FigureSpecCamera {
     }
   }
   if (obj.rollDegrees !== undefined) {
-    result.rollDegrees = normalizeRollDegrees(
+    result.rollDegrees = normalizeRollDegreesExact(
       expectFiniteNumber(obj.rollDegrees, joinJsonPointer(path, "rollDegrees")),
     );
   }
@@ -1030,24 +1035,24 @@ function validateAtoms(raw: unknown, path: string): FigureSpecAtoms {
   if (obj.elements !== undefined) {
     const elementsPath = joinJsonPointer(path, "elements");
     const elementsObj = expectPlainObject(obj.elements, elementsPath);
-    const parsedElements: Record<string, FigureSpecAtomOverride> = {};
+    const elementEntries: Array<[string, FigureSpecAtomOverride]> = [];
     for (const [key, rawOverride] of Object.entries(elementsObj)) {
       const entryPath = joinJsonPointer(elementsPath, key);
       assertNonEmptyTrimmedKey(key, entryPath, "element key");
-      parsedElements[key] = validateAtomOverride(rawOverride, entryPath);
+      elementEntries.push([key, validateAtomOverride(rawOverride, entryPath)]);
     }
-    result.elements = parsedElements;
+    result.elements = Object.fromEntries(elementEntries);
   }
   if (obj.sites !== undefined) {
     const sitesPath = joinJsonPointer(path, "sites");
     const sitesObj = expectPlainObject(obj.sites, sitesPath);
-    const parsedSites: Record<string, FigureSpecAtomOverride> = {};
+    const siteEntries: Array<[string, FigureSpecAtomOverride]> = [];
     for (const [key, rawOverride] of Object.entries(sitesObj)) {
       const entryPath = joinJsonPointer(sitesPath, key);
       assertNonEmptyTrimmedKey(key, entryPath, "site ID");
-      parsedSites[key] = validateAtomOverride(rawOverride, entryPath);
+      siteEntries.push([key, validateAtomOverride(rawOverride, entryPath)]);
     }
-    result.sites = parsedSites;
+    result.sites = Object.fromEntries(siteEntries);
   }
 
   return result;
@@ -1189,13 +1194,13 @@ function validateBonds(
   if (obj.relations !== undefined) {
     const relationsPath = joinJsonPointer(path, "relations");
     const relationsObj = expectPlainObject(obj.relations, relationsPath);
-    const parsedRelations: Record<string, FigureSpecBondOverride> = {};
+    const relationEntries: Array<[string, FigureSpecBondOverride]> = [];
     for (const [key, rawOverride] of Object.entries(relationsObj)) {
       const entryPath = joinJsonPointer(relationsPath, key);
       assertNonEmptyTrimmedKey(key, entryPath, "bond relation ID");
-      parsedRelations[key] = validateBondOverride(rawOverride, entryPath);
+      relationEntries.push([key, validateBondOverride(rawOverride, entryPath)]);
     }
-    result.relations = parsedRelations;
+    result.relations = Object.fromEntries(relationEntries);
   }
 
   return result;
@@ -1634,7 +1639,7 @@ function resolveCamera(
   cellVectors: VectorTuple[],
   input: FigureSpecCamera | undefined,
 ): { camera: CrystalCameraState; cameraHint: FigureSpecCameraHint } {
-  const rollDegrees = normalizeRollDegrees(input?.rollDegrees ?? 0);
+  const rollDegrees = normalizeRollDegreesExact(input?.rollDegrees ?? 0);
 
   let camera: CrystalCameraState;
   let canonicalCamera: FigureSpecCamera | undefined;
@@ -2084,7 +2089,7 @@ function cloneFigureSpecCamera(camera: FigureSpecCamera): FigureSpecCamera {
     ...(camera.plane ? { plane: [...camera.plane] as VectorTuple } : {}),
     ...(camera.up ? { up: [...camera.up] as VectorTuple } : {}),
     ...(camera.rollDegrees !== undefined
-      ? { rollDegrees: normalizeRollDegrees(camera.rollDegrees) }
+      ? { rollDegrees: normalizeRollDegreesExact(camera.rollDegrees) }
       : {}),
   };
 }
@@ -2439,12 +2444,31 @@ function expectNonZeroVectorTuple(value: unknown, path: string): VectorTuple {
 }
 
 function areVectorsCollinear(left: VectorTuple, right: VectorTuple): boolean {
-  const cx = left[1] * right[2] - left[2] * right[1];
-  const cy = left[2] * right[0] - left[0] * right[2];
-  const cz = left[0] * right[1] - left[1] * right[0];
+  const leftScale = Math.max(
+    Math.abs(left[0]),
+    Math.abs(left[1]),
+    Math.abs(left[2]),
+  );
+  const rightScale = Math.max(
+    Math.abs(right[0]),
+    Math.abs(right[1]),
+    Math.abs(right[2]),
+  );
+  if (leftScale === 0 || rightScale === 0) {
+    return true;
+  }
+  const l0 = left[0] / leftScale;
+  const l1 = left[1] / leftScale;
+  const l2 = left[2] / leftScale;
+  const r0 = right[0] / rightScale;
+  const r1 = right[1] / rightScale;
+  const r2 = right[2] / rightScale;
+  const cx = l1 * r2 - l2 * r1;
+  const cy = l2 * r0 - l0 * r2;
+  const cz = l0 * r1 - l1 * r0;
   const crossNorm = Math.hypot(cx, cy, cz);
-  const leftNorm = Math.hypot(left[0], left[1], left[2]);
-  const rightNorm = Math.hypot(right[0], right[1], right[2]);
+  const leftNorm = Math.hypot(l0, l1, l2);
+  const rightNorm = Math.hypot(r0, r1, r2);
   return crossNorm < ZERO_VECTOR_EPSILON * leftNorm * rightNorm;
 }
 

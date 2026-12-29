@@ -24,6 +24,7 @@ import {
   type BondCutoffRange,
   type SceneSpec,
 } from "../../api/scene";
+import { prepareFigureExport } from "../../export/prepareFigureExport";
 import {
   CUSTOM_BONDING_MODE,
   type BondingMode,
@@ -33,9 +34,11 @@ import {
 } from "../../model";
 import { resolveFigureSpec } from "../../model/figureSpecResolver";
 import {
-  LARGE_STRUCTURE_ATOM_COUNT,
   MAX_STRUCTURE_UPLOAD_BYTES,
+  MEDIUM_STRUCTURE_ATOM_COUNT,
 } from "../../model/structureLimits";
+import { createCameraPoseSnapshot } from "../../scene/cameraPose";
+import { computeCrystalCameraPose } from "../../scene/crystalCamera";
 import type { PreviewStatus } from "../previewState";
 import { LatestRequestRunner } from "./latestRequest";
 import {
@@ -243,14 +246,41 @@ export function useStructurePreview({
         const { file, nextScene, resolved, uploadOptions } = outcome.value;
         const defaultBondAlgorithm =
           uploadOptions.bondAlgorithm !== undefined
-            ? nextScene.summary.atomCount >= LARGE_STRUCTURE_ATOM_COUNT
+            ? nextScene.summary.atomCount >= MEDIUM_STRUCTURE_ATOM_COUNT
               ? LARGE_STRUCTURE_BOND_ALGORITHM
               : DEFAULT_BOND_ALGORITHM
             : defaultBondAlgorithmForScene(nextScene);
 
+        let initialFigure = resolved.figure;
+        if (resolved.exportSizing === "fit") {
+          const pose = computeCrystalCameraPose(
+            nextScene.cell.vectors,
+            resolved.figure.camera,
+            1,
+          );
+          const prepared = prepareFigureExport({
+            cameraPose: createCameraPoseSnapshot(pose.quaternion),
+            fileName: file.name,
+            figure: resolved.figure,
+            fitToAspect: true,
+            projection: {
+              pixelsPerProjectedUnit: null,
+              projectedSize: null,
+            },
+            scene: nextScene,
+          });
+          initialFigure = {
+            ...resolved.figure,
+            export: {
+              ...prepared.settings,
+              aspectRatioLocked: false,
+            },
+          };
+        }
+
         setSession({
-          bondingMode: resolved.figure.bonding.mode,
-          customBondingProfile: resolved.figure.bonding.customProfile,
+          bondingMode: initialFigure.bonding.mode,
+          customBondingProfile: initialFigure.bonding.customProfile,
           defaultBondAlgorithm,
           file,
           fileName: file.name,
@@ -264,7 +294,7 @@ export function useStructurePreview({
           onResetForNewScene: handleReset,
         } = launchCallbacksRef.current;
         if (handleLaunched) {
-          handleLaunched(nextScene, resolved.figure);
+          handleLaunched(nextScene, initialFigure);
         } else {
           handleReset(nextScene);
         }

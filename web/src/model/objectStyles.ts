@@ -579,9 +579,7 @@ export function clampAtomOpacity(value: number): number {
     return MAX_ATOM_OPACITY;
   }
 
-  return Math.round(
-    Math.min(MAX_ATOM_OPACITY, Math.max(MIN_ATOM_OPACITY, value)),
-  );
+  return Math.min(MAX_ATOM_OPACITY, Math.max(MIN_ATOM_OPACITY, value));
 }
 
 export function atomObjectStyleKey(atom: AtomSpec): string {

@@ -85,7 +85,7 @@ Vector = Annotated[
     ),
     AfterValidator(_nonzero),
 ]
-NonEmptyKey = Annotated[str, Field(pattern=r"\S")]
+NonEmptyKey = Annotated[str, Field(pattern=r"^\S(?:.*\S)?$")]
 ElementPair = Annotated[str, Field(pattern=_PAIR)]
 HexColor = Annotated[str, Field(pattern=_HEX_COLOR)]
 
@@ -171,8 +171,23 @@ class FigureCameraSpec(_StrictFigureModel):
     @field_validator("up")
     @classmethod
     def _require_orientation(cls, value: Vector, info: ValidationInfo) -> Vector:
-        if not (info.data.get("view") or info.data.get("plane")):
+        view = info.data.get("view")
+        plane = info.data.get("plane")
+        if not (view or plane):
             raise ValueError("Camera up requires view or plane.")
+        if view is not None:
+            v_scale = max(abs(x) for x in view)
+            u_scale = max(abs(x) for x in value)
+            vx, vy, vz = (x / v_scale for x in view)
+            ux, uy, uz = (x / u_scale for x in value)
+            cx = vy * uz - vz * uy
+            cy = vz * ux - vx * uz
+            cz = vx * uy - vy * ux
+            cross_norm = math.sqrt(cx * cx + cy * cy + cz * cz)
+            v_norm = math.sqrt(vx * vx + vy * vy + vz * vz)
+            u_norm = math.sqrt(ux * ux + uy * uy + uz * uz)
+            if cross_norm < 1e-10 * v_norm * u_norm:
+                raise ValueError("Camera up must not be collinear with view.")
         return value
 
     @field_validator("rollDegrees")

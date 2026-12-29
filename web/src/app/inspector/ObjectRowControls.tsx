@@ -55,7 +55,7 @@ export function ObjectOpacityCell({
   return (
     <CompactNumberCell
       ariaLabel={ariaLabel}
-      clampValue={clampAtomOpacity}
+      clampValue={clampRoundedOpacity}
       className="w-9 justify-self-center px-1.5"
       formatValue={formatOpacityValue}
       inputMode="numeric"
@@ -100,6 +100,10 @@ function formatRadiusValue(value: number): string {
   return value.toFixed(2);
 }
 
+function clampRoundedOpacity(value: number): number {
+  return Math.round(clampAtomOpacity(value));
+}
+
 function formatOpacityValue(value: number): string {
-  return String(Math.round(clampAtomOpacity(value)));
+  return String(clampRoundedOpacity(value));
 }

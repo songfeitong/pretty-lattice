@@ -13,7 +13,7 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
    ```bash
    prl inspect structure.cif --json
    ```
-   Read `structure` (formula, elements, sizeTier), `lattice`, `symmetry`, `connectivity.bondFamilies`, `polyhedra`, `views.suggestions`, `source.sha256`, and `capabilities` (available presets & color schemes).
+   Read `structure` (formula, elementCounts, sizeTier), `lattice`, `symmetry`, `connectivity.bondFamilies`, `polyhedra`, `views.suggestions`, `source.sha256`, and `capabilities` (available presets & color schemes).
    - For large structures (`>= 1024` atoms, `connectivity.status == "deferred"`), pass `--connectivity` if you need bond families or polyhedra.
    - To target specific atoms or bonds, pass `--sites` and/or `--bonds`.
 
@@ -51,11 +51,13 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 
 ## Key CLI Reference
 
-- **Camera views** (mutually exclusive):
-  - `--standard` (default): Naumann/VESTA-style standard crystallographic view (clears any inherited `view`/`plane`/`up`).
-  - `--view u,v,w`: look along direct lattice vector `[u v w]` (outward toward viewer).
-  - `--plane h,k,l`: look normal to crystallographic plane `(h k l)` (uses reciprocal lattice — critical for monoclinic/triclinic cells).
-  - `--roll DEG`: in-plane rotation in degrees (`camera.rollDegrees`).
+- **Camera orientation**:
+  - Viewing direction (mutually exclusive):
+    - `--standard` (default): Naumann/VESTA-style standard crystallographic view (clears any inherited `view`/`plane`/`up`).
+    - `--view u,v,w`: look along direct lattice vector `[u v w]` (outward toward viewer).
+    - `--plane h,k,l`: look normal to crystallographic plane `(h k l)` (uses reciprocal lattice — critical for monoclinic/triclinic cells).
+  - In-plane rotation (combinable with any direction above):
+    - `--roll DEG`: right-handed rotation in degrees (`camera.rollDegrees`).
 - **Materials, schemes & bonding**:
   - `--material`: `modern-matte` (default), `classic-matte`, `glossy`, `metallic`, `2-5d`, `2d`.
   - `--color-scheme`: `vesta-soft` (default), `vesta`, `jmol-soft`, `jmol`.
@@ -65,7 +67,7 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
   - Multi-component outputs (`--legend`, `--axes`) default to `--combined` (`export.composition: "combined"`). For separate files, pass `--no-combined -o panels.zip` (optional `--format pdf|png|jpg`).
   - JPG defaults to `white` background; `--bg transparent` with JPG is rejected.
   - `--width` / `--height`: `64..6000` px (`export.widthPx` / `export.heightPx`); `--supersampling`: `1 | 2 | 4`; `--mesh-quality`: `low | medium | high | xhigh`; `--fit / --no-fit`: `export.sizing` (`"fit"` vs `"fixed"`).
-  - `--write-spec PATH`: saves a reproducible canonical `FigureSpec v1` snapshot (including `source.sha256` and realized `sizing: "fixed"` dimensions) for byte-identical re-renders and GUI handoff.
+  - `--write-spec PATH`: saves a reproducible canonical `FigureSpec v1` snapshot (including `source.sha256` and realized `sizing: "fixed"` dimensions) for pixel-identical raster re-renders in the same rendering environment and GUI handoff.
   - `--strict`: fail instead of warning if a spec references missing elements/sites/bonds or a different `source.sha256`.
   - `--backend auto|gpu|software`: defaults to `auto` (GPU with automatic SwiftShader fallback).
   - **Warm worker & batch mode**: `prl render` automatically starts and reuses an idle-timeout local render worker (exits after 5 minutes idle), dropping repeat/iterated renders from ~2.3s to **~0.25–0.4s** with byte-identical output. Use `--no-daemon` for isolated one-shot CI runs, `prl worker status|stop` to inspect or stop the worker, or `prl render --batch manifest.json --json` to render a multi-figure manifest in one browser session.

@@ -31,7 +31,7 @@ after changing frontend code. Packaged releases already include it.
 
 ```bash
 (cd web && bun install && bun run build)
-uv run prl render tests/fixtures/structures/SrTiO3.cif --view 1,1,0 --preset glossy \
+uv run prl render tests/fixtures/structures/SrTiO3.cif --view 1,1,0 --material glossy \
   --polyhedra --legend --axes --combined --write-spec fig.json --json -o fig.png
 uv run prl tests/fixtures/structures/SrTiO3.cif --spec fig.json
 ```

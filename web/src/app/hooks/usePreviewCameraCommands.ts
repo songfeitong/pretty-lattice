@@ -25,7 +25,7 @@ import {
   computeCrystalCameraPose,
   createDefaultCrystalCameraState,
   secondaryDirectionForPrimaryChange,
-  stateFromViewVectors,
+  stateFromViewVectorsExact,
   stateWithDirectAxis,
   stateWithPrimaryDirection,
   vectorsFromCameraQuaternion,
@@ -117,7 +117,7 @@ export function usePreviewCameraCommands({
       ...current,
       figure: {
         ...current.figure,
-        camera: stateFromViewVectors(
+        camera: stateFromViewVectorsExact(
           cellVectors,
           current.figure.camera.primary,
           current.figure.camera.secondary,

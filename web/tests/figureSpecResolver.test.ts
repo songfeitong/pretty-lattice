@@ -1208,4 +1208,80 @@ describe("Clean FigureSpec v1 (parseFigureSpec & resolveFigureSpec)", () => {
       );
     }
   });
+
+  test("preserves float opacity, tiny rotations, extreme camera scales, __proto__ keys, and silent transparent replay", () => {
+    const scene = createTestScene();
+
+    // B4: fractional opacity values never quantize to 0 or lose precision
+    const fractional = resolveFigureSpec(scene, {
+      atoms: {
+        elements: { Ti: { opacity: 0.333 } },
+        opacity: 0.004,
+      },
+      bonds: { opacity: 0.145 },
+      unitCell: { opacity: 0.999 },
+      version: 1,
+    });
+    expect(fractional.figure.display.opacity.atoms).toBeCloseTo(0.4, 8);
+    expect(fractional.figure.display.opacity.bonds).toBeCloseTo(14.5, 8);
+    expect(fractional.figure.display.opacity.unitCell).toBeCloseTo(99.9, 8);
+    expect(
+      fractional.figure.style.objectStyles.elementOverrides.Ti?.opacity,
+    ).toBeCloseTo(33.3, 8);
+    expect(fractional.resolvedSpec.atoms?.opacity).toBeCloseTo(0.004, 8);
+    expect(fractional.resolvedSpec.atoms?.elements?.Ti?.opacity).toBeCloseTo(
+      0.333,
+      8,
+    );
+    expect(fractional.resolvedSpec.bonds?.opacity).toBeCloseTo(0.145, 8);
+    expect(fractional.resolvedSpec.unitCell?.opacity).toBeCloseTo(0.999, 8);
+
+    // Transparent --write-spec replay emits zero spurious fog warnings
+    const replayedTransparent = resolveFigureSpec(
+      scene,
+      fractional.resolvedSpec,
+    );
+    expect(replayedTransparent.warnings).toEqual([]);
+
+    // Small camera rotation (0.005 deg) is NOT swallowed by cameraHint
+    const baseCam = resolveFigureSpec(scene, {
+      camera: { view: [1, 1, 0] },
+      version: 1,
+    });
+    const nudgedCam = resolveFigureSpec(scene, {
+      camera: { rollDegrees: 0.005, view: [1, 1, 0] },
+      version: 1,
+    });
+    const serializedNudged = serializeFigureDocumentToSpec(nudgedCam.figure, {
+      cameraHint: baseCam.cameraHint,
+      scene,
+    });
+    expect(serializedNudged.camera?.up).toBeDefined();
+
+    // Scale-stable extreme camera vectors (1e-10 and 1e200) and exact rollDegrees
+    const tinyPlane = resolveFigureSpec(scene, {
+      camera: { plane: [1e-10, 0, 0], rollDegrees: 1e-7 },
+      version: 1,
+    });
+    expect(tinyPlane.resolvedSpec.camera?.rollDegrees).toBeCloseTo(1e-7, 12);
+    const hugeView = resolveFigureSpec(scene, {
+      camera: { view: [1e200, 0, 0] },
+      version: 1,
+    });
+    const hugePose = computeCrystalCameraPose(
+      scene.cell.vectors,
+      hugeView.figure.camera,
+      1,
+    );
+    expect(hugePose.outward[0]).toBeCloseTo(1, 10);
+
+    // __proto__ site key is preserved as own property and caught in strict mode
+    const protoPayload = JSON.parse(
+      '{"version":1,"atoms":{"sites":{"__proto__":{"opacity":0.5}}}}',
+    );
+    expectResolutionError(
+      () => resolveFigureSpec(scene, protoPayload, { strict: true }),
+      { code: "unknown-atom-site", path: "/atoms/sites/__proto__" },
+    );
+  });
 });

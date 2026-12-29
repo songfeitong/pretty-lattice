@@ -41,7 +41,7 @@ import {
 export function AppearanceSettingsSection({
   distinguishSimilarColors,
   fogAffectsUnitCell,
-  isCustomColorScheme,
+  isCustomColorScheme: _isCustomColorScheme,
   lightStrength,
   onDistinguishSimilarColorsChange,
   onFogAffectsUnitCellChange,
@@ -160,8 +160,7 @@ export function AppearanceSettingsSection({
       </InspectorSelectRow>
 
       <InspectorSwitchRow
-        checked={isCustomColorScheme ? false : distinguishSimilarColors}
-        disabled={isCustomColorScheme}
+        checked={distinguishSimilarColors}
         label={t("settings.distinguishSimilarColors")}
         onCheckedChange={onDistinguishSimilarColorsChange}
       />

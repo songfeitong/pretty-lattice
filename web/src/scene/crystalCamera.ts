@@ -79,7 +79,7 @@ export function resolveStandardCrystalCameraState(
   rollDegrees = 0,
 ): CrystalCameraState {
   const standardView = computeStandardViewVectors(vectors);
-  const normalizedRoll = normalizeRollDegrees(rollDegrees);
+  const normalizedRoll = normalizeRollDegreesExact(rollDegrees);
   const rolledUp =
     normalizedRoll === 0
       ? standardView.up
@@ -154,7 +154,7 @@ export function resolveDirectionalCrystalCameraState(
     baseUp = frame.upward;
   }
 
-  const normalizedRoll = normalizeRollDegrees(options.rollDegrees ?? 0);
+  const normalizedRoll = normalizeRollDegreesExact(options.rollDegrees ?? 0);
   const rolledUp =
     normalizedRoll === 0
       ? baseUp
@@ -197,13 +197,15 @@ export function serializeCrystalCameraToDirectViewUp(
 
 /**
  * Compares two unit quaternions accounting for double-cover sign equivalence (q === -q).
+ * Default tolerance is 1e-7 rad (~5.7e-6 deg) so real sub-0.01 deg rotations are never dropped.
  */
 export function cameraQuaternionsEquivalent(
   left: Quaternion,
   right: Quaternion,
-  tolerance = 1e-9,
+  maxAngleRadians = 1e-7,
 ): boolean {
-  return Math.abs(left.dot(right)) >= 1 - tolerance;
+  const absDot = Math.min(1, Math.abs(left.dot(right)));
+  return 2 * Math.acos(absDot) <= maxAngleRadians;
 }
 
 export function defaultSecondaryDirectionForPrimary(
@@ -554,6 +556,27 @@ export function parseVectorCoefficients(
   return parsed as VectorTuple;
 }
 
+/**
+ * Normalizes degrees into [-180, 180) matching Python's math.remainder(value, 360)
+ * without snapping small non-zero protocol angles to 0.
+ */
+export function normalizeRollDegreesExact(rollDegrees: number): number {
+  if (!Number.isFinite(rollDegrees)) {
+    return 0;
+  }
+
+  let normalized = rollDegrees % 360;
+  if (normalized > 180) {
+    normalized -= 360;
+  } else if (normalized <= -180) {
+    normalized += 360;
+  }
+  if (normalized === 180) {
+    normalized = -180;
+  }
+  return Object.is(normalized, -0) ? 0 : normalized;
+}
+
 export function normalizeRollDegrees(rollDegrees: number): number {
   if (!Number.isFinite(rollDegrees)) {
     return 0;
@@ -772,11 +795,22 @@ function vectorFromBasisCoefficients(
   coefficients: VectorTuple,
   basisVectors: [Vector3, Vector3, Vector3],
 ): Vector3 {
+  const maxAbs = Math.max(
+    Math.abs(coefficients[0]),
+    Math.abs(coefficients[1]),
+    Math.abs(coefficients[2]),
+  );
+  if (!Number.isFinite(maxAbs) || maxAbs === 0) {
+    return new Vector3(0, 0, 0);
+  }
+  const c0 = coefficients[0] / maxAbs;
+  const c1 = coefficients[1] / maxAbs;
+  const c2 = coefficients[2] / maxAbs;
   return basisVectors[0]
     .clone()
-    .multiplyScalar(coefficients[0])
-    .add(basisVectors[1].clone().multiplyScalar(coefficients[1]))
-    .add(basisVectors[2].clone().multiplyScalar(coefficients[2]));
+    .multiplyScalar(c0)
+    .add(basisVectors[1].clone().multiplyScalar(c1))
+    .add(basisVectors[2].clone().multiplyScalar(c2));
 }
 
 function projectPerpendicular(

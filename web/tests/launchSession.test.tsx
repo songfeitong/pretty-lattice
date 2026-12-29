@@ -476,4 +476,89 @@ describe("GUI launch session (#launch=<token>)", () => {
       fetchSpy.mockRestore();
     }
   });
+
+  test("applies export.sizing: 'fit' during GUI launch initialization while keeping aspectRatioLocked false", async () => {
+    window.history.replaceState(null, "", "/#launch=fit-launch-token");
+
+    const rectangularScene = createTestScene();
+    rectangularScene.cell.vectors = [
+      [12, 0, 0],
+      [0, 4, 0],
+      [0, 0, 4],
+    ];
+    rectangularScene.atoms[1] = {
+      ...rectangularScene.atoms[1]!,
+      position: [11, 2, 2],
+    };
+
+    const launchPayload: LaunchSessionPayload = {
+      fileName: "Rect.cif",
+      sourceSha256: SHA_TIO2,
+      spec: {
+        camera: { view: [0, 0, 1] },
+        export: {
+          heightPx: 2000,
+          sizing: "fit",
+          widthPx: 2001,
+        },
+        version: 1,
+      },
+    };
+
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://127.0.0.1:5173");
+        if (url.pathname === "/api/launch-session") {
+          return new Response(JSON.stringify(launchPayload), {
+            headers: { "content-type": "application/json" },
+            status: 200,
+          });
+        }
+        if (url.pathname === "/api/launch-session/file") {
+          return new Response("data_Rect\n", {
+            headers: { "content-type": "text/plain" },
+            status: 200,
+          });
+        }
+        if (url.pathname === "/api/structure-preview") {
+          return new Response(JSON.stringify(rectangularScene), {
+            headers: { "content-type": "application/json" },
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${url.toString()}`);
+      }) as typeof fetch,
+    );
+
+    try {
+      const store = createFigureWorkspaceStore();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <FigureWorkspaceProvider store={store}>{children}</FigureWorkspaceProvider>
+      );
+      const { result } = renderHook(
+        () =>
+          useStructurePreview({
+            onBondAlgorithmSceneLoaded: () => {},
+            onLaunchedSceneLoaded: (nextScene, figure) => {
+              store.initializeForLaunchedScene(nextScene, figure);
+            },
+            onPreviewCleared: () => {},
+            onResetAll: () => {},
+            onResetForNewScene: () => {},
+          }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.previewStatus).toBe("ready");
+      });
+
+      const exportState = store.getState().figure.export;
+      expect(exportState.aspectRatioLocked).toBe(false);
+      expect(exportState.width).toBe(2001);
+      expect(exportState.height).toBeLessThan(1500);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
