@@ -11,8 +11,6 @@ import { isVisible, type DocumentMesh, type RenderDocument, type Vec3 } from "./
 
 export interface SolidBatch {
   target: StructureMaterialTarget;
-  transparent: boolean;
-  depthWrite: boolean;
   mesh: BatchedMesh;
 }
 
@@ -104,13 +102,13 @@ export function* tubeParts({ document: doc, origin }: PreparedRenderDocument): G
   }
 }
 
-export type SolidRun =
+export type SolidGroup =
   | { kind: "sphere"; items: RenderDocument["spheres"] }
   | { kind: "cylinder" | "arrow"; items: Tube[] }
   | { kind: "mesh"; items: DocumentMesh[] };
 
 export function buildSolidBatch(
-  run: SolidRun, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
+  group: SolidGroup, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
 ): SolidBatch {
   const detail = EXPORT_SCENE_MESH_DETAIL_PRESETS[doc.export.meshQuality];
   const segments = detail.bondRadialSegments;
@@ -118,16 +116,16 @@ export function buildSolidBatch(
   const color = new Color();
 
   function batch(mesh: BatchedMesh, target: StructureMaterialTarget) {
-    // Keep the global depth order instead of sorting again by bounding spheres.
+    // Peeling selects the nearest fragment independently of instance order.
     mesh.sortObjects = !transparent;
-    return { mesh, target, transparent, depthWrite: !transparent };
+    return { mesh, target };
   }
-  if (run.kind === "mesh") return batch(surfaceBatch(run.items, origin), "polyhedron");
-  if (run.kind === "sphere") {
-    const mesh = allocateBatch(run.items.length, [
+  if (group.kind === "mesh") return batch(surfaceBatch(group.items, origin), "polyhedron");
+  if (group.kind === "sphere") {
+    const mesh = allocateBatch(group.items.length, [
       new SphereGeometry(1, detail.sphereWidthSegments, detail.sphereHeightSegments),
     ]);
-    for (const sphere of run.items) {
+    for (const sphere of group.items) {
       const id = mesh.addInstance(0);
       const { radius } = sphere;
       matrix.makeScale(radius, radius, radius).setPosition(...localPoint(sphere.center, origin));
@@ -137,7 +135,7 @@ export function buildSolidBatch(
     return batch(mesh, "atom");
   }
 
-  const mesh = allocateBatch(run.items.length, [
+  const mesh = allocateBatch(group.items.length, [
     new CylinderGeometry(1, 1, 1, segments),
     halfCylinder(segments, "bottom"),
     halfCylinder(segments, "top"),
@@ -148,7 +146,7 @@ export function buildSolidBatch(
   const scale = new Vector3();
   const center = new Vector3();
   const delta = new Vector3();
-  for (const { shape, start, end, radius, color: hex, opacity } of run.items) {
+  for (const { shape, start, end, radius, color: hex, opacity } of group.items) {
     const id = mesh.addInstance(shape);
     center.set(...start);
     delta.set(...end).sub(center);

@@ -1,4 +1,4 @@
-import { Color, InstancedBufferAttribute } from "three";
+import { Color, InstancedBufferAttribute, NoBlending } from "three";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
@@ -60,8 +60,8 @@ export function buildLineBatch(segments: Segment[], supersampling: number) {
     linewidth: style.widthPx * supersampling,
     worldUnits: false,
     depthTest: true,
-    depthWrite: style.opacity >= 1,
-    transparent: style.opacity < 1,
+    depthWrite: true,
+    blending: NoBlending,
     fog: true,
     dashed: !!style.dash,
     ...(style.dash && { dashScale: 1, dashSize: style.dash.length, gapSize: style.dash.gap }),
@@ -72,7 +72,7 @@ export function buildLineBatch(segments: Segment[], supersampling: number) {
     material.vertexShader = "attribute float instanceOpacity; varying float vOpacity;\n" +
       material.vertexShader.replace("void main() {", "void main() { vOpacity = instanceOpacity;");
     material.fragmentShader = "varying float vOpacity;\n" +
-      material.fragmentShader.replace("float alpha = opacity;", "float alpha = opacity * vOpacity;");
+      material.fragmentShader.replace("float alpha = opacity;", "float alpha = opacity * vOpacity; if (alpha <= 0.0001) discard;");
   }
   return new LineSegments2(geometry, material);
 }

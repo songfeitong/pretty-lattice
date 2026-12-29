@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { decodePDFRawStream, PDFDocument, PDFRawStream } from "pdf-lib";
+import { NoBlending } from "three";
+import { PEEL_LAYERS } from "../src/renderDocument/depthPeeling";
 import { executeRenderJob } from "../src/render/executeRenderJob";
 import { fixture } from "./renderDocumentFixture";
 
@@ -23,17 +25,26 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(result.stages).toEqual(["resolve", "prepare", "render"]);
   expect(result.creates).toBe(1);
   expect(result.resets).toBe(5);
-  expect(result.frames[0]).toEqual(result.frames[2]);
+  const peeled = ["depth", ...Array(PEEL_LAYERS).fill(["depth", "accumulate"]).flat(), "canvas"];
+  expect(result.draws3d).toEqual(["canvas", ...peeled, "canvas", ...peeled, "canvas"]);
+  expect(result.targets).toBe(8);
+  expect(result.disposed).toBe(result.targets);
+  expect(result.frames[0]).toEqual(result.frames[PEEL_LAYERS + 2]);
   expect(result.frames[0].background).toBeNull();
   expect(result.frames[1].background).toBe(0x123abc);
   expect(result.frames[1].fog).toBe("123abc");
   expect(result.frames[1].children).toContain("LineSegments2");
-  expect(result.frames[1].passes).toEqual(expect.arrayContaining([
-    expect.objectContaining({ order: 0, depthTest: true, depthWrite: true, transparent: false }),
-    expect.objectContaining({ order: 1, depthTest: true, depthWrite: false, transparent: true }),
-    expect.objectContaining({ order: 2, depthTest: true, depthWrite: false, transparent: true, forceSinglePass: true }),
-  ]));
-  expect(result.frames[4].fog).toBeNull();
+  for (const pass of result.frames[1].passes) {
+    expect(pass).toMatchObject({ depthTest: true, depthWrite: true, transparent: false });
+  }
+  for (const frame of result.frames.slice(2, PEEL_LAYERS + 2)) {
+    expect(frame.background).toBeNull();
+    expect(frame.fog).toBe("123abc");
+    expect(frame.passes).toEqual(Array(2).fill({
+      depthTest: true, depthWrite: true, transparent: false, blending: NoBlending,
+    }));
+  }
+  expect(result.frames.at(-1).fog).toBeNull();
   expect(result.png).toMatchObject({
     kind: "document", width: 301, height: 201, mimeType: "image/png",
     webglRenderer: "R3F test renderer", projection: { pixelConvention: "canvas-edge" },

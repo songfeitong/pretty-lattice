@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo } from "react";
-import { Color, DoubleSide, Fog, type Material } from "three";
+import { useFrame } from "@react-three/fiber";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { Color, DoubleSide, Fog, type Group } from "three";
 
 import {
   batchedInstanceRgbaProgramCacheKey,
@@ -9,20 +10,40 @@ import { renderOffscreenSceneCanvas } from "../scene/exportRenderer";
 import { MaterialPresetLights } from "../scene/MaterialPresetLights";
 import { resolveStructureMaterialFamiliesForStyle } from "../scene/materialPresetResolver";
 import { StructureMaterial } from "../scene/StructureMaterial";
+import { createDepthPeeling } from "./depthPeeling";
 import { configureDocumentCamera, type PreparedRenderDocument } from "./projection";
 import { buildSceneBatches } from "./sceneBatches";
-
-function preserveShellOrder(material: Material | null) {
-  // Three otherwise draws every back face in the batch before any front face.
-  if (material) material.forceSinglePass = true;
-}
 
 export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocument }) {
   const { document: doc } = prepared;
   const families = resolveStructureMaterialFamiliesForStyle({ materialPreset: doc.material });
-  const { solids, lines, dispose } = useMemo(() => buildSceneBatches(prepared), [prepared]);
+  const { opaque, transparent, dispose } = useMemo(() => buildSceneBatches(prepared), [prepared]);
+  const solid = useRef<Group>(null);
+  const translucent = useRef<Group>(null);
+  const peeling = useMemo(() => {
+    if (!transparent.solids.length && !transparent.lines.length) return null;
+    const k = doc.export.supersampling;
+    return createDepthPeeling(doc.frame.widthPx * k, doc.frame.heightPx * k);
+  }, [doc, transparent]);
+
   // R3F never disposes externally constructed primitive objects.
-  useLayoutEffect(() => dispose, [dispose]);
+  useLayoutEffect(() => {
+    if (peeling) {
+      for (const pass of [opaque, transparent]) {
+        for (const { mesh } of pass.solids) peeling.prepare(mesh.material, pass === transparent);
+        for (const line of pass.lines) peeling.prepare(line.material, pass === transparent);
+      }
+    }
+    return () => {
+      peeling?.dispose();
+      dispose();
+    };
+  }, [opaque, transparent, peeling, dispose]);
+
+  // Positive priority takes over R3F's draw after the camera lights update.
+  useFrame(({ gl, scene, camera }) => {
+    peeling?.render(gl, scene, camera, solid.current!, translucent.current!);
+  }, peeling ? 1 : 0);
 
   return (
     <>
@@ -30,29 +51,34 @@ export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocu
         lighting={families.atom.lighting}
         intensityScale={doc.lighting.intensityScale}
       />
-      {solids.map(({ mesh, transparent, depthWrite, target }) => {
-        const shell = target === "polyhedron";
-        return (
-          <primitive key={mesh.uuid} object={mesh}>
-            <StructureMaterial
-              materialFamily={families[target]}
-              materialRef={shell && transparent ? preserveShellOrder : undefined}
-              color="#ffffff"
-              depthWrite={depthWrite}
-              opacity={1}
-              toneMapped={doc.material !== "2d"}
-              transparent={transparent}
-              side={shell ? DoubleSide : undefined}
-              polygonOffset={shell}
-              polygonOffsetFactor={3}
-              polygonOffsetUnits={1}
-              onBeforeCompile={enableBatchedInstanceRgba}
-              customProgramCacheKey={batchedInstanceRgbaProgramCacheKey}
-            />
-          </primitive>
-        );
-      })}
-      {lines.map(line => <primitive key={line.uuid} object={line} />)}
+      {[opaque, transparent].map((pass, i) => (
+        <group key={i} ref={pass === opaque ? solid : translucent}>
+          {pass.solids.map(({ mesh, target }) => {
+            const shell = target === "polyhedron";
+            // A slope-scaled offset can move a tilted face several pixels past a nearby sphere.
+            // In depth peels, separate coplanar edges by just more than the depth tolerance.
+            return (
+              <primitive key={mesh.uuid} object={mesh}>
+                <StructureMaterial
+                  materialFamily={families[target]}
+                  color="#ffffff"
+                  depthWrite
+                  opacity={1}
+                  toneMapped={doc.material !== "2d"}
+                  transparent={false}
+                  side={shell ? DoubleSide : undefined}
+                  polygonOffset={shell}
+                  polygonOffsetFactor={peeling ? 0 : 3}
+                  polygonOffsetUnits={peeling ? 4 : 1}
+                  onBeforeCompile={enableBatchedInstanceRgba}
+                  customProgramCacheKey={batchedInstanceRgbaProgramCacheKey}
+                />
+              </primitive>
+            );
+          })}
+          {pass.lines.map(line => <primitive key={line.uuid} object={line} />)}
+        </group>
+      ))}
     </>
   );
 }

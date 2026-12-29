@@ -1,6 +1,6 @@
 // Run outside the GUI test process, where other suites mock @react-three/fiber.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import type { Material, OrthographicCamera, Scene, WebGLRenderer } from "three";
+import { Color, type Material, type OrthographicCamera, type Scene, type WebGLRenderer, type WebGLRenderTarget } from "three";
 
 import type { SceneSpec } from "../src/api/scene";
 import { executeRenderJob, type RenderJobPayload } from "../src/render/executeRenderJob";
@@ -34,21 +34,39 @@ Object.defineProperty(document, "fonts", { value: { add() { fontEvents.push("add
 let creates = 0;
 let resets = 0;
 const frames: unknown[] = [];
+const draws3d: string[] = [];
+let target: WebGLRenderTarget | null = null;
+const targets = new Set<WebGLRenderTarget>();
+let disposed = 0;
 setOffscreenExportRendererRuntimeForTesting({
   createWebGLRenderer(canvas) {
     creates++;
     return {
       domElement: canvas,
+      autoClear: true,
+      getClearColor: () => new Color(),
+      getClearAlpha: () => 0,
+      setRenderTarget(next: WebGLRenderTarget | null) {
+        target = next;
+        if (next && !targets.has(next)) {
+          targets.add(next);
+          next.addEventListener("dispose", () => disposed++);
+        }
+      },
       render(scene: Scene, camera: OrthographicCamera) {
+        draws3d.push(!target ? "canvas" : target.depthTexture ? "depth" : "accumulate");
+        if (!scene.isScene) return;
+        const children = scene.children.flatMap(c => c.type === "Group" ? c.visible ? c.children : [] : [c]);
         frames.push({
-          background: scene.background?.toJSON() ?? null,
-          fog: scene.fog?.color.getHexString() ?? null,
+          background: scene.background instanceof Color
+            ? scene.background.getHex(target ? "srgb-linear" : "srgb") : null,
+          fog: scene.fog?.color.getHexString(target ? "srgb-linear" : "srgb") ?? null,
           zoom: camera.zoom,
-          children: scene.children.map(c => c.type),
-          passes: scene.children.flatMap(c => {
+          children: children.map(c => c.type),
+          passes: children.flatMap(c => {
             if (!("material" in c)) return [];
-            const { depthTest, depthWrite, transparent, forceSinglePass } = c.material as Material;
-            return [{ order: c.renderOrder, depthTest, depthWrite, transparent, forceSinglePass }];
+            const { depthTest, depthWrite, transparent, blending } = c.material as Material;
+            return [{ depthTest, depthWrite, transparent, blending }];
           }),
         });
       },
@@ -58,6 +76,7 @@ setOffscreenExportRendererRuntimeForTesting({
       setClearColor() {},
       setScissorTest() {},
       getContext: () => ({
+        getContextAttributes: () => ({ premultipliedAlpha: true }),
         getParameter: () => "R3F test renderer",
         isContextLost: () => false,
       }),
@@ -106,7 +125,7 @@ const worker = await runRenderWorkerLoop("session", {
 });
 await disposeOffscreenExportRenderer();
 console.log(JSON.stringify({
-  creates, resets, frames, stages, draws, fontEvents, pdfDrawCount,
+  creates, resets, frames, draws3d, targets: targets.size, disposed, stages, draws, fontEvents, pdfDrawCount,
   png: result.meta, pdf: Buffer.from(await pdf.blob.arrayBuffer()).toString("base64"),
   pdfMeta: pdf.meta, uploads, worker,
 }));
