@@ -1,0 +1,223 @@
+"""Programmable Cartesian scenes with optional atom and bond views."""
+
+from __future__ import annotations
+
+from functools import partial
+from itertools import product
+from typing import TYPE_CHECKING, Literal, Self
+
+import numpy as np
+
+from ._primitives import EdgeTable, Primitives
+from ._structure import StructureSnapshot
+from ._styles import AtomView, BondView
+from .camera import Camera, Frame, _CrystalCamera
+from .geometry import _array
+from .palettes import element_color, element_radius
+from .render_document import Cylinder, RenderDocument, Sphere
+from .rendering import RenderResult, _render
+
+if TYPE_CHECKING:
+    from .structures.contract import BondAlgorithm
+
+
+class Scene(Primitives):
+    def __init__(self):
+        super().__init__()
+        self.material = "modern-matte"
+        self.lighting_scale = 1.0
+        self.fog = None
+        self.background = "#ffffff"
+        self.frame = Frame.fit(1200, 900)
+        self.camera = Camera.crystal(np.eye(3))
+        self._populate(
+            StructureSnapshot.create(np.empty((0, 3)), (), None, (False,) * 3), (1, 1, 1), None
+        )
+
+    def _populate(self, snapshot, repeat, bonding):
+        self._snapshot = snapshot
+        self._tiles = snapshot.tiles(repeat)
+        self._images = np.repeat(self._tiles, len(snapshot.positions), axis=0)
+        self._source_indices = np.tile(snapshot.source_index, len(self._tiles))
+        self._positions = snapshot.positions[self._source_indices]
+        self._elements = np.asarray(snapshot.elements, dtype=str)[self._source_indices]
+        if self.cell is not None:
+            self._positions += self._images @ self.cell
+            if abs(np.linalg.det(self.cell)) >= 1e-10:
+                self.camera = Camera.crystal(self.cell)
+        self.atoms = AtomView(self)
+        self._set_bonds(snapshot.bonds(self._tiles, bonding))
+
+    def _set_bonds(self, pairs):
+        self._pairs = np.asarray(pairs, dtype=int).reshape(-1, 2)
+        self.bonds = BondView(self)
+
+    @property
+    def cell(self):
+        return self._snapshot.cell
+
+    @property
+    def pbc(self):
+        return self._snapshot.pbc
+
+    @classmethod
+    def from_structure(
+        cls,
+        source,
+        *,
+        repeat=(1, 1, 1),
+        boundary="inside",
+        bonding: Literal["auto"] | BondAlgorithm | None = "auto",
+        palette="vesta-soft",
+        radius_model="uniform",
+        radius_scale=0.4,
+        wrap=False,
+    ) -> Self:
+        """Repeat input coordinates in the half-open range of display image indices."""
+        if boundary != "inside":
+            raise ValueError("Only boundary='inside' is supported.")
+        snapshot = StructureSnapshot.read(source, wrap)
+        scene = cls()
+        scene._populate(snapshot, repeat, bonding)
+        scene.atoms.set(
+            radius=[element_radius(e, radius_model) * radius_scale for e in snapshot.elements],
+            color=[element_color(e, palette) for e in snapshot.elements],
+        )
+        return scene
+
+    @classmethod
+    def from_arrays(
+        cls,
+        positions,
+        elements=None,
+        *,
+        radii=None,
+        colors=None,
+        opacity=1.0,
+        cell=None,
+        pbc=(False, False, False),
+        edges=None,
+    ) -> Self:
+        snapshot = StructureSnapshot.create(positions, elements, cell, pbc)
+        scene = cls()
+        scene._populate(snapshot, (1, 1, 1), None)
+        if colors is None:
+            colors = (
+                "#808080" if elements is None else [element_color(e) for e in snapshot.elements]
+            )
+        scene.atoms.set(radius=radii, color=colors, opacity=opacity)
+        if edges is not None and len(edges):
+            pairs = _array(edges, (len(edges), 2), "edges", integer=True)
+            scene.edges(pairs[:, 0], pairs[:, 1], directed=False)
+            scene._set_bonds(pairs)
+        return scene
+
+    def edges(self, src, dst, image=None, directed=True) -> EdgeTable:
+        """Preserve each source row, including periodic edges leaving the displayed cell."""
+        return EdgeTable.create(self, src, dst, image, directed)
+
+    def add_unit_cell(self, *, cell=None, origin=(0, 0, 0), **style):
+        matrix = _array(self.cell if cell is None else cell, (3, 3), "cell")
+        origin = _array(origin, (3,), "origin")
+        starts, ends = [], []
+        for bits in product((0, 1), repeat=3):
+            start = origin + bits @ matrix
+            for axis, bit in enumerate(bits):
+                if not bit:
+                    starts.append(start)
+                    ends.append(start + matrix[axis])
+        self.lines(starts, ends, **style)
+
+    def _atom_spheres(self):
+        atoms = self.atoms
+        return [
+            Sphere(
+                center=self._positions[i].tolist(),
+                radius=atoms._radii[i],
+                color=atoms._colors[i],
+                opacity=atoms._opacity[i],
+            )
+            for i in np.flatnonzero(atoms._visible)
+        ]
+
+    def _bond_cylinders(self):
+        bonds = self.bonds
+        atoms = self.atoms
+        result = []
+        for k in np.flatnonzero(bonds._visible):
+            i, j = self._pairs[k]
+            if atoms._visible[i] and atoms._visible[j]:
+                result.append(
+                    Cylinder(
+                        start=self._positions[i].tolist(),
+                        end=self._positions[j].tolist(),
+                        radius=bonds._radii[k],
+                        startColor=bonds._colors[k] or atoms._colors[i],
+                        endColor=bonds._colors[k] or atoms._colors[j],
+                        opacity=bonds._opacity[k],
+                    )
+                )
+        return result
+
+    def compile(
+        self, *, format="png", supersampling=2, mesh_quality="high", frame=None, background=None
+    ) -> RenderDocument:
+        camera = self.camera
+        if isinstance(camera, _CrystalCamera):
+            camera = camera.resolve(self.cell)
+        fog = self.fog
+        if isinstance(fog, (tuple, list)):
+            start, amount = fog
+            fog = dict(start=start, amount=amount)
+        return RenderDocument(
+            version=1,
+            camera=camera,
+            frame=self.frame if frame is None else frame,
+            background=self.background if background is None else background,
+            material=self.material,
+            lighting=dict(intensityScale=self.lighting_scale),
+            fog=fog,
+            spheres=self._atom_spheres() + self._spheres,
+            cylinders=self._bond_cylinders() + self._cylinders,
+            arrows=self._arrows,
+            meshes=self._meshes,
+            lines=self._lines,
+            labels=self._labels,
+            export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
+        )
+
+    def render(
+        self,
+        output=None,
+        *,
+        format=None,
+        frame=None,
+        size=None,
+        pixels_per_angstrom=None,
+        padding_px=48,
+        background=None,
+        supersampling=2,
+        mesh_quality="high",
+        backend="auto",
+        browser=None,
+        timeout=120,
+        no_daemon=False,
+    ) -> RenderResult:
+        from .render_client import render_document
+
+        render = partial(
+            render_document, backend=backend, browser=browser, timeout=timeout, no_daemon=no_daemon
+        )
+        return _render(
+            self,
+            output,
+            render,
+            format=format,
+            frame=frame,
+            size=size,
+            pixels_per_angstrom=pixels_per_angstrom,
+            padding_px=padding_px,
+            background=background,
+            supersampling=supersampling,
+            mesh_quality=mesh_quality,
+        )

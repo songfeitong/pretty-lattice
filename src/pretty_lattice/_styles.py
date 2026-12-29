@@ -1,0 +1,178 @@
+"""Broadcast scalar or per-item inputs and style subsets of display instances."""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+
+
+def values(value, count, name, *, source=None, kind="number"):
+    a = np.asarray(value)
+    if a.ndim == 0:
+        a = np.full(count, a.item(), dtype=a.dtype)
+    elif source is not None and len(a) == source[0] and len(a) != count:
+        a = a[source[1]]
+    if a.shape != (count,):
+        raise ValueError(f"Expected {count} values for {name}.")
+    if kind == "number":
+        if a.dtype.kind not in "iuf" or not np.isfinite(a).all():
+            raise ValueError(f"Expected finite numbers for {name}.")
+        if name == "opacity":
+            if ((a < 0) | (a > 1)).any():
+                raise ValueError("opacity must be in [0, 1].")
+        elif (a <= 0).any():
+            raise ValueError(f"{name} must be positive.")
+        return a.astype(float)
+    if kind == "bool" and a.dtype.kind != "b":
+        raise ValueError(f"Expected booleans for {name}.")
+    if kind == "text" and a.dtype.kind != "U":
+        raise ValueError(f"Expected strings for {name}.")
+    return a
+
+
+def colors(value, count, source=None):
+    """Convert normalized RGB(A) to wire hex and a separate alpha multiplier."""
+    a = np.asarray(value)
+    if count == 0 and a.shape == (0,):
+        return np.empty(0, dtype="U7"), None
+    if a.dtype.kind == "U":
+        names = values(a, count, "color", source=source, kind="text")
+        if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", s) for s in names):
+            raise ValueError("Expected #RRGGBB colors.")
+        return np.char.lower(names), None
+    if a.ndim == 1 and a.size in (3, 4):
+        a = np.broadcast_to(a, (count, len(a)))
+    elif a.ndim == 2 and source is not None and len(a) == source[0] and len(a) != count:
+        a = a[source[1]]
+    if (
+        a.shape not in ((count, 3), (count, 4))
+        or a.dtype.kind not in "fiu"
+        or not np.isfinite(a).all()
+        or ((a < 0) | (a > 1)).any()
+    ):
+        raise ValueError(f"Expected {count} RGB or RGBA colors in [0, 1].")
+    rgb = np.rint(a[:, :3] * 255).astype(np.uint8)
+    hex_colors = np.array(["#" + row.tobytes().hex() for row in rgb], dtype="U7")
+    return hex_colors, a[:, 3] if a.shape[1] == 4 else None
+
+
+class _View:
+    def __init__(self, scene, indices=None):
+        self._scene = scene
+        self._indices = np.arange(self._count()) if indices is None else indices
+        if indices is None:
+            self._radii = np.full(len(self), self._default_radius)
+            self._colors = np.full(len(self), "", dtype="U7")
+            self._opacity = np.ones(len(self))
+            self._visible = np.ones(len(self), dtype=bool)
+
+    def __len__(self):
+        return len(self._indices)
+
+    @property
+    def radii(self):
+        return self._root._radii[self._indices]
+
+    @property
+    def colors(self):
+        return self._root._colors[self._indices]
+
+    @property
+    def opacity(self):
+        return self._root._opacity[self._indices]
+
+    @property
+    def visible(self):
+        return self._root._visible[self._indices]
+
+    def _source(self):
+        return None
+
+    def where(self, *, mask=None, element=None):
+        keep = np.ones(len(self), dtype=bool)
+        if mask is not None:
+            keep &= values(mask, len(self), "mask", kind="bool", source=self._source())
+        if element is not None:
+            keep &= self._matches(element)
+        return type(self)(self._scene, self._indices[keep])
+
+    def set(self, *, radius=None, color=None, opacity=None, visible=None):
+        n, source = len(self), self._source()
+        updates = {}
+        if radius is not None:
+            updates["_radii"] = values(radius, n, "radius", source=source)
+        if color is not None:
+            updates["_colors"], alpha = colors(color, n, source)
+            if alpha is not None:
+                opacity = (
+                    alpha
+                    if opacity is None
+                    else values(opacity, n, "opacity", source=source) * alpha
+                )
+        if opacity is not None:
+            updates["_opacity"] = values(opacity, n, "opacity", source=source)
+        if visible is not None:
+            updates["_visible"] = values(visible, n, "visible", kind="bool", source=source)
+        for attr, data in updates.items():
+            getattr(self._root, attr)[self._indices] = data
+        return self
+
+    style = set
+
+    def hide(self):
+        return self.set(visible=False)
+
+    def show(self):
+        return self.set(visible=True)
+
+
+class AtomView(_View):
+    _default_radius = 0.4
+
+    def _count(self):
+        return len(self._scene._positions)
+
+    @property
+    def _root(self):
+        return self._scene.atoms
+
+    def _source(self):
+        return len(self._scene._snapshot.positions), self.source_indices
+
+    def _matches(self, element):
+        return np.isin(self.elements, element)
+
+    @property
+    def elements(self):
+        return self._scene._elements[self._indices]
+
+    @property
+    def positions(self):
+        return self._scene._positions[self._indices]
+
+    @property
+    def images(self):
+        return self._scene._images[self._indices]
+
+    @property
+    def source_indices(self):
+        return self._scene._source_indices[self._indices]
+
+
+class BondView(_View):
+    _default_radius = 0.1
+
+    def _count(self):
+        return len(self._scene._pairs)
+
+    @property
+    def _root(self):
+        return self._scene.bonds
+
+    @property
+    def pairs(self):
+        return self._scene._pairs[self._indices]
+
+    def _matches(self, element):
+        return np.isin(self._scene._elements[self.pairs], element).any(axis=1)
