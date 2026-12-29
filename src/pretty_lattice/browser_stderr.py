@@ -12,6 +12,7 @@ _HEAD = 1024
 _TAIL = 1792
 _LINE_LIMIT = 480
 _CONTEXT = 128
+_MARKER_OVERLAP = len(b"No usable sandbox") - 1
 _DIAGNOSTIC = re.compile(rb"FATAL|ERROR|No usable sandbox")
 
 
@@ -80,18 +81,18 @@ class BrowserStderr:
             snippet_end = right + 1 if right >= 0 else left + _LINE_LIMIT
             if start + snippet_end > _HEAD:
                 self._remember(window[left:snippet_end], start + left)
-            # Decouple scanning from line truncation so a marker crossing the
-            # line cutoff is still found regardless of chunk boundaries.
-            pos = right + 1 if right >= 0 else max(match.end(), snippet_end - _CONTEXT)
+            # Back up only by the longest marker overlap so a split marker is
+            # still found without re-matching markers already inside the slice.
+            pos = right + 1 if right >= 0 else max(match.end(), snippet_end - _MARKER_OVERLAP)
 
     def _remember(self, line: bytes, offset: int) -> None:
         if line in self._lines:
             return
-        # Bound both diagnostic bytes and omission markers. Repeated GPU
-        # errors must not evict the reason the browser crashed.
+        # Bound both diagnostic bytes and omission markers. Keep earlier fatal
+        # root causes intact instead of letting later errors or fatals evict them.
         while len(self._lines) >= 12 or sum(map(len, self._lines)) + len(line) > 2 * _LINE_LIMIT:
             victim = min(self._lines, key=_fatal)
-            if _fatal(victim) and not _fatal(line):
+            if _fatal(victim):
                 return
             del self._lines[victim]
         self._lines[line] = offset
