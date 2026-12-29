@@ -12,6 +12,8 @@ from pretty_lattice import render_client, render_engine
 from pretty_lattice.palettes import element_color, element_radius, load_palette, load_radii
 from pretty_lattice.render_protocol import RenderedFigure, RenderMeta, RenderResult
 from pretty_lattice.server.render_session import RenderSession, SessionState
+from pretty_lattice.structures import neighbors
+from pretty_lattice.structures.preview_limits import PreviewLimitExceeded
 
 CIF = Path(__file__).parent / "fixtures/structures/SrTiO3.cif"
 CELL = np.array([[3.0, 0, 0], [-1.0, 4, 0], [0.5, 0, 5]])
@@ -136,6 +138,46 @@ def test_unwrapped_ring_and_disorder():
         pl.Scene.from_structure(Structure(CELL, [{"Si": 0.4, "C": 0.6}], [[0, 0, 0]]))
 
 
+def test_ase_occupancy():
+    atoms = Atoms(XYZ, ["C", "Si"], CELL, [True] * 3)
+    atoms.info = {"occupancy": {"0": {"C": 1.0}, "1": {"Si": 1.0}}}
+    assert len(pl.Scene.from_structure(atoms, bonding=None).atoms) == 2
+    for site in ({"C": 0.6, "O": 0.4}, {"C": 0.6}):
+        atoms.info["occupancy"]["0"] = site
+        with pytest.raises(ValueError, match="disordered"):
+            pl.Scene.from_structure(atoms, bonding=None)
+
+
+def test_crystal_nn_preserves_oxidation_states_and_element_styles():
+    salt = Structure(Lattice.cubic(4), ["Na+", "Cl-"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    unit = pl.Scene.from_structure(salt, bonding="crystal-nn")
+    assert_array_equal(unit.bonds.pairs, [[0, 1]])
+    scene = pl.Scene.from_structure(salt, repeat=(2, 2, 2), bonding="crystal-nn")
+    sodium = scene.atoms.where(element="Na")
+    assert len(sodium) == 8 and all(sodium.colors == element_color("Na"))
+    center = np.flatnonzero((scene.atoms.positions == [4, 4, 4]).all(axis=1)).item()
+    assert np.count_nonzero(scene.bonds.pairs == center) == 8
+    assert len(scene.bonds) == 27
+
+
+def test_dense_slab_rejected_before_neighbor_analysis(monkeypatch):
+    atoms = Atoms([[0, 0, 0]], ["C"], np.diag([0.01, 0.01, 10]), [True, True, False])
+    monkeypatch.setattr(neighbors, "neighbor_records_for_site", lambda **kw: pytest.fail())
+    with pytest.raises(PreviewLimitExceeded, match="neighbor search"):
+        pl.Scene.from_structure(atoms)
+
+
+def test_repeated_bonds_count_unique_display_pairs(monkeypatch):
+    from pretty_lattice import _structure
+
+    lattice = Structure(Lattice.cubic(4), ["C"], [[0, 0, 0]])
+    monkeypatch.setattr(_structure, "MAX_CYLINDERS", 4)
+    scene = pl.Scene.from_structure(lattice, repeat=(2, 2, 1), bonding="minimum-distance")
+    assert len(scene.bonds) == 4
+    with pytest.raises(ValueError, match="cylinder budget"):
+        pl.Scene.from_structure(lattice, repeat=(2, 2, 2), bonding="minimum-distance")
+
+
 @pytest.mark.parametrize(
     "algorithm", ["auto", "cut-off-dict", "minimum-distance", "crystal-nn", None]
 )
@@ -163,6 +205,39 @@ def test_repeat_provenance_and_styles(algorithm):
         atoms.style(radius=[1, 2])
     with pytest.raises(ValueError):
         atoms.style(color=np.full((20, 4), 1.1))
+
+
+def test_edge_inputs_are_copied():
+    pairs = np.array([[0, 1]], dtype=np.int64)
+    shift = np.array([[1, 0, 0]], dtype=np.int64)
+    scene = pl.Scene.from_arrays(XYZ, cell=CELL, pbc=(True,) * 3, edges=pairs)
+    edges = scene.edges(pairs[:, 0], pairs[:, 1], shift)
+    pairs[:] = 999
+    shift[:] = 999
+    assert_array_equal(edges.src, [0])
+    assert_array_equal(edges.dst, [1])
+    assert_array_equal(edges.image, [[1, 0, 0]])
+    scene.cylinders.between(edges)
+    bond, explicit = scene.compile().cylinders
+    assert_allclose(bond.start, XYZ[0])
+    assert_allclose(bond.end, XYZ[1])
+    assert_allclose(explicit.end, XYZ[1] + CELL[0])
+
+
+@pytest.mark.parametrize("opacity, start", [(0, 0), (0.0001, 0), (0.00011, 0.4)])
+def test_clearance_matches_visible_opacity(opacity, start):
+    scene = pl.Scene.from_arrays([[0, 0, 0], [2, 0, 0]], opacity=[opacity, 0])
+    scene.arrows.between(scene.edges(0, 1), clearance="atoms")
+    arrow = scene.compile().arrows[0]
+    assert arrow.start == [start, 0, 0] and arrow.end == [2, 0, 0]
+
+
+def test_int8_colors():
+    scene = pl.Scene.from_arrays(XYZ, colors=np.array([1, 0, 0], dtype=np.int8))
+    assert list(scene.atoms.colors) == ["#ff0000", "#ff0000"]
+    scene.atoms.set(color=np.array([[0, 1, 0, 0], [0, 0, 1, 1]], dtype=np.int8))
+    assert list(scene.atoms.colors) == ["#00ff00", "#0000ff"]
+    assert_array_equal(scene.atoms.opacity, [0, 1])
 
 
 def test_directed_periodic_edges():
@@ -242,6 +317,27 @@ def test_raw_geometry():
     with pytest.raises(ValueError):
         scene.arrows(XYZ, XYZ + 1, head_length=5)
     assert len(scene.compile().arrows) == 2
+
+
+def test_compile_isolates_nested_vectors():
+    scene = pl.Scene()
+    scene.spheres(XYZ)
+    scene.cylinders(XYZ, XYZ + 1)
+    scene.arrows(XYZ, XYZ + 1)
+    scene.lines(XYZ, XYZ + 1)
+    scene.labels(XYZ, ["a", "b"])
+    scene.mesh(np.eye(3), [[0, 1, 2]])
+    doc = scene.compile()
+    original = doc.model_dump()
+    doc.spheres[0].center[0] = float("nan")
+    doc.cylinders[0].end[1] = 999
+    doc.arrows[0].start.clear()
+    doc.lines[0].end.clear()
+    doc.labels[0].offsetPx.clear()
+    doc.meshes[0].vertices[0][0] = 999
+    doc.meshes[0].triangles.clear()
+    doc.camera.target[2] = 999
+    assert scene.compile().model_dump() == original
 
 
 def test_camera_matrix_and_invalid_directions():

@@ -52,6 +52,7 @@ def colors(value, count, source=None):
         or ((a < 0) | (a > 1)).any()
     ):
         raise ValueError(f"Expected {count} RGB or RGBA colors in [0, 1].")
+    a = a.astype(np.float64, copy=False)
     rgb = np.rint(a[:, :3] * 255).astype(np.uint8)
     hex_colors = np.array(["#" + row.tobytes().hex() for row in rgb], dtype="U7")
     return hex_colors, a[:, 3] if a.shape[1] == 4 else None

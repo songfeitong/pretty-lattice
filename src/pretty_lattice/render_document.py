@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+MAX_CYLINDERS = 250_000
+
 Vec3 = Annotated[list[float], Field(min_length=3, max_length=3)]
 Vec2 = Annotated[list[float], Field(min_length=2, max_length=2)]
 HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$"), AfterValidator(str.lower)]
@@ -188,7 +190,7 @@ class RenderDocument(_Model):
     lighting: Lighting
     fog: Fog | None
     spheres: list[Sphere] = Field(max_length=100_000)
-    cylinders: list[Cylinder] = Field(max_length=250_000)
+    cylinders: list[Cylinder] = Field(max_length=MAX_CYLINDERS)
     arrows: list[Arrow] = Field(max_length=100_000)
     meshes: list[Mesh]
     lines: list[Line] = Field(max_length=250_000)

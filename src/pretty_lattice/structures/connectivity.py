@@ -9,13 +9,8 @@ from pymatgen.core import Structure
 from pretty_lattice.structures.contract import BOND_FAMILY_KEY_SEPARATOR
 from pretty_lattice.structures.neighbors import (
     NeighborRecord,
-    bounded_search_structure,
+    base_neighbor_records_by_site,
     cutoff_override_neighbor_records_by_site,
-    enforce_neighbor_search_cost,
-    neighbor_analyzer_for_bond_algorithm,
-    neighbor_analyzer_search_radius,
-    neighbor_records_for_site,
-    vesta_neighbor_records_by_site,
 )
 from pretty_lattice.structures.periodic_images import (
     CANONICAL_IMAGE_OFFSET,
@@ -83,7 +78,7 @@ def build_connectivity(
         cutoff_overrides or {},
         element_order=element_order,
     )
-    base_neighbors_by_site = _base_neighbor_records_by_site(
+    base_neighbors_by_site = base_neighbor_records_by_site(
         structure=structure,
         sites=sites,
         bond_algorithm=bond_algorithm,
@@ -339,39 +334,6 @@ def bond_relation_id(
         f"bond-relation:{start_site_id}--{end_site_id}@"
         f"{relative_offset[0]},{relative_offset[1]},{relative_offset[2]}"
     )
-
-
-def _base_neighbor_records_by_site(
-    *,
-    structure: Structure,
-    sites: list[SceneSite],
-    bond_algorithm: BondAlgorithm,
-    limits: PreviewLimits | None,
-) -> list[list[NeighborRecord]]:
-    neighbor_analyzer = neighbor_analyzer_for_bond_algorithm(bond_algorithm)
-    if neighbor_analyzer is None:
-        return vesta_neighbor_records_by_site(structure, sites=sites, limits=limits)
-
-    initial_radius = neighbor_analyzer_search_radius(neighbor_analyzer)
-    enforce_neighbor_search_cost(
-        structure,
-        initial_radius,
-        custom_cutoffs=False,
-        limits=limits,
-    )
-    guarded_structure = bounded_search_structure(
-        structure,
-        initial_radius=initial_radius,
-        limits=limits,
-    )
-    return [
-        neighbor_records_for_site(
-            neighbor_analyzer=neighbor_analyzer,
-            site_index=site_index,
-            structure=guarded_structure,
-        )
-        for site_index in range(len(structure))
-    ]
 
 
 def _base_family_keys_for_neighbors(

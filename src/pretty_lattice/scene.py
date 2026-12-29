@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from functools import partial
 from itertools import product
 from typing import TYPE_CHECKING, Literal, Self
@@ -49,7 +50,7 @@ class Scene(Primitives):
         self._set_bonds(snapshot.bonds(self._tiles, bonding))
 
     def _set_bonds(self, pairs):
-        self._pairs = np.asarray(pairs, dtype=int).reshape(-1, 2)
+        self._pairs = np.array(pairs, dtype=int, copy=True).reshape(-1, 2)
         self.bonds = BondView(self)
 
     @property
@@ -171,18 +172,18 @@ class Scene(Primitives):
             fog = dict(start=start, amount=amount)
         return RenderDocument(
             version=1,
-            camera=camera,
+            camera=deepcopy(camera),
             frame=self.frame if frame is None else frame,
             background=self.background if background is None else background,
             material=self.material,
             lighting=dict(intensityScale=self.lighting_scale),
             fog=fog,
-            spheres=self._atom_spheres() + self._spheres,
-            cylinders=self._bond_cylinders() + self._cylinders,
-            arrows=self._arrows,
-            meshes=self._meshes,
-            lines=self._lines,
-            labels=self._labels,
+            spheres=self._atom_spheres() + deepcopy(self._spheres),
+            cylinders=self._bond_cylinders() + deepcopy(self._cylinders),
+            arrows=deepcopy(self._arrows),
+            meshes=deepcopy(self._meshes),
+            lines=deepcopy(self._lines),
+            labels=deepcopy(self._labels),
             export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
         )
 

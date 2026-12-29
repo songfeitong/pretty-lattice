@@ -11,11 +11,13 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from pydantic import ValidationError
 
 from pretty_lattice.render_client import _publish, discover_browser
 from pretty_lattice.render_protocol import (
@@ -28,15 +30,87 @@ from pretty_lattice.render_protocol import (
     WorkerMeta,
     WorkerRequest,
     pack,
-    unpack,
 )
 from pretty_lattice.render_runtime import fingerprint, idle_seconds, remove_state, runtime_dir
 from pretty_lattice.server.launcher import DEFAULT_HOST, bind_listening_socket
 from pretty_lattice.server.render_session import RenderSession
-from pretty_lattice.server.routes import _read_bounded_body
 from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
 
 MAX_QUEUED = 16
+MAX_ERROR_BYTES = 4096
+
+
+def _error_detail(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        count = exc.error_count()
+        message = f"{exc.title}: {count} validation error{'s' if count != 1 else ''}"
+        # Pydantic materializes the entire error list, even if only a slice is needed.
+        if count <= 8:
+            for error in exc.errors(include_input=False, include_url=False, include_context=False):
+                path = ".".join(map(str, error["loc"]))
+                message += f"\n{path}: {error['msg']}"
+    else:
+        message = str(exc)
+    message = message[:MAX_ERROR_BYTES]
+    while len(json.dumps({"detail": message}, ensure_ascii=False).encode()) > MAX_ERROR_BYTES:
+        message = message[: len(message) // 2] + "…"
+    return message
+
+
+async def _read_request(
+    request: Request, reserve: Callable[[int], None], available: int
+) -> tuple[WorkerRequest, bytes]:
+    length = int(request.headers.get("content-length", "0"))
+    if length < 0:
+        raise ValueError("Invalid content length.")
+    minimum_payload = length - FRAME_HEADER - MAX_ENVELOPE_BYTES
+    if minimum_payload > MAX_DOCUMENT_BYTES:
+        raise HTTPException(413, "Worker request too large.")
+    if minimum_payload > max(available, MAX_STRUCTURE_UPLOAD_BYTES):
+        raise HTTPException(503, "worker-busy")
+    # Hold capacity while waiting for the frame to identify the kind and exact size.
+    reserve(min(length, MAX_DOCUMENT_BYTES, available))
+
+    envelope = bytearray()
+    payload = bytearray()
+    offset = FRAME_HEADER
+    options = None
+    async for chunk in request.stream():
+        data = memoryview(chunk)
+        if options is None:
+            if len(envelope) < FRAME_HEADER:
+                take = FRAME_HEADER - len(envelope)
+                envelope.extend(data[:take])
+                data = data[take:]
+                if len(envelope) < FRAME_HEADER:
+                    continue
+                size = int.from_bytes(envelope)
+                if not 0 < size <= MAX_ENVELOPE_BYTES:
+                    raise ValueError("Invalid render message length.")
+                offset += size
+            take = offset - len(envelope)
+            envelope.extend(data[:take])
+            if len(envelope) < offset:
+                continue
+            options = WORKER_REQUEST.validate_json(envelope[FRAME_HEADER:])
+            if options.kind != "document":
+                reserve(0)
+            del envelope
+            data = data[take:]
+
+        # Content-Length includes the envelope. For chunked uploads, charge each
+        # new chunk before retaining it, even if the declared length was too small.
+        size = max(length - offset, len(payload) + len(data))
+        if options.kind == "document":
+            if size > MAX_DOCUMENT_BYTES:
+                raise HTTPException(413, "Document too large.")
+            reserve(size)
+        elif size > MAX_STRUCTURE_UPLOAD_BYTES:
+            raise HTTPException(413, "Structure too large.")
+        payload.extend(data)
+    if options is None or not payload:
+        raise ValueError("Invalid render message length.")
+    return options, bytes(payload)
 
 
 class Worker:
@@ -87,48 +161,48 @@ class Worker:
             raise HTTPException(503, "worker-stopping")
         if self.pending >= MAX_QUEUED + 1:
             raise HTTPException(503, "worker-busy")
+        reserved = 0
+
+        def reserve(size: int) -> None:
+            nonlocal reserved
+            total = self.queued_document_bytes - reserved + size
+            if total > MAX_QUEUED_DOCUMENT_BYTES:
+                raise HTTPException(503, "worker-busy")
+            self.queued_document_bytes = total
+            reserved = size
+
         self.pending += 1
         try:
             async with asyncio.timeout(10):
-                body = await _read_bounded_body(
-                    request,
-                    max_bytes=FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_DOCUMENT_BYTES,
-                    message="Worker request too large.",
-                )
-            metadata, payload = unpack(body)
-            del body
-            options = WORKER_REQUEST.validate_json(metadata)
-            del metadata
-            if options.kind == "document":
-                if len(payload) > MAX_DOCUMENT_BYTES:
-                    raise HTTPException(413, "Document too large.")
-            elif len(payload) > MAX_STRUCTURE_UPLOAD_BYTES:
-                raise HTTPException(413, "Structure too large.")
-            return await self._enqueue(request, options, payload)
+                available = MAX_QUEUED_DOCUMENT_BYTES - self.queued_document_bytes
+                options, payload = await _read_request(request, reserve, available)
+            return await self._enqueue(request, options, payload, reserve)
         except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, _error_detail(exc)) from exc
         except (OSError, RuntimeError) as exc:
-            raise HTTPException(500, str(exc)) from exc
+            raise HTTPException(500, _error_detail(exc)) from exc
         finally:
+            reserve(0)
             self.pending -= 1
             self.last_used = time.monotonic()
 
-    async def _enqueue(self, request: Request, options: WorkerRequest, payload: bytes) -> Response:
-        reserved = len(payload) if options.kind == "document" else 0
-        if self.queued_document_bytes + reserved > MAX_QUEUED_DOCUMENT_BYTES:
-            raise HTTPException(503, "worker-busy")
-        self.queued_document_bytes += reserved
+    async def _enqueue(
+        self,
+        request: Request,
+        options: WorkerRequest,
+        payload: bytes,
+        reserve: Callable[[int], None],
+    ) -> Response:
         cancelled = threading.Event()
         active = False
 
         async def run() -> Response:
-            nonlocal active, reserved
+            nonlocal active
             # asyncio.Lock admits waiters in FIFO order. Keep the slot until the
             # render thread has recycled any browser interrupted by a disconnect.
             async with self.serial:
                 active = True
-                self.queued_document_bytes -= reserved
-                reserved = 0
+                reserve(0)
                 self.session.timeout = options.timeout
                 figure = await asyncio.to_thread(
                     self.session.render_document
@@ -163,7 +237,6 @@ class Worker:
                 await job
             return Response(status_code=499)
         finally:
-            self.queued_document_bytes -= reserved
             disconnected.cancel()
             if not job.done():
                 cancelled.set()

@@ -9,7 +9,7 @@ import numpy as np
 
 from ._styles import colors, values
 from .geometry import _array, frame_from_edges
-from .render_document import Arrow, Cylinder, Label, Line, Mesh, Sphere
+from .render_document import MAX_CYLINDERS, Arrow, Cylinder, Label, Line, Mesh, Sphere
 
 if TYPE_CHECKING:
     from .scene import Scene
@@ -73,7 +73,7 @@ class EdgeTable:
         if ((src == dst) & (shift == 0).all(axis=1)).any():
             raise ValueError("Zero-length self-loop.")
         tiles = scene._tiles
-        if count * len(tiles) > 250_000:
+        if count * len(tiles) > MAX_CYLINDERS:
             raise ValueError("Expanded edge table exceeds the cylinder budget.")
         rows = np.tile(np.arange(count), len(tiles))
         tile_ids = np.repeat(np.arange(len(tiles)), count)
@@ -110,7 +110,7 @@ class EdgeTable:
         lengths = np.linalg.norm(delta, axis=1)
         if clearance == "atoms":
             atoms = self.scene.atoms
-            radii = atoms.radii * atoms.visible
+            radii = atoms.radii * atoms.visible * (atoms.opacity > 0.0001)
             before, after = radii[self._start_indices], radii[self._end_indices]
         else:
             before = after = float(clearance)

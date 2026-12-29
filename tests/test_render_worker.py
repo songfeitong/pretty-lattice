@@ -13,7 +13,8 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from starlette.requests import Request
+from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect, Request
 from typer.testing import CliRunner
 
 from pretty_lattice import cli
@@ -442,6 +443,83 @@ def test_startup_failure_and_oversize_never_submit(tmp_path, monkeypatch):
 def document_message(payload, **changes):
     options = dict(kind="document", filename="scene.json", timeout=15)
     return pack(json.dumps({**options, **changes}).encode(), payload)
+
+
+@pytest.mark.anyio
+async def test_full_document_budget_rejects_large_upload_before_first_chunk():
+    daemon = control(pytest.fail)
+    headers = [(b"content-length", str(len(document_message(b"")) + MAX_DOCUMENT_BYTES).encode())]
+    scope = {"type": "http", "headers": headers}
+    events = asyncio.Queue()
+    jobs = [
+        asyncio.create_task(daemon.render(Request(scope, events.get)))
+        for _ in range(worker.MAX_QUEUED_DOCUMENT_BYTES // MAX_DOCUMENT_BYTES)
+    ]
+    try:
+        await wait_until(lambda: daemon.queued_document_bytes == worker.MAX_QUEUED_DOCUMENT_BYTES)
+        with pytest.raises(HTTPException) as error:
+            await daemon.render(Request(scope, pytest.fail))
+        assert error.value.status_code == 503
+    finally:
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+    assert daemon.queued_document_bytes == daemon.pending == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("declared", [True, False])
+async def test_document_budget_during_receive(monkeypatch, declared):
+    monkeypatch.setattr(worker, "MAX_QUEUED_DOCUMENT_BYTES", 6)
+    daemon = control(pytest.fail)
+    events = asyncio.Queue()
+    body = document_message(b"123456")
+    headers = [(b"content-length", str(len(body)).encode())] if declared else []
+    request = Request({"type": "http", "headers": headers}, events.get)
+    job = asyncio.create_task(daemon.render(request))
+    if declared:
+        await wait_until(lambda: daemon.queued_document_bytes == 6)
+    for chunk in (body[:2], body[2:10], body[10:-2]):
+        events.put_nowait({"type": "http.request", "body": chunk, "more_body": True})
+    await wait_until(lambda: events.empty())
+    assert daemon.queued_document_bytes == (6 if declared else 4)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test", headers=AUTH
+    ) as http:
+        busy = await http.post(f"{BASE}/render", content=document_message(b"123"))
+        assert busy.status_code == 503 and "worker-busy" in busy.text
+    assert daemon.queued_document_bytes == (6 if declared else 4)
+    if declared:
+        events.put_nowait({"type": "http.disconnect"})
+        with pytest.raises(ClientDisconnect):
+            await job
+    else:
+        events.put_nowait({"type": "http.request", "body": b"567", "more_body": True})
+        with pytest.raises(HTTPException) as error:
+            await job
+        assert error.value.status_code == 503
+    assert daemon.queued_document_bytes == daemon.pending == 0
+    daemon.session.render_document.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_document_validation_errors_are_bounded(document):
+    from pretty_lattice.server.render_session import RenderSession
+
+    daemon = control(pytest.fail)
+    with RenderSession() as session:
+        daemon.session.render_document = session.render_document
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test", headers=AUTH
+        ) as http:
+            for invalid in ({"spheres": [{}] * 3000}, {"猫\n" * 3000: 0}):
+                raw = json.dumps({**document, **invalid}, ensure_ascii=False).encode()
+                result = await http.post(f"{BASE}/render", content=document_message(raw))
+                assert result.status_code == 400
+                assert len(result.content) <= 4096
+                assert "validation error" in result.json()["detail"]
+                assert daemon.queued_document_bytes == daemon.pending == 0
 
 
 @pytest.mark.anyio

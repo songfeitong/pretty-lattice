@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from .geometry import _array
+from .render_document import MAX_CYLINDERS
 
 
 def _frozen(a):
@@ -21,12 +23,13 @@ def _frozen(a):
 class StructureSnapshot:
     positions: np.ndarray
     elements: tuple[str, ...]
+    species: tuple[str, ...]
     cell: np.ndarray | None
     pbc: tuple[bool, bool, bool]
     source_index: np.ndarray
 
     @classmethod
-    def create(cls, positions, elements, cell, pbc, wrap=False):
+    def create(cls, positions, elements, cell, pbc, wrap=False, *, species=None):
         positions = _array(positions, (len(positions), 3), "positions")
         symbols = tuple(elements) if elements is not None else ("",) * len(positions)
         if len(symbols) != len(positions) or not all(isinstance(x, str) for x in symbols):
@@ -45,6 +48,7 @@ class StructureSnapshot:
         return cls(
             _frozen(positions),
             symbols,
+            symbols if species is None else tuple(species),
             cell,
             tuple(flags.tolist()),
             _frozen(np.arange(len(positions), dtype=np.int64)),
@@ -56,6 +60,12 @@ class StructureSnapshot:
             callable(getattr(source, name, None))
             for name in ("get_positions", "get_chemical_symbols", "get_cell", "get_pbc")
         ):
+            occupancy = (getattr(source, "info", None) or {}).get("occupancy", {})
+            if not isinstance(occupancy, Mapping) or any(
+                not isinstance(site, Mapping) or len(site) != 1 or next(iter(site.values())) != 1
+                for site in occupancy.values()
+            ):
+                raise ValueError("Resolve disordered site occupancies before building the scene.")
             return cls.create(
                 source.get_positions(),
                 source.get_chemical_symbols(),
@@ -81,7 +91,14 @@ class StructureSnapshot:
             if isinstance(source, Structure)
             else (None, (False,) * 3)
         )
-        return cls.create(source.cart_coords, [s.specie.symbol for s in source], cell, pbc, wrap)
+        return cls.create(
+            source.cart_coords,
+            [s.specie.symbol for s in source],
+            cell,
+            pbc,
+            wrap,
+            species=tuple(str(s.specie) for s in source),
+        )
 
     def tiles(self, repeat):
         counts = _array(repeat, (3,), "repeat", integer=True)
@@ -97,11 +114,7 @@ class StructureSnapshot:
             return []
         from pymatgen.core import Lattice, Structure
 
-        from .structures.neighbors import (
-            neighbor_analyzer_for_bond_algorithm,
-            neighbor_records_for_site,
-            vesta_neighbor_records_by_site,
-        )
+        from .structures.neighbors import base_neighbor_records_by_site
         from .structures.schema import default_bond_algorithm_for_atom_count
         from .structures.warning_policy import suppress_third_party_structure_warnings
 
@@ -115,7 +128,6 @@ class StructureSnapshot:
                 "CrystalNN requires 3D periodicity. Using minimum-distance bonding.", stacklevel=3
             )
             algorithm = "minimum-distance"
-        analyzer = neighbor_analyzer_for_bond_algorithm(algorithm)
         cell = self.cell
         if cell is None or np.linalg.matrix_rank(cell) < 3:
             # Complete missing vacuum directions for the neighbor search only.
@@ -124,30 +136,33 @@ class StructureSnapshot:
             cell[~flags] = np.linalg.svd(cell[flags])[2][sum(flags) :] * 10
         structure = Structure(
             Lattice(cell, pbc=self.pbc),
-            self.elements,
+            self.species,
             self.positions,
             coords_are_cartesian=True,
             to_unit_cell=False,
         )
         with suppress_third_party_structure_warnings():
-            if analyzer is None:
-                records = vesta_neighbor_records_by_site(structure)
-            else:
-                records = [
-                    neighbor_records_for_site(
-                        neighbor_analyzer=analyzer, site_index=i, structure=structure
-                    )
-                    for i in range(n)
-                ]
+            records = base_neighbor_records_by_site(structure=structure, bond_algorithm=algorithm)
         offsets = {tuple(tile): k * n for k, tile in enumerate(tiles)}
+        shape = (tiles[-1] + 1).tolist()
         pairs = set()
-        for tile in tiles:
-            base = offsets[tuple(tile)]
-            for i, neighbors in enumerate(records):
-                for neighbor in neighbors:
-                    other = offsets.get(tuple(tile + neighbor.image))
-                    if other is not None:
-                        a, b = base + i, other + neighbor.site_index
-                        if a != b:
-                            pairs.add((min(a, b), max(a, b)))
+        for i, neighbors in enumerate(records):
+            for neighbor in neighbors:
+                # Only expand translations with both endpoints inside the displayed box.
+                dx, dy, dz = neighbor.image
+                ranges = [
+                    range(max(0, -d), size - max(0, d))
+                    for size, d in zip(shape, neighbor.image, strict=True)
+                ]
+                if not all(ranges):
+                    continue
+                for x, y, z in product(*ranges):
+                    a = offsets[x, y, z] + i
+                    b = offsets[x + dx, y + dy, z + dz] + neighbor.site_index
+                    if a != b:
+                        pairs.add((min(a, b), max(a, b)))
+                        if len(pairs) > MAX_CYLINDERS:
+                            raise ValueError(
+                                f"Repeated bonds exceed the {MAX_CYLINDERS:,} cylinder budget."
+                            )
         return sorted(pairs)

@@ -204,6 +204,39 @@ def neighbor_analyzer_search_radius(neighbor_analyzer: NeighborAnalyzer) -> floa
     return float(neighbor_analyzer.cutoff)
 
 
+def base_neighbor_records_by_site(
+    *,
+    structure: Structure,
+    sites: Sequence[SceneSite] | None = None,
+    bond_algorithm: BondAlgorithm,
+    limits: PreviewLimits | None = DEFAULT_PREVIEW_LIMITS,
+) -> list[list[NeighborRecord]]:
+    neighbor_analyzer = neighbor_analyzer_for_bond_algorithm(bond_algorithm)
+    if neighbor_analyzer is None:
+        return vesta_neighbor_records_by_site(structure, sites=sites, limits=limits)
+
+    initial_radius = neighbor_analyzer_search_radius(neighbor_analyzer)
+    enforce_neighbor_search_cost(
+        structure,
+        initial_radius,
+        custom_cutoffs=False,
+        limits=limits,
+    )
+    guarded_structure = bounded_search_structure(
+        structure,
+        initial_radius=initial_radius,
+        limits=limits,
+    )
+    return [
+        neighbor_records_for_site(
+            neighbor_analyzer=neighbor_analyzer,
+            site_index=site_index,
+            structure=guarded_structure,
+        )
+        for site_index in range(len(structure))
+    ]
+
+
 def neighbor_records_for_site(
     *,
     neighbor_analyzer: NeighborAnalyzer,
