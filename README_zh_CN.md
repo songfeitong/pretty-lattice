@@ -92,7 +92,7 @@ prl inspect SrTiO3.cif --json
 
 # 无头渲染论文图（支持 PNG、JPG、PDF 或多组件 ZIP）
 prl render SrTiO3.cif \
-  --view 1,1,0 --preset modern-matte \
+  --view 1,1,0 --material modern-matte \
   --polyhedra --legend --axes --combined \
   --bg white --width 2400 --fit \
   --write-spec fig.json -o fig.png

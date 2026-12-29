@@ -27,7 +27,7 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
      ```bash
      prl render structure.cif \
        --view 1,1,0 --roll 0 \
-       --preset modern-matte --color-scheme vesta-soft \
+       --material modern-matte --color-scheme vesta-soft \
        --polyhedra --legend --axes --combined \
        --bg white --width 2400 --fit \
        --write-spec fig1.json --json \
@@ -52,20 +52,20 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 ## Key CLI Reference
 
 - **Camera views** (mutually exclusive):
-  - `--standard` (default): Naumann/VESTA-style standard crystallographic view.
+  - `--standard` (default): Naumann/VESTA-style standard crystallographic view (clears any inherited `view`/`plane`/`up`).
   - `--view u,v,w`: look along direct lattice vector `[u v w]` (outward toward viewer).
   - `--plane h,k,l`: look normal to crystallographic plane `(h k l)` (uses reciprocal lattice — critical for monoclinic/triclinic cells).
-  - `--roll DEG`: in-plane rotation in degrees.
-- **Presets & schemes**:
-  - `--preset`: `modern-matte` (default), `classic-matte`, `glossy`, `metallic`, `2-5d`, `2d`.
+  - `--roll DEG`: in-plane rotation in degrees (`camera.rollDegrees`).
+- **Materials, schemes & bonding**:
+  - `--material`: `modern-matte` (default), `classic-matte`, `glossy`, `metallic`, `2-5d`, `2d`.
   - `--color-scheme`: `vesta-soft` (default), `vesta`, `jmol-soft`, `jmol`.
   - `--algorithm`: `crystal-nn`, `minimum-distance`, `cut-off-dict`.
 - **Output formats & rules**:
   - `-o fig.png` / `fig.jpg` / `fig.pdf` infers format from extension.
-  - Multi-component outputs (`--legend`, `--axes`) default to `--combined` (single composite figure). For separate files, pass `--no-combined -o panels.zip` (optional `--format pdf|png|jpg`).
+  - Multi-component outputs (`--legend`, `--axes`) default to `--combined` (`export.composition: "combined"`). For separate files, pass `--no-combined -o panels.zip` (optional `--format pdf|png|jpg`).
   - JPG defaults to `white` background; `--bg transparent` with JPG is rejected.
-  - `--width` / `--height`: `64..6000` px; `--supersampling`: `1 | 2 | 4`; `--quality`: `low | medium | high | xhigh`; `--fit`: lock aspect ratio to projected structure bounds.
-  - `--write-spec PATH`: saves the fully resolved canonical `FigureSpec v1` JSON (including `source.sha256`) for 100% reproducible re-renders and GUI handoff.
+  - `--width` / `--height`: `64..6000` px (`export.widthPx` / `export.heightPx`); `--supersampling`: `1 | 2 | 4`; `--mesh-quality`: `low | medium | high | xhigh`; `--fit / --no-fit`: `export.sizing` (`"fit"` vs `"fixed"`).
+  - `--write-spec PATH`: saves a reproducible canonical `FigureSpec v1` snapshot (including `source.sha256` and realized `sizing: "fixed"` dimensions) for byte-identical re-renders and GUI handoff.
   - `--strict`: fail instead of warning if a spec references missing elements/sites/bonds or a different `source.sha256`.
   - `--backend auto|gpu|software`: defaults to `auto` (GPU with automatic SwiftShader fallback).
   - **Warm worker & batch mode**: `prl render` automatically starts and reuses an idle-timeout local render worker (exits after 5 minutes idle), dropping repeat/iterated renders from ~2.3s to **~0.25–0.4s** with byte-identical output. Use `--no-daemon` for isolated one-shot CI runs, `prl worker status|stop` to inspect or stop the worker, or `prl render --batch manifest.json --json` to render a multi-figure manifest in one browser session.
@@ -75,37 +75,44 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
 ```json
 {
   "version": 1,
-  "camera": { "view": [1, 1, 0], "roll": 15 },
+  "camera": { "view": [1, 1, 0], "rollDegrees": 15 },
   "bonding": {
     "algorithm": "crystal-nn",
-    "cutoffs": { "Ti|O": { "min": 1.5, "max": 2.3 } }
+    "cutoffs": { "Ti|O": { "minAngstrom": 1.5, "maxAngstrom": 2.3 } }
   },
-  "display": {
-    "visibility": { "polyhedra": true, "bonds": true, "unitCell": true },
-    "opacity": { "polyhedra": 45 }
-  },
-  "style": {
-    "materialPreset": "modern-matte",
+  "atoms": {
     "colorScheme": "vesta-soft",
-    "elementColors": { "Ti": "#4F8CC9" },
-    "elements": { "Sr": { "opacity": 70 } },
-    "bondFamilies": { "Ti|O": { "radius": 0.08 } }
+    "elements": {
+      "Ti": { "color": "#4F8CC9" },
+      "Sr": { "opacity": 0.7 }
+    }
   },
-  "lighting": { "strength": 1.05 },
+  "bonds": {
+    "visible": true,
+    "families": { "Ti|O": { "radiusAngstrom": 0.08 } }
+  },
+  "polyhedra": { "visible": true, "opacity": 0.45 },
+  "unitCell": { "visible": true },
+  "scene": {
+    "material": "modern-matte",
+    "lighting": { "intensityScale": 1.05 }
+  },
+  "legend": { "visible": true },
+  "axes": { "visible": true },
   "export": {
-    "width": 2400,
-    "height": 2000,
+    "widthPx": 2400,
+    "heightPx": 2000,
+    "sizing": "fit",
     "background": "white",
     "supersampling": 2,
     "meshQuality": "high",
-    "combineComponents": true,
-    "components": { "structure": true, "legend": true, "crystalAxes": true }
+    "composition": "combined"
   }
 }
 ```
 
 ## Tips for Publication Figures
 
-- **Batch consistency across doped/relaxed variants**: design one clean `style` + `camera` + `export` spec (without `source.sha256` or site-specific `atoms`/`bonds`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically.
+- **Batch consistency across doped/relaxed variants**: design one portable recipe (omitting `source.sha256`, `atoms.sites`, and `bonds.relations`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically, and explicit `atoms.elements.*.color` overrides layer cleanly on top of `autoDistinguishColors`.
 - **Avoid overwriting inputs**: `-o` and `--write-spec` refuse to overwrite the input structure or `--spec` file.
-- **Fast iteration**: thanks to the auto-warm render worker, tweaking views/colors/opacity on the same crystal takes only ~0.25–0.4s after the first call. For multi-panel paper series, use `prl render --batch manifest.json` (with `{ "version": 1, "defaults": {...}, "jobs": [{"file": "...", "output": "...", "overrides": {...}}] }`).
+- **Fast iteration**: thanks to the auto-warm render worker, tweaking views/colors/opacity on the same crystal takes only ~0.25–0.4s after the first call. For multi-panel paper series, use `prl render --batch manifest.json` (with `{ "version": 1, "defaults": { "spec": "...", "overrides": {...} }, "jobs": [{ "file": "...", "output": "...", "overrides": {...} }] }`).

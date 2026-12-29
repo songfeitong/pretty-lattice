@@ -91,7 +91,7 @@ prl inspect SrTiO3.cif --json
 
 # Render a publication figure headlessly (PNG, JPG, PDF, or ZIP)
 prl render SrTiO3.cif \
-  --view 1,1,0 --preset modern-matte \
+  --view 1,1,0 --material modern-matte \
   --polyhedra --legend --axes --combined \
   --bg white --width 2400 --fit \
   --write-spec fig.json -o fig.png

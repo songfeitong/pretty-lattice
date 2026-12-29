@@ -48,7 +48,8 @@ Owns structure IO, crystallographic/materials analysis, `SceneSpec` generation, 
 Owns visual state, 3D rendering, camera interaction, and figure export.
 
 - **State separation**:
-  - `FigureDocumentState` (`model/figureSpec.ts`): canonical, JSON-serializable figure settings (`bonding`, `display`, `style`, `camera`, `lighting`, `export`).
+  - `FigureSpec v1` (`src/pretty_lattice/figure_spec.py` & `web/src/model/figureSpecResolver.ts`): public, sparse, object-centric declarative protocol (`version`, `source`, `structure`, `bonding`, `camera`, `atoms`, `bonds`, `polyhedra`, `unitCell`, `scene`, `legend`, `axes`, `export`).
+  - `FigureDocumentState` (`model/figureDocument.ts`): internal editable GUI document state.
   - `PreviewSettingsState`: interactive viewport preferences (mode, sensitivity, inertia, mesh quality, FPS overlay).
   - Workspace UI & Runtime state: panels, selection, loading, export projection cache, and imperative Three.js bridges (`cameraInteractionStore`, `previewFpsStore`).
 - **Rendering & Export**: `scene/` and `export/` stay decoupled from `app/` UI chrome and `i18n` so offscreen rendering can be driven headlessly with identical visual output.
