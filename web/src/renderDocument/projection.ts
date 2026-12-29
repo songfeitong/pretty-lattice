@@ -55,7 +55,11 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
 
   let left = Infinity, bottom = Infinity, back = Infinity;
   let rightmost = -Infinity, top = -Infinity, front = -Infinity;
-  function include(point: Vec3, radius = 0) {
+  function includeDepth(d: number, radius: number) {
+    back = Math.min(back, d - radius);
+    front = Math.max(front, d + radius);
+  }
+  function include(point: Vec3, radius = 0, depthRadius = radius) {
     const relative = localPoint(point, target);
     const a = dot(relative, right);
     const b = dot(relative, up);
@@ -64,23 +68,34 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
     rightmost = Math.max(rightmost, a + radius);
     bottom = Math.min(bottom, b - radius);
     top = Math.max(top, b + radius);
-    back = Math.min(back, d - radius);
-    front = Math.max(front, d + radius);
+    includeDepth(d, depthRadius);
+    return d;
   }
 
   for (const sphere of document.spheres) {
     if (isVisible(sphere)) include(sphere.center, sphere.radius);
   }
+  // Framing uses the full radius at both ends. Fog sees only the
+  // component of the cross-section parallel to the viewing direction.
+  const axis = new Vector3();
+  const perpendicular = new Vector3();
+  function radialDepth(start: Vec3, end: Vec3) {
+    axis.set(...localPoint(end, start)).normalize();
+    return perpendicular.crossVectors(axis, n).length();
+  }
   for (const cylinder of document.cylinders) {
     if (!isVisible(cylinder)) continue;
-    include(cylinder.start, cylinder.radius);
-    include(cylinder.end, cylinder.radius);
+    const extent = cylinder.radius * radialDepth(cylinder.start, cylinder.end);
+    include(cylinder.start, cylinder.radius, extent);
+    include(cylinder.end, cylinder.radius, extent);
   }
   for (const arrow of document.arrows) {
     if (!isVisible(arrow)) continue;
     const radius = Math.max(arrow.shaftRadius, arrow.headRadius);
-    include(arrow.start, radius);
-    include(arrow.end, radius);
+    const radial = radialDepth(arrow.start, arrow.end);
+    include(arrow.start, radius, arrow.shaftRadius * radial);
+    const tip = include(arrow.end, radius, 0);
+    includeDepth(tip - arrow.headLength * axis.dot(n), radius * radial);
   }
   for (const mesh of document.meshes) {
     if (!mesh.triangles.length || (!isVisible(mesh) && !(mesh.edges && isVisible(mesh.edges)))) continue;

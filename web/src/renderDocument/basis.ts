@@ -11,7 +11,7 @@ function direction(v: Vec3) {
 export function cameraBasis(outward: Vec3, up: Vec3) {
   const n = direction(outward);
   const r = direction(up).cross(n);
-  if (!r.lengthSq()) throw new Error("Invalid RenderDocument at /camera: collinear up and outward.");
+  if (Math.hypot(r.x, r.y, r.z) < 1e-10) throw new Error("Invalid RenderDocument at /camera: collinear up and outward.");
   n.normalize();
   r.normalize();
   return { n, r, u: new Vector3().crossVectors(n, r) };

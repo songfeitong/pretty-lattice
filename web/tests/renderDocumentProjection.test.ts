@@ -72,3 +72,15 @@ test("local subtraction precedes float32 conversion at million-angstrom coordina
   expect(Math.fround(localPoint(b, origin)[0])).toBeCloseTo(0.01, 8);
   expect(projectPoint(projection, b)[0]).toBeCloseTo(291, 5);
 });
+
+test("axial cylinders and arrows fit by radius but use their physical extent for fog", () => {
+  const doc = fixture({
+    spheres: [],
+    cylinders: [{ start, end: [0, 0, 2], radius: 3, startColor: paint.color, endColor: paint.color, opacity: 1 }],
+    arrows: [{ start, end: [0, 0, 5], shaftRadius: 1, headRadius: 2, headLength: 1, ...paint }],
+  });
+  const prepared = prepareRenderDocument(doc);
+  expect(prepared.depthSpan).toBe(5);
+  expect(prepared.origin).toEqual([0, 0, 2.5]);
+  expect(prepared.projection.pixelsPerAngstrom).toBe(181 / 6);
+});

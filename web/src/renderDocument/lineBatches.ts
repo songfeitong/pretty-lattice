@@ -31,6 +31,7 @@ function createLine(batch: LineBatch, supersampling: number) {
   }
   const material = new LineMaterial({
     vertexColors: true,
+    toneMapped: false,
     linewidth: style.widthPx * supersampling,
     worldUnits: false,
     depthTest: true,

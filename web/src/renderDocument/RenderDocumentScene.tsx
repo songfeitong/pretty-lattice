@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from "react";
-import { Color, DoubleSide, Fog, OrthographicCamera } from "three";
+import { Color, DoubleSide, Fog } from "three";
 
 import {
   batchedInstanceRgbaProgramCacheKey,
@@ -42,6 +42,7 @@ export function RenderDocumentScene({ prepared }: { prepared: PreparedRenderDocu
               color="#ffffff"
               depthWrite
               opacity={1}
+              toneMapped={doc.material !== "2d"}
               transparent={transparent}
               side={shell ? DoubleSide : undefined}
               polygonOffset={shell}
@@ -76,7 +77,7 @@ export function renderDocumentCanvas(prepared: PreparedRenderDocument) {
     supersampling: doc.export.supersampling,
     element: <RenderDocumentScene prepared={prepared} />,
     configureFrame({ camera, scene }) {
-      if (!(camera instanceof OrthographicCamera)) throw new Error("Expected an orthographic export camera.");
+      if (!("isOrthographicCamera" in camera) || !camera.isOrthographicCamera) throw new Error("Expected an orthographic export camera.");
       configureDocumentCamera(camera, prepared);
       scene.background = backgroundColor ? new Color(backgroundColor) : null;
       scene.fog = documentFog(prepared);

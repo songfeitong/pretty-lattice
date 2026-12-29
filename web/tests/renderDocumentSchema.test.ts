@@ -27,6 +27,7 @@ test("checks camera, segments, triangles, paint and label values without coercio
   };
   invalid("camera", { up: [0, 0, -2] });
   invalid("camera", { outward: start });
+  invalid("camera", { up: [1e-12, 0, 1] });
   invalid("camera", { target: [1, 2, NaN] });
   invalid("lighting", { intensityScale: Infinity });
   invalid("fog", { start: 0, amount: 1.01 });
@@ -40,6 +41,7 @@ test("checks camera, segments, triangles, paint and label values without coercio
   invalid("labels", { text: "" });
   invalid("labels", { offsetPx: [false, 0] });
   invalid("meshes", { edges: { widthPx: -1, color: "#123456", opacity: 0 } });
+  invalid("meshes", { vertices: [start, [1, 0, 0], [2, 0, 0]], triangles: [[0, 1, 2]] });
   for (const triangle of [[1, 1, 0], [1, 0, 4], [0, 2.5, 1], [-1, 1, 0]]) {
     invalid("meshes", { triangles: [triangle] });
   }

@@ -30,6 +30,7 @@ export function StructureMaterial({
   polygonOffsetFactor,
   polygonOffsetUnits,
   side,
+  toneMapped,
   transparent,
   vertexColors,
   customProgramCacheKey,
@@ -44,6 +45,7 @@ export function StructureMaterial({
   polygonOffsetFactor?: number;
   polygonOffsetUnits?: number;
   side?: Side;
+  toneMapped?: boolean;
   transparent: boolean;
   vertexColors?: boolean;
   customProgramCacheKey?: Material["customProgramCacheKey"];
@@ -63,6 +65,7 @@ export function StructureMaterial({
     polygonOffsetFactor,
     polygonOffsetUnits,
     side,
+    toneMapped,
     transparent,
     vertexColors,
     customProgramCacheKey,

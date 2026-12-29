@@ -1,6 +1,7 @@
-import { cameraBasis } from "./basis";
+import { Vector3 } from "three";
 
 import { EXPORT_RENDER_DIMENSION_MAX, EXPORT_RENDER_PIXEL_MAX } from "../model/exportSettings";
+import { cameraBasis } from "./basis";
 
 export type Vec3 = [number, number, number];
 export type HexColor = `#${string}`;
@@ -175,6 +176,8 @@ export function validateRenderDocument(value: unknown): RenderDocument {
     });
   }
 
+  const ab = new Vector3();
+  const ac = new Vector3();
   let count = 0;
   doc.meshes.forEach(({ vertices, triangles }, index) => {
     count += triangles.length;
@@ -183,6 +186,15 @@ export function validateRenderDocument(value: unknown): RenderDocument {
       if (a === b || b === c || a === c ||
           ![a, b, c].every(v => Number.isInteger(v) && v >= 0 && v < vertices.length)) {
         invalid(`/meshes/${index}/triangles/${i}`, "expected three distinct in-bounds integer indices");
+      }
+      const origin = vertices[a]!;
+      const second = vertices[b]!;
+      const third = vertices[c]!;
+      ab.set(second[0] - origin[0], second[1] - origin[1], second[2] - origin[2]);
+      ac.set(third[0] - origin[0], third[1] - origin[1], third[2] - origin[2]);
+      const normal = ab.cross(ac);
+      if (normal.x === 0 && normal.y === 0 && normal.z === 0) {
+        invalid(`/meshes/${index}/triangles/${i}`, "degenerate triangle");
       }
     });
   });
