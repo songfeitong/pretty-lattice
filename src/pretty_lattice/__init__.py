@@ -1,4 +1,19 @@
-"""Pretty Lattice package."""
+"""Build and render publication figures from crystals or Cartesian data.
+
+Scene holds atoms, bonds, geometry and labels. Camera sets the view, Frame
+controls output size and scale, and Session reuses a browser across renders.
+The geometry module provides periodic image, path and local frame helpers.
+
+    import pretty_lattice as pl
+
+    scene = pl.Scene.from_arrays([[0, 0, 0], [2, 0, 0]], ["Si", "O"], edges=[[0, 1]])
+    scene.camera = pl.Camera.cartesian(outward=(0, 0, 1), up=(0, 1, 0))
+    scene.frame = pl.Frame.fit(800, 600)
+    result = scene.render("pair.png")
+    xy = result.project(scene.atoms.positions)
+
+Use scene.compile() to inspect the RenderDocument without launching a browser.
+"""
 
 from importlib import import_module
 from typing import TYPE_CHECKING

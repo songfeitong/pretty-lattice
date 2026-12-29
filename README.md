@@ -107,7 +107,8 @@ The worker exits after five idle minutes. Use `prl worker status` to list worker
 
 ### Programmable Python API
 
-For data-driven styling, non-periodic clusters, directed arrows, translucent polygons, 3D-anchored labels, custom camera matrices, equal physical scale (`pixels_per_angstrom`), and exact 3D→2D Matplotlib projection (`result.project()`):
+Use `Scene` with crystal files, ASE objects or NumPy arrays. Set `shading="unlit"`
+for quantitative colors and `valign="middle"` to center labels vertically.
 
 ```python
 import pretty_lattice as pl
@@ -120,7 +121,9 @@ result = scene.render("SrTiO3.png", background="transparent")
 xy = result.project(scene.atoms.positions)
 ```
 
-For AI coding/research agents, see [skills/pretty-lattice/SKILL.md](skills/pretty-lattice/SKILL.md).
+See the [Python quickstart](skills/pretty-lattice/SKILL.md#python-engine-quickstart)
+for runnable cluster and periodic edge examples. Check `result.warnings` for
+software fallback and export warnings.
 
 ## Examples
 

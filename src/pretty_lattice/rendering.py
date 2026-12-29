@@ -46,6 +46,11 @@ class RenderResult:
     path: Path | None = None
 
     def project(self, points_xyz, *, convention="matplotlib") -> np.ndarray:
+        """Project Cartesian Å to (right, down) pixels in the exported image.
+
+        Matplotlib imshow(origin="upper") puts the top-left pixel center at
+        (0, 0). Use convention="canvas" for its top-left corner instead.
+        """
         return self.projection.project(points_xyz, convention=convention)
 
     def save(self, path) -> Path:

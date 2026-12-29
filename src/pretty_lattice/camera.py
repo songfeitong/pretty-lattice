@@ -10,6 +10,8 @@ from .render_document import CameraSpec, FitFrame, FixedFrame
 
 
 class Frame:
+    """Fit geometry with pixel padding or fix the scale in pixels per Å."""
+
     @staticmethod
     def fit(width_px, height_px, *, padding_px=48) -> FitFrame:
         return FitFrame(mode="fit", widthPx=width_px, heightPx=height_px, paddingPx=padding_px)
@@ -64,6 +66,8 @@ class _CrystalCamera:
 
 
 class Camera:
+    """Create an orthographic view from Cartesian or crystal directions."""
+
     @staticmethod
     def cartesian(outward, up=(0, 0, 1), target=(0, 0, 0)) -> CameraSpec:
         z, y, _ = frame_from_edges(outward, up)
@@ -73,6 +77,12 @@ class Camera:
 
     @classmethod
     def from_matrix(cls, R, *, target=(0, 0, 0), convention="world_to_camera") -> CameraSpec:
+        """Use a proper rotation matrix, e.g. scipy Rotation.as_matrix().
+
+        The default world_to_camera convention has rows [right, up, outward]
+        in world coordinates. Outward points toward the viewer. Use
+        camera_to_world if these axes are columns. Target is in Å.
+        """
         matrix = _array(R, (3, 3), "R")
         if convention == "camera_to_world":
             matrix = matrix.T

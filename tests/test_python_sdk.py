@@ -1,3 +1,4 @@
+import inspect
 import subprocess
 import sys
 from pathlib import Path
@@ -288,6 +289,89 @@ def test_repeated_edge_provenance():
     assert [a.shaftRadius for a in scene.compile().arrows] == [0.1, 0.2, 0.1, 0.2]
 
 
+def test_explicit_primitive_signatures():
+    scene = pl.Scene()
+    arrow = {"radius", "head_radius", "head_length", "color", "opacity", "shading"}
+    cylinder = {"radius", "color", "start_color", "end_color", "opacity", "shading", "clearance"}
+    for method, keywords in [
+        (scene.arrows, arrow),
+        (scene.arrows.between, arrow | {"clearance"}),
+        (scene.cylinders, cylinder),
+        (scene.cylinders.between, cylinder),
+        (scene.lines, {"width_px", "color", "opacity", "dash"}),
+        (scene.labels, {"offset_px", "font_size_px", "color", "opacity", "align", "valign"}),
+        (scene.spheres, {"color", "opacity", "radius", "shading"}),
+        (scene.mesh, {"color", "opacity", "edges", "shading"}),
+        (scene.polygon, {"color", "opacity", "edges", "shading"}),
+    ]:
+        params = inspect.signature(method).parameters
+        assert all(p.kind != p.VAR_KEYWORD for p in params.values())
+        for name in keywords:
+            assert params[name].kind == inspect.Parameter.KEYWORD_ONLY
+            assert params[name].annotation is not inspect.Parameter.empty
+        if "shading" in keywords:
+            assert params["shading"].default == "lit"
+    assert inspect.signature(scene.arrows.between).parameters["clearance"].default == "atoms"
+    assert inspect.signature(scene.cylinders.between).parameters["clearance"].default == 0.0
+    assert inspect.signature(scene.labels).parameters["valign"].default == "baseline"
+
+
+def test_shading_and_centered_labels():
+    scene = pl.Scene.from_arrays([[0, 0, 0], [2, 0, 0]], ["Si", "O"], edges=[[0, 1]])
+    scene.atoms.where(element="Si").style(shading="unlit").set(radius=0.5)
+    scene.bonds.set(shading="unlit").style(opacity=0.5)
+    assert list(scene.atoms.shading) == ["unlit", "lit"]
+    edges = scene.edges(0, 1)
+    scene.cylinders.between(edges, shading="unlit")
+    scene.arrows.between(edges, shading="unlit")
+    scene.spheres(XYZ, shading=["unlit", "lit"])
+    scene.cylinders(XYZ, XYZ + 1, shading="unlit", clearance=0.1)
+    scene.arrows(XYZ, XYZ + 1, shading="unlit")
+    scene.mesh(np.eye(3), [[0, 1, 2]], shading="unlit")
+    scene.polygon(np.eye(3), shading="unlit")
+    scene.labels(
+        scene.atoms.positions,
+        scene.atoms.elements,
+        offset_px=(0, 0),
+        align="center",
+        valign=["middle", "bottom"],
+    )
+    doc = scene.compile()
+    assert [s.shading for s in doc.spheres] == ["unlit", "lit"] * 2
+    assert all(p.shading == "unlit" for p in [*doc.cylinders, *doc.arrows, *doc.meshes])
+    assert doc.arrows[0].start == [0.5, 0, 0] and doc.arrows[0].end == [1.6, 0, 0]
+    assert doc.cylinders[1].start == [0, 0, 0]
+    assert np.linalg.norm(doc.cylinders[2].start - XYZ[0]) == pytest.approx(0.1)
+    assert [label.valign for label in doc.labels] == ["middle", "bottom"]
+    assert doc.labels[0].align == "center" and doc.labels[0].offsetPx == [0, 0]
+    with pytest.raises(ValueError, match="shading"):
+        scene.atoms.set(radius=2, shading="unlit-invalid")
+    assert scene.atoms.radii[0] == 0.5
+    with pytest.raises(ValueError, match="valign"):
+        scene.labels(XYZ, "A", valign="center")
+
+
+@pytest.mark.parametrize(
+    "alias,expected",
+    [
+        ("white", "#ffffff"),
+        ("black", "#000000"),
+        ("transparent", "transparent"),
+        ("#AbCDEF", "#abcdef"),
+    ],
+)
+def test_background_aliases(alias, expected):
+    scene = pl.Scene()
+    scene.background = alias
+    assert scene.background == scene.compile().background == expected
+    assert scene.compile(background="black").background == "#000000"
+    assert scene.background == expected
+    with pytest.raises(ValueError, match=r"transparent.*white.*black.*#RRGGBB"):
+        scene.render(background="blue")
+    with pytest.raises(ValueError, match="background"):
+        scene.background = "#fff"
+
+
 def test_raw_geometry():
     scene = pl.Scene()
     scene.spheres(XYZ, radius=[0.1, 0.2], color=[[1, 0, 0, 0.7], [0, 1, 0, 0.8]], opacity=0.5)
@@ -437,7 +521,11 @@ def test_sdk_render_paths_and_session(monkeypatch, projection, tmp_path):
     monkeypatch.setattr(render_client, "render_document", render)
     scene = pl.Scene.from_arrays(XYZ)
     output = tmp_path / "image.pdf"
-    result = scene.render(output, size=(250, 200), pixels_per_angstrom=10, no_daemon=True)
+    result = scene.render(
+        output, size=(250, 200), pixels_per_angstrom=10, background="black", no_daemon=True
+    )
+    assert calls[0][0].background == "#000000"
+    assert scene.background == "#ffffff"
     assert result.path == output and output.read_bytes() == result.data == b"rendered"
     assert result.backend == "gpu" and result.webgl_renderer == "test" and result.elapsed_ms >= 0
     assert calls[0][0].frame.pixelsPerAngstrom == 10 and calls[0][1]["no_daemon"]
@@ -464,6 +552,43 @@ def test_sdk_render_paths_and_session(monkeypatch, projection, tmp_path):
             frame = pl.Frame.fit(250, 200)
             assert session.render(scene, frame=frame).projection.widthPx == 250
     assert sessions[0] is sessions[1] and sessions[0].state == SessionState.STOPPED
+
+
+@pytest.mark.parametrize("backend", ["auto", "software"])
+def test_sdk_surfaces_fallback_alongside_browser_warnings(monkeypatch, projection, backend):
+    from pretty_lattice.render_protocol import RenderError, RenderWarning
+
+    attempts = []
+
+    def attempt(job, browser, selected, deadline, verbose):
+        attempts.append(selected)
+        if selected == "gpu":
+            return RenderError(
+                stage="render", code="webgl2-context-creation-failed", message="GPU failed"
+            )
+        meta = RenderMeta(
+            kind="document",
+            fileName="out.png",
+            mimeType="image/png",
+            width=250,
+            height=200,
+            projection=projection,
+            warnings=(RenderWarning(code="missing-glyph", path="/labels/0/text", message="x"),),
+            webglRenderer="SwiftShader",
+        )
+        return RenderResult(b"image", meta)
+
+    monkeypatch.setattr(render_engine, "_attempt", attempt)
+    result = pl.Scene().render(
+        size=(250, 200), browser=Path(sys.executable), backend=backend, no_daemon=True
+    )
+    assert result.backend == "software"
+    assert attempts == (["gpu", "software"] if backend == "auto" else ["software"])
+    codes = [w.code for w in result.warnings]
+    if backend == "auto":
+        assert codes == ["missing-glyph", "webgl2-gpu-fallback-to-software"]
+    else:
+        assert codes == ["missing-glyph"]
 
 
 def test_one_shot_uses_real_job(monkeypatch, projection):
