@@ -16,9 +16,8 @@ from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResul
 from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
 
 if TYPE_CHECKING:
-    from subprocess import Popen
-
     from pretty_lattice.render_document import RenderDocument
+    from pretty_lattice.render_engine import _Browser
 
 
 class SessionState(StrEnum):
@@ -56,7 +55,7 @@ class RenderSession:
         self._server = ExitStack()
         self._url: str | None = None
         self._chrome = ExitStack()
-        self._process: Popen | None = None
+        self._running: _Browser | None = None
         self._cache = RenderCache()
         self._serial = threading.RLock()
         self._condition = threading.Condition()
@@ -182,11 +181,11 @@ class RenderSession:
         engine._remaining(deadline)
         if self.verbose:
             print(f"Launching {self._executable} ({backend})", file=sys.stderr)
-        self._profile = self._chrome.enter_context(TemporaryDirectory(prefix="prl-render-"))
-        self._process = engine._launch_browser(
-            self._executable, self._profile, backend, self._url, self.verbose
+        profile = self._chrome.enter_context(TemporaryDirectory(prefix="prl-render-"))
+        self._running = engine._launch_browser(
+            self._executable, profile, backend, self._url, self.verbose
         )
-        self._chrome.callback(engine._stop_browser, self._process)
+        self._chrome.callback(engine._stop_browser, self._running)
         with self._condition:
             self._check_open()
             self._state = SessionState.READY
@@ -195,7 +194,7 @@ class RenderSession:
         with self._condition:
             if not self.closing:
                 self._state = SessionState.RECOVERING
-        self._process = None
+        self._running = None
         self._chrome.close()
         with self._condition:
             self._generation += 1
@@ -211,19 +210,19 @@ class RenderSession:
             self._check_open()
             if job.cancelled is not None and job.cancelled.is_set():
                 raise CancelledError
-            if self._process is not None and self._process.poll() is not None:
+            if self._running is not None and self._running.process.poll() is not None:
                 self._recycle()
-            if self._process is None:
+            if self._running is None:
                 self._start_browser(backend, deadline)
             with self._condition:
                 self._check_open()
-                if self._state != SessionState.READY or self._process is None:
+                if self._state != SessionState.READY or self._running is None:
                     raise RuntimeError("Render worker is not ready.")
                 self._state = SessionState.BUSY
                 self._job = job
                 self._dispatched = False
                 self._condition.notify_all()
-            outcome = _wait_for_result(job, self._process, deadline, self._profile)
+            outcome = _wait_for_result(job, self._running, deadline)
             recycle = isinstance(outcome, RenderError)
             return outcome
         except CancelledError as exc:

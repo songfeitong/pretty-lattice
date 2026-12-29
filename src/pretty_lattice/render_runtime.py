@@ -55,6 +55,11 @@ def runtime_dir() -> Path:
     return root
 
 
+def display_environment() -> tuple[str, str]:
+    # DISPLAY= and WAYLAND_DISPLAY= explicitly clear inherited display settings.
+    return os.environ.get("DISPLAY", ""), os.environ.get("WAYLAND_DISPLAY", "")
+
+
 def fingerprint(browser: Path, backend: Backend, idle: float) -> str:
     package = Path(__file__).resolve().parent
     static = resolve_static_root()
@@ -69,7 +74,7 @@ def fingerprint(browser: Path, backend: Backend, idle: float) -> str:
 
     add((PROTOCOL_VERSION, __version__, package, sys.executable, sys.prefix, backend, idle))
     if sys.platform.startswith("linux"):
-        add((os.environ.get("DISPLAY"), os.environ.get("WAYLAND_DISPLAY")))
+        add(display_environment())
     stamp(browser.resolve())
     stamp(package / "structures/scene_contract.json")
     data_dir = package / "data"

@@ -198,9 +198,10 @@ def chrome(tmp_path, monkeypatch):
         assert process.profile.is_dir()
         launches.append(process)
         ready.set()
-        return process
+        return engine._Browser(process, None)
 
-    def stop(process):
+    def stop(browser):
+        process = browser.process
         assert not process.stopped
         process.stopped = True
 

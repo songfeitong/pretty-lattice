@@ -132,6 +132,9 @@ def test_linux_fingerprint_tracks_display(monkeypatch):
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     headless = runtime.fingerprint(BROWSER, "auto", 5.0)
+    monkeypatch.setenv("DISPLAY", "")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "")
+    assert runtime.fingerprint(BROWSER, "auto", 5.0) == headless
     monkeypatch.setenv("DISPLAY", ":1")
     x11 = runtime.fingerprint(BROWSER, "auto", 5.0)
     monkeypatch.delenv("DISPLAY")

@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 import uvicorn
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from pretty_lattice.browser_stderr import BrowserStderr
 from pretty_lattice.figure_spec import (
     FigureSpec,
     FigureSpecPatch,
@@ -36,6 +37,7 @@ from pretty_lattice.render_client import (
 from pretty_lattice.render_client import _publish as _publish
 from pretty_lattice.render_document import RenderDocument
 from pretty_lattice.render_protocol import Backend, RenderWarning
+from pretty_lattice.render_runtime import display_environment
 from pretty_lattice.server.app import create_app, resolve_static_root
 from pretty_lattice.server.launch_session import (
     LaunchSession,
@@ -50,9 +52,15 @@ if TYPE_CHECKING:
     from pretty_lattice.structures.scene_builder import SceneBuildOptions
 
 
+@dataclass
+class _Browser:
+    process: subprocess.Popen
+    stderr: BrowserStderr | None
+
+
 def _launch_browser(
     browser: Path, profile: str, backend: Backend, url: str, verbose: bool
-) -> subprocess.Popen:
+) -> _Browser:
     args = [
         str(browser),
         "--headless",
@@ -64,31 +72,35 @@ def _launch_browser(
         args.extend(["--use-gl=angle", "--use-angle=swiftshader"])
     else:
         args.append("--enable-gpu")
-        if sys.platform.startswith("linux") and not (
-            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        ):
+        if sys.platform.startswith("linux") and not any(display_environment()):
             args.extend(["--use-gl=angle", "--use-angle=gl-egl"])
-    # Chromium and its children may keep writing throughout a warm session.
-    with nullcontext() if verbose else (Path(profile) / "stderr.log").open("wb") as stderr:
-        return subprocess.Popen(
-            [*args, url],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=stderr,
-            start_new_session=os.name != "nt",
-            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
-        )
+    process = subprocess.Popen(
+        [*args, url],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=None if verbose else subprocess.PIPE,
+        bufsize=0,
+        start_new_session=os.name != "nt",
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+    )
+    try:
+        return _Browser(process, BrowserStderr(process.stderr) if process.stderr else None)
+    except BaseException:
+        if process.stderr:
+            process.stderr.close()
+        _stop_process_group(process)
+        raise
 
 
-def _stderr_tail(profile: str) -> str:
-    with suppress(OSError), (Path(profile) / "stderr.log").open("rb") as log:
-        size = log.seek(0, os.SEEK_END)
-        log.seek(max(0, size - 2048))
-        return log.read(2048).decode(errors="replace").strip()
-    return ""
+def _stop_browser(browser: _Browser) -> None:
+    try:
+        _stop_process_group(browser.process)
+    finally:
+        if browser.stderr:
+            browser.stderr.close()
 
 
-def _stop_browser(process: subprocess.Popen) -> None:
+def _stop_process_group(process: subprocess.Popen) -> None:
     if os.name == "nt":
         if process.poll() is None:
             with suppress(OSError):
@@ -177,16 +189,16 @@ def _attempt(
     if verbose:
         print(f"Launching {browser} ({backend})", file=sys.stderr)
     with _serve(job, deadline, verbose) as url, TemporaryDirectory(prefix="prl-render-") as profile:
-        process = _launch_browser(browser, profile, backend, url, verbose)
+        running = _launch_browser(browser, profile, backend, url, verbose)
         try:
-            return _wait_for_result(job, process, deadline, profile)
+            return _wait_for_result(job, running, deadline)
         finally:
             job.cancel()
-            _stop_browser(process)
+            _stop_browser(running)
 
 
 def _wait_for_result(
-    job: RenderJob, process: subprocess.Popen, deadline: float, profile: str
+    job: RenderJob, browser: _Browser, deadline: float
 ) -> RenderResult | RenderError:
     while True:
         if job.cancelled is not None and job.cancelled.is_set():
@@ -195,11 +207,11 @@ def _wait_for_result(
         try:
             return job.wait(interval)
         except TimeoutError:
-            status = process.poll()
+            status = browser.process.poll()
             if status is not None and not job.done():
                 message = f"Browser exited before rendering (exit code {status})."
-                if tail := _stderr_tail(profile):
-                    message += f"\n{tail}"
+                if browser.stderr and (summary := browser.stderr.summary()):
+                    message += f"\n{summary}"
                 raise RuntimeError(message) from None
 
 

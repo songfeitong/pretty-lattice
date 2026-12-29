@@ -6,8 +6,9 @@ import socket
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import httpx
@@ -214,6 +215,7 @@ def test_discovery_precedence(monkeypatch, tmp_path):
     "platform,display,wayland,egl",
     [
         ("linux", None, None, True),
+        ("linux", "", "", True),
         ("linux", ":1", None, False),
         ("linux", None, "wayland-0", False),
         ("darwin", None, None, False),
@@ -228,9 +230,15 @@ def test_browser_flags_and_process_group(
             monkeypatch.delenv(key, raising=False)
         else:
             monkeypatch.setenv(key, value)
-    monkeypatch.setattr(engine.subprocess, "Popen", lambda args, **kwargs: (args, kwargs))
+
+    def launch(args, **kwargs):
+        return SimpleNamespace(args=args, kwargs=kwargs, stderr=None)
+
+    monkeypatch.setattr(engine.subprocess, "Popen", launch)
     url = "http://127.0.0.1:123/render#secret"
-    args, kwargs = engine._launch_browser(Path("chrome"), str(tmp_path), backend, url, False)
+    browser = engine._launch_browser(Path("chrome"), str(tmp_path), backend, url, False)
+    args, kwargs = browser.process.args, browser.process.kwargs
+    assert kwargs["stderr"] == subprocess.PIPE
     assert args[-1] == url
     assert {
         "--headless",
@@ -249,23 +257,110 @@ def test_browser_flags_and_process_group(
         assert kwargs["start_new_session"]
 
 
-@pytest.mark.parametrize("verbose", [False, True])
-def test_early_exit_stderr_tail(tmp_path, monkeypatch, verbose, capfd):
+def fake_browser(monkeypatch, expression):
     popen = subprocess.Popen
 
     def launch(args, **kwargs):
-        code = "import sys; sys.stderr.write('prefix' + 'x'*100000 + 'No usable sandbox!'); exit(7)"
+        code = f"import sys; sys.stderr.buffer.write({expression}); sys.exit(7)"
         return popen([sys.executable, "-c", code], **kwargs)
 
     monkeypatch.setattr(engine.subprocess, "Popen", launch)
-    process = engine._launch_browser(Path("chrome"), str(tmp_path), "gpu", "url", verbose)
-    assert process.wait(timeout=5) == 7
+
+
+@pytest.mark.parametrize("session", [False, True])
+def test_browser_crash_keeps_sandbox_failure_and_stack_tail(monkeypatch, session):
+    crash = b"[123:456:FATAL:zygote_host.cc:101] No usable sandbox!\n"
+    trace = b"#01 0x123456789abc chromium\n" * 103 + b"[end of stack trace]"
+    fake_browser(monkeypatch, repr(crash + trace))
+    monkeypatch.setattr(engine, "_serve", lambda *args: nullcontext("url"))
     with pytest.raises(RuntimeError, match="exit code 7") as error:
-        engine._wait_for_result(make_job(), process, engine.time.monotonic() + 5, str(tmp_path))
+        if session:
+            with engine.RenderSession(browser=Path(sys.executable), timeout=5) as renderer:
+                renderer.render_job(make_job())
+        else:
+            engine.run_browser(make_job(), Path(sys.executable), "gpu", 5, False)
     message = str(error.value)
-    assert "prefix" not in message and len(message) < 2150
-    assert ("No usable sandbox!" in message) == (not verbose)
-    assert ("No usable sandbox!" in capfd.readouterr().err) == verbose
+    assert message.count("No usable sandbox!") == 1
+    assert message.endswith("[end of stack trace]")
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_browser_short_stderr_is_exact(tmp_path, monkeypatch, verbose, capfd):
+    diagnostic = "  [ERROR] short diagnostic\nnext line\n"
+    fake_browser(monkeypatch, repr(diagnostic.encode()))
+    browser = engine._launch_browser(Path("chrome"), str(tmp_path), "gpu", "url", verbose)
+    try:
+        with pytest.raises(RuntimeError) as error:
+            engine._wait_for_result(make_job(), browser, engine.time.monotonic() + 5)
+        message = "Browser exited before rendering (exit code 7)."
+        assert str(error.value) == (message if verbose else message + "\n" + diagnostic)
+        assert capfd.readouterr().err == (diagnostic if verbose else "")
+    finally:
+        engine._stop_browser(browser)
+
+
+def test_browser_stderr_flood_is_bounded(tmp_path, monkeypatch):
+    fake_browser(
+        monkeypatch,
+        r"b'prefix' + b'x' * (4 << 20) + b'\n[ERROR] GPU failed\n[FATAL] No usable sandbox!\n'"
+        r" + b'y' * (4 << 20) + b'suffix'",
+    )
+    browser = engine._launch_browser(Path("chrome"), str(tmp_path), "gpu", "url", False)
+    try:
+        assert browser.process.wait(timeout=5) == 7
+        assert not (tmp_path / "stderr.log").exists()
+        capture = browser.stderr
+        summary = capture.summary()
+        assert summary.startswith("prefix") and summary.endswith("suffix")
+        assert summary.count("...") == 2
+        assert summary.count("[ERROR] GPU failed") == 1
+        assert summary.count("[FATAL] No usable sandbox!") == 1
+        assert len(summary.encode()) <= 4096
+        stored = len(capture._head) + len(capture._tail)
+        assert stored + sum(map(len, capture._lines)) <= 4096
+    finally:
+        engine._stop_browser(browser)
+
+
+@pytest.mark.parametrize("marker_offset", [4096 - 1792, 4096 - 2])
+def test_stderr_split_fatal_survives_later_errors(marker_offset):
+    read_fd, write_fd = os.pipe()
+    capture = engine.BrowserStderr(os.fdopen(read_fd, "rb", buffering=0))
+    with os.fdopen(write_fd, "wb", buffering=0) as pipe:
+        prefix = b"\n[123:456:"
+        pipe.write(b"x" * (marker_offset - len(prefix)) + prefix + b"FA")
+        pipe.write(b"TAL: failed to initialize\n")
+        for index in range(100):
+            pipe.write(f"ERROR: failed again on attempt {index}\n".encode())
+        pipe.write(b"y" * 4096)
+    try:
+        summary = capture.summary()
+        assert summary.count("[123:456:FATAL: failed to initialize") == 1
+        assert "ERROR: failed again on attempt 99" in summary
+        assert len(summary.encode()) <= 4096
+    finally:
+        capture.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+def test_stderr_cleanup_does_not_require_eof():
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(write_fd, "wb", buffering=0) as inherited:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "pass"], stderr=inherited, start_new_session=True
+        )
+        pipe = os.fdopen(read_fd, "rb", buffering=0)
+        capture = engine.BrowserStderr(pipe)
+        browser = engine._Browser(process, capture)
+        inherited.write(b"early exit")
+        assert process.wait(timeout=5) == 0
+        start = engine.time.monotonic()
+        try:
+            assert capture.summary() == "early exit"
+        finally:
+            engine._stop_browser(browser)
+        assert engine.time.monotonic() - start < 1
+        assert pipe.closed and not capture._reader.is_alive()
 
 
 @pytest.mark.parametrize(
@@ -333,7 +428,7 @@ def test_real_local_server_and_browser_cleanup(tmp_path, monkeypatch, mode):
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         )
         launched.append((process, profile, parsed.port))
-        return process
+        return engine._Browser(process, None)
 
     monkeypatch.setattr(engine, "_launch_browser", launch)
     if mode == "interrupt":
@@ -415,7 +510,7 @@ def test_browser_escalation_targets_group_after_leader_exits(monkeypatch):
     signals = []
     monkeypatch.setattr(os, "killpg", lambda pid, sig: signals.append((pid, sig)))
     monkeypatch.setattr(engine.time, "monotonic", iter([0, 1, 3]).__next__)
-    engine._stop_browser(process)
+    engine._stop_browser(engine._Browser(process, None))
     assert signals == [(2345, signal.SIGTERM), (2345, 0), (2345, signal.SIGKILL)]
 
 
