@@ -1,5 +1,5 @@
 import type { AtomRadiusModel, AtomSpec } from "../api/scene";
-import elementRadii from "../data/element-radii.json";
+import elementRadii from "../../../src/pretty_lattice/data/element-radii.json";
 
 interface ElementRadiiData {
   elements: Record<string, Record<AtomRadiusModel, number>>;

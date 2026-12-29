@@ -1,11 +1,11 @@
 import type { CSSProperties } from "react";
 
 import type { AtomSpec } from "../api/scene";
-import colormapCatalogData from "../data/colormaps/catalog.json";
-import jmolSoftColormap from "../data/colormaps/presets/jmol-soft.json";
-import jmolColormap from "../data/colormaps/presets/jmol.json";
-import vestaSoftColormap from "../data/colormaps/presets/vesta-soft.json";
-import vestaColormap from "../data/colormaps/presets/vesta.json";
+import colormapCatalogData from "../../../src/pretty_lattice/data/colormaps/catalog.json";
+import jmolSoftColormap from "../../../src/pretty_lattice/data/colormaps/presets/jmol-soft.json";
+import jmolColormap from "../../../src/pretty_lattice/data/colormaps/presets/jmol.json";
+import vestaSoftColormap from "../../../src/pretty_lattice/data/colormaps/presets/vesta-soft.json";
+import vestaColormap from "../../../src/pretty_lattice/data/colormaps/presets/vesta.json";
 import {
   createAutoDistinctElementColorOverrides,
   type ElementColorOverrides,
@@ -53,10 +53,10 @@ export interface ColorSchemeOption {
 }
 
 const STATIC_COLORMAP_MODULES: Record<string, unknown> = {
-  "../data/colormaps/presets/jmol-soft.json": jmolSoftColormap,
-  "../data/colormaps/presets/jmol.json": jmolColormap,
-  "../data/colormaps/presets/vesta-soft.json": vestaSoftColormap,
-  "../data/colormaps/presets/vesta.json": vestaColormap,
+  "../../../src/pretty_lattice/data/colormaps/presets/jmol-soft.json": jmolSoftColormap,
+  "../../../src/pretty_lattice/data/colormaps/presets/jmol.json": jmolColormap,
+  "../../../src/pretty_lattice/data/colormaps/presets/vesta-soft.json": vestaSoftColormap,
+  "../../../src/pretty_lattice/data/colormaps/presets/vesta.json": vestaColormap,
 };
 const COLORMAP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLORMAP_FILE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.json$/;
@@ -247,7 +247,7 @@ export function validateColormapCatalogIndex(data: unknown): ColormapCatalogInde
 
 function collectBundledColormapData(): Record<string, unknown> {
   if (typeof import.meta.glob === "function") {
-    return import.meta.glob("../data/colormaps/presets/*.json", {
+    return import.meta.glob("../../../src/pretty_lattice/data/colormaps/presets/*.json", {
       eager: true,
       import: "default",
     });

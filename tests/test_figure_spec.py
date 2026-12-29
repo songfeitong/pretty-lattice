@@ -24,7 +24,8 @@ from pretty_lattice.figure_spec import (
 )
 from pretty_lattice.structures.contract import BOND_ALGORITHM_LABELS
 
-CATALOGS = Path(__file__).resolve().parents[1] / "web/src/data"
+WEB_CATALOGS = Path(__file__).resolve().parents[1] / "web/src/data"
+PY_DATA = Path(__file__).resolve().parents[1] / "src/pretty_lattice/data"
 CUTOFF = {"minAngstrom": 0, "maxAngstrom": 2.3}
 
 
@@ -63,8 +64,8 @@ def test_schema_matches_catalogs_and_describes_strict_objects():
     assert definitions["FigureExportSpec"]["then"]["properties"]["background"] == {
         "not": {"const": "transparent"}
     }
-    materials = json.loads((CATALOGS / "material-presets/catalog.json").read_text())
-    colors = json.loads((CATALOGS / "colormaps/catalog.json").read_text())
+    materials = json.loads((WEB_CATALOGS / "material-presets/catalog.json").read_text())
+    colors = json.loads((PY_DATA / "colormaps/catalog.json").read_text())
     assert (
         definitions["FigureSceneSpec"]["properties"]["material"]["enum"]
         == list(MATERIAL_PRESETS)

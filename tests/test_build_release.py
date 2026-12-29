@@ -82,9 +82,25 @@ def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
         b'<script type="module" src="./assets/index.js"></script>'
         b"</head></html>"
     )
+    data_entries = {
+        f"pretty_lattice/{rel}": b"{}" for rel in build_release.REQUIRED_PACKAGE_DATA_FILES
+    }
     valid_wheel = tmp_path / "pretty_lattice-0.2.0-py3-none-any.whl"
     _write_zip(
         valid_wheel,
+        {
+            "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
+            **data_entries,
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    build_release.verify_wheel_static_assets(valid_wheel)
+
+    missing_data_wheel = tmp_path / "missing-data.whl"
+    _write_zip(
+        missing_data_wheel,
         {
             "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
             "pretty_lattice/web_static/index.html": index_html,
@@ -92,7 +108,8 @@ def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
             "pretty_lattice/web_static/assets/app.css": b"body{}",
         },
     )
-    build_release.verify_wheel_static_assets(valid_wheel)
+    with pytest.raises(SystemExit, match="pretty_lattice/data/element-radii.json"):
+        build_release.verify_wheel_static_assets(missing_data_wheel)
 
     missing_contract = tmp_path / "missing-contract.whl"
     _write_zip(
@@ -127,6 +144,10 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
         b'<script type="module" src="/assets/index.js"></script>'
         b"</head></html>"
     )
+    sdist_data_entries = {
+        f"pretty_lattice-0.2.0/src/pretty_lattice/{rel}": b"{}"
+        for rel in build_release.REQUIRED_PACKAGE_DATA_FILES
+    }
     valid_sdist = tmp_path / "pretty_lattice-0.2.0.tar.gz"
     _write_tar_gz(
         valid_sdist,
@@ -135,6 +156,7 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
             "pretty_lattice-0.2.0/src/pretty_lattice/structures/scene_contract.json": (
                 b'{"version": 2}'
             ),
+            **sdist_data_entries,
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/index.js": b"console.log(1)",
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",

@@ -157,6 +157,14 @@ def publish_release_artifacts(staging_dir: Path, dist_dir: Path) -> list[Path]:
 
 WHEEL_SCENE_CONTRACT = "pretty_lattice/structures/scene_contract.json"
 SDIST_SCENE_CONTRACT_SUFFIX = "/src/pretty_lattice/structures/scene_contract.json"
+REQUIRED_PACKAGE_DATA_FILES = (
+    "data/element-radii.json",
+    "data/colormaps/catalog.json",
+    "data/colormaps/presets/vesta-soft.json",
+    "data/colormaps/presets/vesta.json",
+    "data/colormaps/presets/jmol-soft.json",
+    "data/colormaps/presets/jmol.json",
+)
 
 
 class _AssetReferenceParser(HTMLParser):
@@ -203,6 +211,10 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
         missing: list[str] = []
         if WHEEL_SCENE_CONTRACT not in names:
             missing.append(WHEEL_SCENE_CONTRACT)
+        for rel in REQUIRED_PACKAGE_DATA_FILES:
+            expected = f"pretty_lattice/{rel}"
+            if expected not in names:
+                missing.append(expected)
         if index_name not in names:
             missing.append(index_name)
         if not has_assets:
@@ -238,6 +250,10 @@ def verify_sdist_static_assets(sdist_path: Path) -> None:
             missing.append("pyproject.toml")
         if not has_scene_contract:
             missing.append("src/pretty_lattice/structures/scene_contract.json")
+        for rel in REQUIRED_PACKAGE_DATA_FILES:
+            suffix = f"/src/pretty_lattice/{rel}"
+            if not any(name.endswith(suffix) for name in names):
+                missing.append(f"src/pretty_lattice/{rel}")
         if not index_entries:
             missing.append("src/pretty_lattice/web_static/index.html")
         if not has_assets:

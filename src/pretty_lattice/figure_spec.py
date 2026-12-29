@@ -24,7 +24,8 @@ from pretty_lattice.structures.contract import BOND_ALGORITHM_LABELS, BondAlgori
 
 FIGURE_SPEC_VERSION: Literal[1] = 1
 
-# Keep synced with web/src/data/{material-presets,colormaps}/catalog.json.
+# Keep synced with web/src/data/material-presets/catalog.json
+# and src/pretty_lattice/data/colormaps/catalog.json.
 Material = Literal["modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"]
 ColorScheme = Literal["vesta-soft", "vesta", "jmol-soft", "jmol"]
 ExportBackground = Literal["white", "black", "transparent"]

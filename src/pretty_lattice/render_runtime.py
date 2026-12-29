@@ -70,6 +70,10 @@ def fingerprint(browser: Path, backend: Backend, idle: float) -> str:
     add((PROTOCOL_VERSION, __version__, package, sys.executable, sys.prefix, backend, idle))
     stamp(browser.resolve())
     stamp(package / "structures/scene_contract.json")
+    data_dir = package / "data"
+    if data_dir.is_dir():
+        for path in sorted(data_dir.rglob("*.json")):
+            stamp(path)
     for path in sorted(package.rglob("*.py")):
         stamp(path)
     if static:
