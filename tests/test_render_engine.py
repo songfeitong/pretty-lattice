@@ -342,6 +342,41 @@ def test_stderr_split_fatal_survives_later_errors(marker_offset):
         capture.close()
 
 
+@pytest.mark.parametrize("chunk_size", [17, 256, 4096, 8192])
+def test_stderr_long_line_truncation_does_not_skip_fatal(chunk_size):
+    payload = b"x" * 1300 + b"\nERROR" + b"x" * 473 + b"FATAL: cannot initialize\n" + b"y" * 4500
+    read_fd, write_fd = os.pipe()
+    capture = engine.BrowserStderr(os.fdopen(read_fd, "rb", buffering=0))
+    with os.fdopen(write_fd, "wb", buffering=0) as pipe:
+        for index in range(0, len(payload), chunk_size):
+            pipe.write(payload[index : index + chunk_size])
+    try:
+        summary = capture.summary()
+        assert "FATAL: cannot initialize" in summary
+        assert len(summary.encode()) <= 4096
+    finally:
+        capture.close()
+
+
+def test_stderr_windows_branch_closes_without_eof(monkeypatch):
+    import pretty_lattice.browser_stderr as browser_stderr
+
+    monkeypatch.setattr(browser_stderr.os, "name", "nt")
+    for _ in range(4):
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(write_fd, "wb", buffering=0) as inherited:
+            pipe = os.fdopen(read_fd, "rb", buffering=0)
+            capture = browser_stderr.BrowserStderr(pipe)
+            inherited.write(b"early exit")
+            start = engine.time.monotonic()
+            try:
+                assert capture.summary() == "early exit"
+            finally:
+                capture.close()
+            assert engine.time.monotonic() - start < 1
+            assert pipe.closed and not capture._reader.is_alive()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 def test_stderr_cleanup_does_not_require_eof():
     read_fd, write_fd = os.pipe()

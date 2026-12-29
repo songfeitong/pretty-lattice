@@ -34,13 +34,26 @@ class BrowserStderr:
         # Only the reader closes the pipe. A descendant can keep the write end
         # open even after the browser's process group is gone.
         with pipe:
-            if os.name != "nt":
+            fd = pipe.fileno()
+            if os.name == "nt":
+                os.set_blocking(fd, False)
+                poll = None
+            else:
                 poll = select.poll()
                 poll.register(pipe, select.POLLIN)
             while not self._stop.is_set():
-                if os.name != "nt" and not poll.poll(50):
-                    continue
-                chunk = os.read(pipe.fileno(), 4096)
+                if poll is not None:
+                    if not poll.poll(50):
+                        continue
+                    chunk = os.read(fd, 4096)
+                else:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except BlockingIOError:
+                        self._stop.wait(0.05)
+                        continue
+                    except BrokenPipeError:
+                        break
                 if not chunk:
                     break
                 with self._lock:
@@ -64,9 +77,12 @@ class BrowserStderr:
             left = max(0, match.start() - _CONTEXT)
             left = max(left, window.rfind(b"\n", left, match.start()) + 1)
             right = window.find(b"\n", match.end(), left + _LINE_LIMIT)
-            pos = right + 1 if right >= 0 else left + _LINE_LIMIT
-            if start + pos > _HEAD:
-                self._remember(window[left:pos], start + left)
+            snippet_end = right + 1 if right >= 0 else left + _LINE_LIMIT
+            if start + snippet_end > _HEAD:
+                self._remember(window[left:snippet_end], start + left)
+            # Decouple scanning from line truncation so a marker crossing the
+            # line cutoff is still found regardless of chunk boundaries.
+            pos = right + 1 if right >= 0 else max(match.end(), snippet_end - _CONTEXT)
 
     def _remember(self, line: bytes, offset: int) -> None:
         if line in self._lines:
