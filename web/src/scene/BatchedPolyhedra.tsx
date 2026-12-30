@@ -170,6 +170,7 @@ export function createPolyhedronSurfaceBatchBuild({
   const edgePositions: number[] = [];
   const items: PolyhedronSurfaceRenderItem[] = [];
   const seenSurfaceFaceKeys = new Set<string>();
+  const seenEdgeKeys = new Set<string>();
   let maxIndexCount = 0;
   let maxVertexCount = 0;
 
@@ -193,9 +194,24 @@ export function createPolyhedronSurfaceBatchBuild({
       return;
     }
 
-    edgePositions.push(
-      ...extractPolyhedronEdgePositions(fullMeshData.positions, fullMeshData.indices),
+    const polyhedronEdgePositions = extractPolyhedronEdgePositions(
+      fullMeshData.positions,
+      fullMeshData.indices,
     );
+    for (let offset = 0; offset + 5 < polyhedronEdgePositions.length; offset += 6) {
+      const x0 = polyhedronEdgePositions[offset]!;
+      const y0 = polyhedronEdgePositions[offset + 1]!;
+      const z0 = polyhedronEdgePositions[offset + 2]!;
+      const x1 = polyhedronEdgePositions[offset + 3]!;
+      const y1 = polyhedronEdgePositions[offset + 4]!;
+      const z1 = polyhedronEdgePositions[offset + 5]!;
+      const edgeKey = polyhedronEdgeSegmentKey(x0, y0, z0, x1, y1, z1);
+      if (seenEdgeKeys.has(edgeKey)) {
+        continue;
+      }
+      seenEdgeKeys.add(edgeKey);
+      edgePositions.push(x0, y0, z0, x1, y1, z1);
+    }
 
     const surfaceMeshData =
       surfacePolyhedron === polyhedron
@@ -342,6 +358,41 @@ export function populateBatchedPolyhedraSurfaces(
   }
 }
 
+export function createPolyhedronEdgeLine({
+  fog,
+  lineWidthScale,
+  opacity,
+  positions,
+}: {
+  fog: boolean;
+  lineWidthScale: number;
+  opacity: number;
+  positions: number[];
+}): LineSegments2 | null {
+  if (positions.length === 0) {
+    return null;
+  }
+
+  const lineGeometry = new LineSegmentsGeometry();
+  lineGeometry.setPositions(positions);
+
+  const material = new LineMaterial({
+    alphaToCoverage: false,
+    color: POLYHEDRON_EDGE_COLOR,
+    depthWrite: false,
+    fog,
+    linewidth: POLYHEDRON_EDGE_LINE_WIDTH_PIXELS * lineWidthScale,
+    opacity: Math.min(1, opacity * POLYHEDRON_EDGE_OPACITY_RATIO),
+    side: DoubleSide,
+    transparent: true,
+    worldUnits: false,
+  });
+
+  const line = new LineSegments2(lineGeometry, material);
+  line.renderOrder = STRUCTURE_RENDER_ORDER.polyhedronEdge;
+  return line;
+}
+
 function PolyhedronEdges({
   fog,
   lineWidthScale,
@@ -353,30 +404,16 @@ function PolyhedronEdges({
   opacity: number;
   positions: number[];
 }) {
-  const edgeLine = useMemo(() => {
-    if (positions.length === 0) {
-      return null;
-    }
-
-    const lineGeometry = new LineSegmentsGeometry();
-    lineGeometry.setPositions(positions);
-
-    const material = new LineMaterial({
-      alphaToCoverage: true,
-      color: POLYHEDRON_EDGE_COLOR,
-      depthWrite: false,
-      fog,
-      linewidth: POLYHEDRON_EDGE_LINE_WIDTH_PIXELS * lineWidthScale,
-      opacity: Math.min(1, opacity * POLYHEDRON_EDGE_OPACITY_RATIO),
-      side: DoubleSide,
-      transparent: true,
-      worldUnits: false,
-    });
-
-    const line = new LineSegments2(lineGeometry, material);
-    line.renderOrder = STRUCTURE_RENDER_ORDER.polyhedronEdge;
-    return line;
-  }, [fog, lineWidthScale, opacity, positions]);
+  const edgeLine = useMemo(
+    () =>
+      createPolyhedronEdgeLine({
+        fog,
+        lineWidthScale,
+        opacity,
+        positions,
+      }),
+    [fog, lineWidthScale, opacity, positions],
+  );
 
   useEffect(() => {
     return () => {
@@ -390,6 +427,27 @@ function PolyhedronEdges({
   }
 
   return <primitive object={edgeLine} />;
+}
+
+export function polyhedronEdgeSegmentKey(
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+): string {
+  const hash0 = quantizedEdgeVertexKey(x0, y0, z0);
+  const hash1 = quantizedEdgeVertexKey(x1, y1, z1);
+  return hash0 < hash1 ? `${hash0}_${hash1}` : `${hash1}_${hash0}`;
+}
+
+function quantizedEdgeVertexKey(x: number, y: number, z: number): string {
+  return (
+    `${Math.round(Math.fround(x) * POLYHEDRON_EDGE_HASH_PRECISION)},` +
+    `${Math.round(Math.fround(y) * POLYHEDRON_EDGE_HASH_PRECISION)},` +
+    `${Math.round(Math.fround(z) * POLYHEDRON_EDGE_HASH_PRECISION)}`
+  );
 }
 
 export function extractPolyhedronEdgePositions(

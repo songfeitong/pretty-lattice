@@ -101,3 +101,86 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   ]);
   expect(result.draws.at(-1)[0]).toBe("?");
 });
+
+test("opaque polyhedra keep polygonOffset (3, 1) under depth peeling while peeled polyhedra use (0, 4)", () => {
+  const script = `
+    import { GlobalRegistrator } from "@happy-dom/global-registrator";
+    GlobalRegistrator.register();
+    import { Color } from "three";
+    import { prepareRenderDocument } from "./src/renderDocument/projection";
+    import { renderDocumentCanvas } from "./src/renderDocument/RenderDocumentScene";
+    import {
+      disposeOffscreenExportRenderer,
+      setOffscreenExportRendererRuntimeForTesting,
+    } from "./src/scene/exportRenderer";
+    import { allPrimitives } from "./tests/renderDocumentFixture";
+
+    HTMLCanvasElement.prototype.getContext = () => ({
+      drawImage() {},
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+    });
+
+    const polyOffsets = { opaque: null, transparent: null };
+    let passIndex = 0;
+    setOffscreenExportRendererRuntimeForTesting({
+      createWebGLRenderer(canvas) {
+        return {
+          domElement: canvas,
+          autoClear: true,
+          getClearColor: () => new Color(),
+          getClearAlpha: () => 0,
+          setRenderTarget() {},
+          render(scene) {
+            if (!scene.isScene) return;
+            const visibleMeshes = scene.children
+              .flatMap((c) => (c.type === "Group" ? (c.visible ? c.children : []) : [c]))
+              .filter((c) => "isBatchedMesh" in c && c.material?.polygonOffset);
+            if (visibleMeshes.length) {
+              const m = visibleMeshes[0].material;
+              const info = {
+                polygonOffset: m.polygonOffset,
+                polygonOffsetFactor: m.polygonOffsetFactor,
+                polygonOffsetUnits: m.polygonOffsetUnits,
+              };
+              if (passIndex === 0) polyOffsets.opaque = info;
+              else if (!polyOffsets.transparent) polyOffsets.transparent = info;
+              passIndex += 1;
+            }
+          },
+          resetState() {},
+          setPixelRatio() {},
+          setSize() {},
+          setClearColor() {},
+          setScissorTest() {},
+          getContext: () => ({
+            getContextAttributes: () => ({ premultipliedAlpha: true }),
+            isContextLost: () => false,
+          }),
+          dispose() {},
+          forceContextLoss() {},
+        };
+      },
+    });
+
+    const doc = allPrimitives();
+    doc.meshes = [
+      { ...doc.meshes[0], opacity: 1 },
+      { ...doc.meshes[0], opacity: 0.5 },
+    ];
+    await renderDocumentCanvas(prepareRenderDocument(doc));
+    await disposeOffscreenExportRenderer();
+    console.log(JSON.stringify(polyOffsets));
+  `;
+  const proc = Bun.spawnSync(["bun", "-e", script], {
+    cwd: `${import.meta.dir}/..`,
+    stderr: "pipe",
+    stdout: "pipe",
+  });
+  if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
+  const offsets = JSON.parse(proc.stdout.toString());
+  expect(offsets).toEqual({
+    opaque: { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 1 },
+    transparent: { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 4 },
+  });
+});

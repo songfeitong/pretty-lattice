@@ -3,9 +3,12 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 
-import { extractPolyhedronEdgePositions } from "../scene/BatchedPolyhedra";
+import {
+  extractPolyhedronEdgePositions,
+  polyhedronEdgeSegmentKey,
+} from "../scene/BatchedPolyhedra";
 import { localPoint, type PreparedRenderDocument } from "./projection";
-import { isVisible, type Stroke, type Vec3 } from "./schema";
+import { isVisible, lineStyleKey, type Stroke, type Vec3 } from "./schema";
 import { meshPositions } from "./solidBatches";
 
 export interface Segment {
@@ -19,14 +22,25 @@ export function* lineSegments({ document: doc, origin }: PreparedRenderDocument)
     if (!isVisible(line)) continue;
     yield { style: line, start: localPoint(line.start, origin), end: localPoint(line.end, origin) };
   }
+  const seenMeshEdges = new Set<string>();
   for (const mesh of doc.meshes) {
     if (!mesh.edges || !isVisible(mesh.edges) || !mesh.triangles.length) continue;
+    const styleKey = `${lineStyleKey(mesh.edges)}|${mesh.edges.color.toLowerCase()}|${mesh.edges.opacity}`;
     const p = extractPolyhedronEdgePositions(meshPositions(mesh, origin), mesh.triangles.flat());
     for (let i = 0; i < p.length; i += 6) {
+      const x0 = p[i]!;
+      const y0 = p[i + 1]!;
+      const z0 = p[i + 2]!;
+      const x1 = p[i + 3]!;
+      const y1 = p[i + 4]!;
+      const z1 = p[i + 5]!;
+      const edgeKey = `${styleKey}|${polyhedronEdgeSegmentKey(x0, y0, z0, x1, y1, z1)}`;
+      if (seenMeshEdges.has(edgeKey)) continue;
+      seenMeshEdges.add(edgeKey);
       yield {
         style: mesh.edges,
-        start: [p[i]!, p[i + 1]!, p[i + 2]!],
-        end: [p[i + 3]!, p[i + 4]!, p[i + 5]!],
+        start: [x0, y0, z0],
+        end: [x1, y1, z1],
       };
     }
   }

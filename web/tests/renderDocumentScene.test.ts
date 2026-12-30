@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { Matrix4, NoBlending, Vector3 } from "three";
+import { lineSegments } from "../src/renderDocument/lineBatches";
 import { localPoint, prepareRenderDocument } from "../src/renderDocument/projection";
 import { documentFog } from "../src/renderDocument/RenderDocumentScene";
 import { buildSceneBatches } from "../src/renderDocument/sceneBatches";
@@ -180,6 +181,54 @@ test("split cylinders, arrows, mesh edges and line styles batch independently of
     expect(l.material).toMatchObject({ depthTest: true, depthWrite: true, transparent: false, blending: NoBlending });
   }
   dispose();
+});
+
+test("deduplicates shared mesh edges with identical style while preserving distinct styles and explicit doc.lines", () => {
+  const sharedEdge = { color: "#cfd6e2" as const, opacity: 0.6, widthPx: 1 };
+  // Two adjacent squares in z = 0 sharing the vertical edge (1,0,0)-(1,1,0) with reversed winding.
+  const leftSquare = {
+    vertices: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]] as [number, number, number][],
+    triangles: [[0, 1, 2], [0, 2, 3]] as [number, number, number][],
+    color: "#336699" as const,
+    opacity: 0.5,
+    depthMode: "shell" as const,
+    edges: sharedEdge,
+  };
+  const rightSquare = {
+    vertices: [[1, 1, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0]] as [number, number, number][],
+    triangles: [[0, 1, 2], [0, 2, 3]] as [number, number, number][],
+    color: "#336699" as const,
+    opacity: 0.5,
+    depthMode: "shell" as const,
+    edges: { ...sharedEdge, color: "#CFD6E2" as const },
+  };
+  // Same shared edge deduplicated across the two squares: 4 + 4 - 1 = 7 edges.
+  const dedupDoc = fixture({ spheres: [], meshes: [leftSquare, rightSquare] });
+  expect(Array.from(lineSegments(prepareRenderDocument(dedupDoc)))).toHaveLength(7);
+
+  // Distinct color, opacity, or widthPx on the adjacent mesh preserves both copies of the shared edge (4 + 4 = 8).
+  for (const variant of [
+    { ...sharedEdge, color: "#ff0000" as const },
+    { ...sharedEdge, opacity: 0.8 },
+    { ...sharedEdge, widthPx: 2 },
+  ]) {
+    const distinctDoc = fixture({
+      spheres: [],
+      meshes: [leftSquare, { ...rightSquare, edges: variant }],
+    });
+    expect(Array.from(lineSegments(prepareRenderDocument(distinctDoc)))).toHaveLength(8);
+  }
+
+  // Explicit doc.lines are never deduplicated against each other or against mesh edges.
+  const explicitLinesDoc = fixture({
+    spheres: [],
+    meshes: [leftSquare, rightSquare],
+    lines: [
+      { start: [1, 0, 0], end: [1, 1, 0], ...sharedEdge, dash: null },
+      { start: [1, 1, 0], end: [1, 0, 0], ...sharedEdge, dash: null },
+    ],
+  });
+  expect(Array.from(lineSegments(prepareRenderDocument(explicitLinesDoc)))).toHaveLength(9);
 });
 
 const browser = process.env.PRETTY_LATTICE_BROWSER;

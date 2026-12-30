@@ -50,10 +50,12 @@ import {
   createCameraPoseSnapshot,
 } from "../src/scene/cameraPose";
 import {
+  createPolyhedronEdgeLine,
   createPolyhedronSurfaceBatchBuild,
   extractPolyhedronEdgePositions,
   populateBatchedPolyhedraSurfaces,
 } from "../src/scene/BatchedPolyhedra";
+import { createCellFrameLine } from "../src/scene/CellFrame";
 import {
   atomBatchCapacityKey,
   atomBatchContentKey,
@@ -1318,7 +1320,7 @@ describe("computeSceneLayout", () => {
     expect(batch?.edgePositions).toHaveLength(36);
   });
 
-  test("deduplicates coincident polyhedron surface faces across the batch", () => {
+  test("deduplicates coincident polyhedron surface faces and edges across the batch", () => {
     const scene = sceneWithOffCenterAtoms();
     const batch = createPolyhedronSurfaceBatchBuild({
       atoms: scene.atoms,
@@ -1342,7 +1344,43 @@ describe("computeSceneLayout", () => {
     expect(batch.maxVertexCount).toBe(4);
     expect(batch.maxIndexCount).toBe(12);
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0]);
-    expect(batch.edgePositions).toHaveLength(72);
+    expect(batch.edgePositions).toHaveLength(36);
+  });
+
+  test("deduplicates shared edges between adjacent polyhedra regardless of endpoint order", () => {
+    const scene = sceneWithOffCenterAtoms();
+    // Second tetrahedron shares face (Si-1, Si-2, Si-3) with reversed winding and adds apex Si-4.
+    const atoms = [
+      ...scene.atoms,
+      atom("Si-4", [0.3, 0.3, 0.3]),
+    ];
+    const adjacentPolyhedron: SceneSpec["polyhedra"][number] = {
+      centerAtomIndex: 4,
+      faces: [
+        [0, 2, 1],
+        [0, 1, 3],
+        [1, 2, 3],
+        [2, 0, 3],
+      ],
+      hullAtomIndices: [1, 2, 3, 4],
+      visibilityDependencies: [],
+      visibilityDependencyGroups: [],
+    };
+    const batch = createPolyhedronSurfaceBatchBuild({
+      atoms,
+      colorScheme: createDefaultStyle().colorScheme,
+      polyhedra: [tetrahedronPolyhedron(), adjacentPolyhedron],
+      style: createDefaultStyle(),
+    });
+
+    expect(batch).not.toBeNull();
+    if (!batch) {
+      throw new Error("Expected adjacent polyhedra to produce a surface batch.");
+    }
+
+    expect(batch.itemCount).toBe(2);
+    // Two tetrahedra have 6 + 6 edges, sharing 3 edges of the common face -> 9 unique edges (54 floats).
+    expect(batch.edgePositions).toHaveLength(54);
   });
 
   test("keeps nearly coincident but distinct polyhedron surface faces", () => {
@@ -1375,7 +1413,38 @@ describe("computeSceneLayout", () => {
 
     expect(batch.itemCount).toBe(2);
     expect(batch.items.map((item) => item.polyhedronIndex)).toEqual([0, 1]);
-    expect(batch.edgePositions).toHaveLength(72);
+    // Sub-1e-4 vertex offset quantizes to the same edge hashes, so shared edges are emitted once.
+    expect(batch.edgePositions).toHaveLength(36);
+  });
+
+  test("disables alphaToCoverage on blended polyhedron edge and cell frame LineMaterial", () => {
+    const polyEdge = createPolyhedronEdgeLine({
+      fog: false,
+      lineWidthScale: 1,
+      opacity: 0.5,
+      positions: [0, 0, 0, 1, 0, 0],
+    });
+    expect(polyEdge).not.toBeNull();
+    expect(polyEdge!.material.alphaToCoverage).toBe(false);
+    polyEdge!.geometry.dispose();
+    polyEdge!.material.dispose();
+
+    for (const lineStyle of ["solid", "dashed"] as const) {
+      const cellFrame = createCellFrameLine({
+        fog: false,
+        lineStyle,
+        lineWidthScale: 1,
+        opacity: 0.8,
+        vectors: [
+          [1, 0, 0],
+          [0, 1, 0],
+          [0, 0, 1],
+        ],
+      });
+      expect(cellFrame.material.alphaToCoverage).toBe(false);
+      cellFrame.geometry.dispose();
+      cellFrame.material.dispose();
+    }
   });
 
   test("suppresses internal diagonal edges on split-index coplanar polyhedron faces like EdgesGeometry", () => {

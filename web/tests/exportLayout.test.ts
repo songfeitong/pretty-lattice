@@ -13,6 +13,7 @@ import {
 } from "../src/export/pdfTextExport";
 import {
   assertExportCanvasSize,
+  downsampleCanvas,
   exportAccessoryReferenceSize,
 } from "../src/export/rasterCanvas";
 import {
@@ -802,6 +803,144 @@ describe("PDF text export", () => {
       ).rejects.toThrow(/network blocked|Failed to/i);
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+});
+
+describe("downsampleCanvas", () => {
+  test("performs staged 2:1 halving for 4x while keeping 2x and 1x single-step", () => {
+    const drawSteps: Array<{
+      fromHeight: number;
+      fromWidth: number;
+      quality: string;
+      smoothing: boolean;
+      toHeight: number;
+      toWidth: number;
+    }> = [];
+    const getContextSpy = spyOn(
+      HTMLCanvasElement.prototype,
+      "getContext",
+    ).mockImplementation((() => {
+      const ctx = {
+        imageSmoothingEnabled: false,
+        imageSmoothingQuality: "low",
+        drawImage(
+          source: HTMLCanvasElement,
+          _dx: number,
+          _dy: number,
+          dWidth: number,
+          dHeight: number,
+        ) {
+          drawSteps.push({
+            fromHeight: source.height,
+            fromWidth: source.width,
+            quality: ctx.imageSmoothingQuality,
+            smoothing: ctx.imageSmoothingEnabled,
+            toHeight: dHeight,
+            toWidth: dWidth,
+          });
+        },
+      };
+      return ctx;
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext);
+
+    try {
+      const makeCanvas = (width: number, height: number) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        return canvas;
+      };
+
+      // 1x: single-step copy, zero intermediate canvases.
+      drawSteps.length = 0;
+      const out1x = downsampleCanvas(makeCanvas(200, 100), 200, 100);
+      expect(out1x.width).toBe(200);
+      expect(out1x.height).toBe(100);
+      expect(drawSteps).toEqual([
+        {
+          fromWidth: 200,
+          fromHeight: 100,
+          toWidth: 200,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+      ]);
+
+      // 2x: single-step downscale, zero intermediate canvases.
+      drawSteps.length = 0;
+      const out2x = downsampleCanvas(makeCanvas(400, 200), 200, 100);
+      expect(out2x.width).toBe(200);
+      expect(out2x.height).toBe(100);
+      expect(drawSteps).toEqual([
+        {
+          fromWidth: 400,
+          fromHeight: 200,
+          toWidth: 200,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+      ]);
+
+      // 4x: staged 2:1 halving (800x400 -> 400x200 -> 200x100).
+      drawSteps.length = 0;
+      const out4x = downsampleCanvas(makeCanvas(800, 400), 200, 100);
+      expect(out4x.width).toBe(200);
+      expect(out4x.height).toBe(100);
+      expect(drawSteps).toEqual([
+        {
+          fromWidth: 800,
+          fromHeight: 400,
+          toWidth: 400,
+          toHeight: 200,
+          smoothing: true,
+          quality: "high",
+        },
+        {
+          fromWidth: 400,
+          fromHeight: 200,
+          toWidth: 200,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+      ]);
+
+      // Non-uniform >2x clamps the already-at-target axis cleanly.
+      drawSteps.length = 0;
+      const outAniso = downsampleCanvas(makeCanvas(803, 100), 200, 100);
+      expect(outAniso.width).toBe(200);
+      expect(outAniso.height).toBe(100);
+      expect(drawSteps).toEqual([
+        {
+          fromWidth: 803,
+          fromHeight: 100,
+          toWidth: 402,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+        {
+          fromWidth: 402,
+          fromHeight: 100,
+          toWidth: 201,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+        {
+          fromWidth: 201,
+          fromHeight: 100,
+          toWidth: 200,
+          toHeight: 100,
+          smoothing: true,
+          quality: "high",
+        },
+      ]);
+    } finally {
+      getContextSpy.mockRestore();
     }
   });
 });

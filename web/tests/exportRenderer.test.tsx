@@ -10,6 +10,7 @@ import {
   disposeOffscreenExportRenderer,
   getLastOffscreenWebGLRendererInfo,
   renderCrystalAxesRasterCanvas,
+  renderOffscreenSceneCanvas,
   resetLastOffscreenWebGLRendererInfo,
   setOffscreenExportRendererRuntimeForTesting,
 } from "../src/scene/exportRenderer";
@@ -46,6 +47,10 @@ function stubCanvas2D() {
 }
 
 function createFakeR3fRootFactory(options?: {
+  drawingBufferSize?: (
+    requestedWidth: number,
+    requestedHeight: number,
+  ) => { height: number; width: number } | undefined;
   failRenderOnRootIndex?: number;
   neverCommitOnRootIndex?: number;
   onAdvance?: (record: FakePooledRootRecord) => void;
@@ -78,6 +83,8 @@ function createFakeR3fRootFactory(options?: {
     let domRoot: DomRoot | null = null;
     const camera = new OrthographicCamera(-50, 50, 50, -50, 0.1, 20);
     const scene = new Scene();
+    let requestedWidth = 0;
+    let requestedHeight = 0;
     const gl = {
       dispose: () => {
         record.disposeCalls += 1;
@@ -86,9 +93,21 @@ function createFakeR3fRootFactory(options?: {
       forceContextLoss: () => {
         record.forceContextLossCalls += 1;
       },
-      getContext: () => ({
-        isContextLost: () => record.contextLost,
-      }),
+      getContext: () => {
+        const allocated = options?.drawingBufferSize?.(
+          requestedWidth,
+          requestedHeight,
+        );
+        return {
+          ...(allocated
+            ? {
+                drawingBufferHeight: allocated.height,
+                drawingBufferWidth: allocated.width,
+              }
+            : {}),
+          isContextLost: () => record.contextLost,
+        };
+      },
       renderLists: {
         dispose: () => {
           record.renderListsDisposeCalls += 1;
@@ -96,7 +115,10 @@ function createFakeR3fRootFactory(options?: {
       },
       setClearColor: () => {},
       setPixelRatio: () => {},
-      setSize: () => {},
+      setSize: (width: number, height: number) => {
+        requestedWidth = width;
+        requestedHeight = height;
+      },
     };
     const rootState = {
       advance: () => {
@@ -686,6 +708,80 @@ describe("offscreen export renderer pool (B1, B2, S1)", () => {
       expect(observedFogBeforeAdvance).toEqual([null, null]);
       expect(observedBackgroundBeforeAdvance).toEqual([null, null]);
       expect(getLastOffscreenWebGLRendererInfo()).toBe("ANGLE (Pooled Test GPU)");
+    } finally {
+      getContextSpy.mockRestore();
+    }
+  });
+
+  test("throws loudly and disposes pooled renderer when WebGL drawingBuffer is truncated", async () => {
+    const getContextSpy = stubCanvas2D();
+    let mode: "scene-truncated" | "axes-truncated" | "exact" = "scene-truncated";
+    const factory = createFakeR3fRootFactory({
+      drawingBufferSize: (requestedWidth, requestedHeight) => {
+        if (mode === "scene-truncated") {
+          return { width: 6439, height: 5151 };
+        }
+        if (mode === "axes-truncated") {
+          return { width: requestedWidth - 16, height: requestedHeight };
+        }
+        return { width: requestedWidth, height: requestedHeight };
+      },
+    });
+    setOffscreenExportRendererRuntimeForTesting({
+      createRoot: factory.createRoot,
+      extend: factory.extend as typeof import("@react-three/fiber").extend,
+    });
+
+    try {
+      // Structure / RenderDocument offscreen scene path (e.g. 2000x1600 @ 4x = 8000x6400).
+      await expect(
+        renderOffscreenSceneCanvas({
+          backgroundColor: null,
+          configureFrame: () => {},
+          element: null,
+          height: 1600,
+          supersampling: 4,
+          width: 2000,
+        }),
+      ).rejects.toThrow(/8000x6400.*6439x5151.*supersampling/i);
+      expect(factory.records).toHaveLength(1);
+      expect(factory.records[0]!.advanceCalls).toBe(0);
+      expect(factory.records[0]!.unmountCalls).toBe(1);
+      expect(factory.records[0]!.disposeCalls).toBe(1);
+      expect(factory.records[0]!.renderListsDisposeCalls).toBe(1);
+
+      // Crystal axes path.
+      mode = "axes-truncated";
+      await expect(
+        renderCrystalAxesRasterCanvas({
+          cameraPose: createCameraPoseSnapshot(new Quaternion()),
+          cellVectors: CUBIC_CELL,
+          showLabels: false,
+          size: 64,
+          supersampling: 1,
+        }),
+      ).rejects.toThrow(/drawing buffer was truncated/i);
+      expect(factory.records).toHaveLength(2);
+      expect(factory.records[1]!.advanceCalls).toBe(0);
+      expect(factory.records[1]!.unmountCalls).toBe(1);
+      expect(factory.records[1]!.disposeCalls).toBe(1);
+      expect(factory.records[1]!.renderListsDisposeCalls).toBe(1);
+
+      // Pool recovers cleanly once allocation matches requested size.
+      mode = "exact";
+      const recovered = await renderOffscreenSceneCanvas({
+        backgroundColor: null,
+        configureFrame: () => {},
+        element: null,
+        height: 400,
+        supersampling: 2,
+        width: 500,
+      });
+      expect(recovered.width).toBe(500);
+      expect(recovered.height).toBe(400);
+      expect(factory.records).toHaveLength(3);
+      expect(factory.records[2]!.advanceCalls).toBe(1);
+      expect(factory.records[2]!.unmountCalls).toBe(0);
     } finally {
       getContextSpy.mockRestore();
     }

@@ -264,6 +264,31 @@ function assertRendererContextAlive(
   }
 }
 
+function assertDrawingBufferSize(
+  gl: THREE.WebGLRenderer | null | undefined,
+  expectedWidth: number,
+  expectedHeight: number,
+): void {
+  const context = gl?.getContext?.();
+  if (!context) {
+    return;
+  }
+
+  const actualWidth = context.drawingBufferWidth;
+  const actualHeight = context.drawingBufferHeight;
+  if (
+    typeof actualWidth === "number" &&
+    Number.isFinite(actualWidth) &&
+    typeof actualHeight === "number" &&
+    Number.isFinite(actualHeight) &&
+    (actualWidth !== expectedWidth || actualHeight !== expectedHeight)
+  ) {
+    throw new Error(
+      `Offscreen WebGL drawing buffer was truncated from ${expectedWidth}x${expectedHeight} to ${actualWidth}x${actualHeight}. Reduce the export dimensions or supersampling (e.g. 2x).`,
+    );
+  }
+}
+
 function disposePooledRendererEntry(entry: PooledOffscreenExportRenderer): void {
   if (entry.disposed) {
     return;
@@ -677,6 +702,8 @@ export function renderOffscreenSceneCanvas({
       (pooled, state) => {
         state.gl.setPixelRatio(1);
         state.gl.setSize(renderWidth, renderHeight, false);
+        assertRendererContextAlive(pooled, state);
+        assertDrawingBufferSize(state.gl, renderWidth, renderHeight);
         state.gl.setScissorTest?.(false);
         state.gl.setClearColor(backgroundColor ?? "#000000", backgroundColor ? 1 : 0);
         configureFrame(state);
@@ -906,6 +933,8 @@ export async function renderCrystalAxesRasterCanvas({
         state.scene.fog = null;
         state.gl.setPixelRatio(1);
         state.gl.setSize(renderCanvasSize, renderCanvasSize, false);
+        assertRendererContextAlive(pooled, state);
+        assertDrawingBufferSize(state.gl, renderCanvasSize, renderCanvasSize);
         state.gl.setScissorTest?.(false);
         state.gl.setClearColor("#000000", 0);
         state.camera.position.set(...ORIENTATION_GIZMO_CAMERA_POSITION);

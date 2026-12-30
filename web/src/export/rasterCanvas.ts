@@ -124,7 +124,7 @@ export function copyCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement {
   return downsampleCanvas(sourceCanvas, sourceCanvas.width, sourceCanvas.height);
 }
 
-export function downsampleCanvas(
+function drawResizedCanvas(
   sourceCanvas: HTMLCanvasElement,
   width: number,
   height: number,
@@ -141,6 +141,30 @@ export function downsampleCanvas(
   context.imageSmoothingQuality = "high";
   context.drawImage(sourceCanvas, 0, 0, width, height);
   return outputCanvas;
+}
+
+export function downsampleCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
+  // Single-step >2:1 drawImage drops thin lines in Chrome; halve progressively
+  // until within 2x while leaving <=2x single-step with zero extra allocation.
+  let current = sourceCanvas;
+  while (
+    width > 0 &&
+    height > 0 &&
+    (current.width > width * 2 || current.height > height * 2)
+  ) {
+    const nextWidth = Math.max(width, Math.ceil(current.width / 2));
+    const nextHeight = Math.max(height, Math.ceil(current.height / 2));
+    if (nextWidth >= current.width && nextHeight >= current.height) {
+      break;
+    }
+    current = drawResizedCanvas(current, nextWidth, nextHeight);
+  }
+
+  return drawResizedCanvas(current, width, height);
 }
 
 export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
