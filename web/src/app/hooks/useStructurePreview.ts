@@ -714,7 +714,6 @@ export function useStructurePreview({
     handleFileChange,
     handleResetAllSettings,
     requestConnectivity,
-    isStaticScenePreview,
     previewStatus,
     scene,
     selectedFileName,

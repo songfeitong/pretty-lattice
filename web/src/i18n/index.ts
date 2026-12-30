@@ -4,7 +4,6 @@ import { initReactI18next } from "react-i18next";
 import {
   DEFAULT_LANGUAGE,
   DEFAULT_LANGUAGE_PREFERENCE,
-  SUPPORTED_LANGUAGES,
   type AppLanguage,
   type LanguagePreference,
   htmlLangForLanguage,
@@ -17,12 +16,9 @@ import { zhCN } from "./resources/zh-CN";
 import { zhTW } from "./resources/zh-TW";
 
 export {
-  DEFAULT_LANGUAGE,
   DEFAULT_LANGUAGE_PREFERENCE,
-  LANGUAGE_PREFERENCES,
   LANGUAGE_STORAGE_KEY,
   SUPPORTED_LANGUAGES,
-  type AppLanguage,
   type LanguagePreference,
   resolveSystemLanguage,
 } from "./languages";

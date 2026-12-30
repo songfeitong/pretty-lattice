@@ -114,14 +114,7 @@ export function BondsPanel({
   );
   const colorScheme = baseColorSchemeForStyle(style);
   const colorOverrides = useMemo(
-    () =>
-      elementColorOverridesForStyle(scene.atoms, {
-        ...style,
-        colorScheme: style.colorScheme,
-        colorSchemeMode: style.colorSchemeMode,
-        customColormap: style.customColormap,
-        distinguishSimilarColors: style.distinguishSimilarColors,
-      }) ?? null,
+    () => elementColorOverridesForStyle(scene.atoms, style) ?? null,
     [
       scene.atoms,
       style.colorScheme,

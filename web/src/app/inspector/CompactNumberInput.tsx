@@ -8,22 +8,18 @@ type CompactNumberInputProps = Omit<
   ComponentProps<typeof Input>,
   "onBlur" | "onChange" | "onFocus" | "onKeyDown" | "type" | "value"
 > & {
-  onCancel?: () => void;
   onCommit?: (valueText: string) => void;
   onEnter?: (event: KeyboardEvent<HTMLInputElement>) => void;
   onEscape?: (event: KeyboardEvent<HTMLInputElement>) => void;
-  onStep?: (direction: 1 | -1) => void;
   onValueTextChange: (valueText: string) => void;
   valueText: string;
 };
 
 export function CompactNumberInput({
   className,
-  onCancel,
   onCommit,
   onEnter,
   onEscape,
-  onStep,
   onValueTextChange,
   valueText,
   ...props
@@ -36,14 +32,7 @@ export function CompactNumberInput({
     onCommit: (nextValueText) => onCommit?.(nextValueText),
     onDraftChange: onValueTextChange,
     onEnter,
-    onEscape:
-      onCancel || onEscape
-        ? (event) => {
-            onCancel?.();
-            onEscape?.(event);
-          }
-        : undefined,
-    onStep,
+    onEscape,
   });
 
   return (

@@ -103,7 +103,6 @@ html[data-motion="reduce"] *::after {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-tooltip: var(--tooltip);
@@ -146,7 +145,6 @@ html[lang="zh-TW"] {
   --background: #fafafa;
   --foreground: var(--ui-dark);
   --card: #ffffff;
-  --card-foreground: var(--foreground);
   --popover: var(--ui-dark);
   --popover-foreground: #ffffff;
   --tooltip: var(--ui-dark);
@@ -170,7 +168,6 @@ html[lang="zh-TW"] {
   --background: #181818;
   --foreground: #eeeeee;
   --card: #383838;
-  --card-foreground: var(--foreground);
   --popover: #404040;
   --popover-foreground: var(--foreground);
   --tooltip: #e8e8e8;

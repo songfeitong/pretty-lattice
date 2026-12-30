@@ -6,7 +6,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 import { useCommittedInput } from "../useCommittedInput";
@@ -38,7 +37,7 @@ export function PercentSliderRow({
   valueLabel?: string;
 }) {
   const { t } = useTranslation();
-  const sliderBlur = useAutoBlurSlider();
+  const sliderBlurProps = useAutoBlurSlider();
   const committedInput = useCommittedInput({
     value,
     formatValue: formatPercentValue,
@@ -79,15 +78,10 @@ export function PercentSliderRow({
           aria-valuetext={`${formatPercentValue(value)}%`}
           className="opacity-slider absolute inset-0 z-10 h-full w-full"
           disabled={disabled}
-          ref={sliderBlur.ref}
+          {...sliderBlurProps}
           onChange={(event) =>
             onValueChange(clampPercentValue(Number(event.target.value), min, max))
           }
-          onMouseDown={sliderBlur.handlePointerDown}
-          onMouseUp={sliderBlur.handlePointerEnd}
-          onPointerCancel={sliderBlur.handlePointerEnd}
-          onPointerDown={sliderBlur.handlePointerDown}
-          onPointerUp={sliderBlur.handlePointerEnd}
         />
         <span aria-hidden="true" className="opacity-slider-track pointer-events-none" />
         <span aria-hidden="true" className="opacity-slider-fill pointer-events-none" />
@@ -165,8 +159,11 @@ export function useAutoBlurSlider() {
 
   return {
     ref: sliderRef,
-    handlePointerDown,
-    handlePointerEnd,
+    onMouseDown: handlePointerDown,
+    onMouseUp: handlePointerEnd,
+    onPointerCancel: handlePointerEnd,
+    onPointerDown: handlePointerDown,
+    onPointerUp: handlePointerEnd,
   };
 }
 

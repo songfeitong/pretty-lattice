@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
@@ -201,7 +200,7 @@ function ComponentOpacityRow({
   value: number;
 }) {
   const { t } = useTranslation();
-  const sliderBlur = useAutoBlurSlider();
+  const sliderBlurProps = useAutoBlurSlider();
   const committedInput = useCommittedInput({
     value,
     formatValue: formatOpacityValue,
@@ -267,15 +266,10 @@ function ComponentOpacityRow({
           aria-label={t("display.opacityControl", { target: label })}
           aria-valuetext={`${formatOpacityValue(value)}%`}
           className="opacity-slider absolute inset-0 z-10 h-full w-full"
-          ref={sliderBlur.ref}
+          {...sliderBlurProps}
           onChange={(event) =>
             onOpacityChange(snapSliderOpacityValue(Number(event.target.value), max))
           }
-          onMouseDown={sliderBlur.handlePointerDown}
-          onMouseUp={sliderBlur.handlePointerEnd}
-          onPointerCancel={sliderBlur.handlePointerEnd}
-          onPointerDown={sliderBlur.handlePointerDown}
-          onPointerUp={sliderBlur.handlePointerEnd}
         />
         <span aria-hidden="true" className="opacity-slider-track pointer-events-none" />
         <span aria-hidden="true" className="opacity-slider-fill pointer-events-none" />

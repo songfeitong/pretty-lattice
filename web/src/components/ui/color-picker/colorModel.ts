@@ -357,7 +357,6 @@ export function clamp(value: number, minimum: number, maximum: number) {
 export function parseColorString(value: string): ColorValue | null {
   const trimmed = value.trim();
 
-  // Parse hex colors
   if (trimmed.startsWith("#")) {
     const hexMatch = trimmed.match(/^#([a-fA-F0-9]{3}|[a-fA-F0-9]{6})$/);
     if (hexMatch) {
@@ -370,7 +369,6 @@ export function parseColorString(value: string): ColorValue | null {
     }
   }
 
-  // Parse rgb/rgba colors
   const rgbMatch = trimmed.match(
     /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+))?\s*\)$/,
   );

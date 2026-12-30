@@ -108,16 +108,7 @@ export function useFigureAppearanceController({
   );
 
   const elementColorOverrides = useMemo(
-    () =>
-      scene
-        ? elementColorOverridesForStyle(scene.atoms, {
-            ...style,
-            colorScheme: style.colorScheme,
-            colorSchemeMode: style.colorSchemeMode,
-            customColormap: style.customColormap,
-            distinguishSimilarColors: style.distinguishSimilarColors,
-          })
-        : undefined,
+    () => (scene ? elementColorOverridesForStyle(scene.atoms, style) : undefined),
     [
       scene,
       style.colorScheme,

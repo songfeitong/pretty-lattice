@@ -29,15 +29,11 @@ const DEFAULT_HEX_COLOR = "#808080";
 export function HexColorPicker({
   align = "center",
   ariaLabel,
-  contentClassName,
   fallbackValue = DEFAULT_HEX_COLOR,
   inputLabel,
-  onOpenChange,
   onValueChange,
-  open,
   pickerId,
   side = "top",
-  sideOffset = 8,
   swatchClassName,
   swatchStyle,
   triggerClassName,
@@ -45,15 +41,11 @@ export function HexColorPicker({
 }: {
   align?: ComponentProps<typeof ColorPickerContent>["align"];
   ariaLabel: string;
-  contentClassName?: string;
   fallbackValue?: string;
   inputLabel: string;
-  onOpenChange?: (open: boolean) => void;
   onValueChange: (value: string) => void;
-  open?: boolean;
   pickerId?: ColorPickerId;
   side?: ComponentProps<typeof ColorPickerContent>["side"];
-  sideOffset?: ComponentProps<typeof ColorPickerContent>["sideOffset"];
   swatchClassName?: string;
   swatchStyle?: CSSProperties;
   triggerClassName?: string;
@@ -67,7 +59,7 @@ export function HexColorPicker({
   const isGloballyControlled = pickerId !== undefined;
   const resolvedOpen = isGloballyControlled
     ? colorPickerRegistry?.activeColorPickerId === pickerId
-    : open;
+    : undefined;
 
   if (isGloballyControlled && !colorPickerRegistry) {
     throw new Error("HexColorPicker with pickerId must be rendered inside ColorPickerRegistryProvider");
@@ -98,7 +90,6 @@ export function HexColorPicker({
         if (pickerId) {
           colorPickerRegistry?.setColorPickerOpen(pickerId, nextOpen);
         }
-        onOpenChange?.(nextOpen);
       }}
       onValueChange={handleValueChange}
       open={resolvedOpen}
@@ -122,7 +113,6 @@ export function HexColorPicker({
             if (pickerId) {
               colorPickerRegistry?.setColorPickerOpen(pickerId, !resolvedOpen);
             }
-            onOpenChange?.(!resolvedOpen);
           }}
         >
           <span
@@ -138,11 +128,8 @@ export function HexColorPicker({
       <ColorPickerContent
         align={align}
         side={side}
-        sideOffset={sideOffset}
-        className={cn(
-          "w-[15.5rem] gap-2.5 rounded-xl p-2.5 duration-0",
-          contentClassName,
-        )}
+        sideOffset={8}
+        className="w-[15.5rem] gap-2.5 rounded-xl p-2.5 duration-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onInteractOutside={(event) => {
           if (isColorPickerTriggerEvent(event)) {

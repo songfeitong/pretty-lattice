@@ -35,15 +35,6 @@ import {
   useStore,
   useStoreContext,
 } from "./colorPickerStore";
-import { ColorPickerInput } from "./ColorPickerInputs";
-import {
-  ColorPickerAlphaSlider,
-  ColorPickerArea,
-  ColorPickerEyeDropper,
-  ColorPickerFormatSelect,
-  ColorPickerHueSlider,
-  ColorPickerSwatch,
-} from "./ColorPickerPrimitives";
 
 const ROOT_IMPL_NAME = "ColorPickerImpl";
 const TRIGGER_NAME = "ColorPickerTrigger";

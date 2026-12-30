@@ -1,14 +1,7 @@
 import { Copy, EyeOff, SquareMousePointer, X } from "lucide-react";
-import { useCallback, type ReactNode } from "react";
+import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 import {
@@ -22,7 +15,8 @@ import {
   type StyleState,
 } from "../model";
 import type { ElementColorOverrides } from "../model/colorSchemes";
-import { GLASS_SURFACE_CLASS, TOOL_ICON_BUTTON_CLASS } from "./surface";
+import { InspectorCardAction } from "./InspectorCardAction";
+import { GLASS_SURFACE_CLASS } from "./surface";
 
 export function BondInspectorCard({
   colorScheme,
@@ -72,7 +66,7 @@ export function BondInspectorCard({
       )}
     >
       <div className="grid h-7 grid-cols-[1.5rem_minmax(0,1fr)_1.5rem_1.5rem_1.5rem] items-center gap-2">
-        <CardAction
+        <InspectorCardAction
           label={t("actions.closeBondInfo")}
           onClick={onClose}
           icon={<X aria-hidden="true" />}
@@ -84,18 +78,18 @@ export function BondInspectorCard({
           <AtomToken color={endColor} />
           <span>{atomSiteLabel(info.endAtom)}</span>
         </div>
-        <CardAction
+        <InspectorCardAction
           label={t("actions.hideBond")}
           onClick={() => onHide(info.bond)}
           icon={<EyeOff aria-hidden="true" />}
           tooltip={t("actions.hideBondShortcut")}
         />
-        <CardAction
+        <InspectorCardAction
           label={t("actions.copyBondInfo")}
           onClick={handleCopy}
           icon={<Copy aria-hidden="true" />}
         />
-        <CardAction
+        <InspectorCardAction
           label={t("actions.locateBondInObjects")}
           onClick={() => onLocateInObjects?.(info.bond.id)}
           icon={<SquareMousePointer aria-hidden="true" />}
@@ -127,40 +121,5 @@ function AtomToken({ color }: { color: string }) {
       className="size-3 shrink-0 rounded-full border border-foreground/15 shadow-sm"
       style={{ backgroundColor: color }}
     />
-  );
-}
-
-function CardAction({
-  icon,
-  label,
-  onClick,
-  tooltip,
-}: {
-  icon: ReactNode;
-  label: string;
-  onClick: () => void;
-  tooltip?: string;
-}) {
-  return (
-    <TooltipProvider delayDuration={500}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={label}
-            className={cn(
-              TOOL_ICON_BUTTON_CLASS,
-              "size-6 rounded-[9px] [&_svg]:size-3.25",
-            )}
-            onClick={onClick}
-          >
-            {icon}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{tooltip ?? label}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
 }

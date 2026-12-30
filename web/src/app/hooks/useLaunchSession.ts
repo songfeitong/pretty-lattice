@@ -103,60 +103,33 @@ export async function fetchLaunchSession(
     [LAUNCH_TOKEN_HEADER]: token,
   };
 
-  let sessionResponse: Response;
-  try {
-    sessionResponse = await fetch("/api/launch-session", {
-      headers,
-      method: "GET",
-      signal,
-    });
-  } catch (error) {
-    if (isAbortError(error)) {
-      throw error;
+  async function get(url: string, label: string): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(url, { headers, method: "GET", signal });
+    } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
+      throw new StructurePreviewError(
+        BACKEND_UNAVAILABLE_MESSAGE,
+        "backend-unavailable",
+      );
     }
-    throw new StructurePreviewError(
-      BACKEND_UNAVAILABLE_MESSAGE,
-      "backend-unavailable",
-    );
+
+    if (!response.ok) {
+      const detail = await readLaunchErrorDetail(response);
+      throw new StructurePreviewError(
+        detail ?? `${label} could not be loaded (HTTP ${response.status}).`,
+        "preview-failed",
+      );
+    }
+    return response;
   }
 
-  if (!sessionResponse.ok) {
-    const detail = await readLaunchErrorDetail(sessionResponse);
-    throw new StructurePreviewError(
-      detail ??
-        `Launch session could not be loaded (HTTP ${sessionResponse.status}).`,
-      "preview-failed",
-    );
-  }
-
+  const sessionResponse = await get("/api/launch-session", "Launch session");
   const session = (await sessionResponse.json()) as LaunchSessionPayload;
-
-  let fileResponse: Response;
-  try {
-    fileResponse = await fetch("/api/launch-session/file", {
-      headers,
-      method: "GET",
-      signal,
-    });
-  } catch (error) {
-    if (isAbortError(error)) {
-      throw error;
-    }
-    throw new StructurePreviewError(
-      BACKEND_UNAVAILABLE_MESSAGE,
-      "backend-unavailable",
-    );
-  }
-
-  if (!fileResponse.ok) {
-    const detail = await readLaunchErrorDetail(fileResponse);
-    throw new StructurePreviewError(
-      detail ??
-        `Launch session file could not be loaded (HTTP ${fileResponse.status}).`,
-      "preview-failed",
-    );
-  }
-
+  const fileResponse = await get("/api/launch-session/file", "Launch session file");
   const bytes = await fileResponse.arrayBuffer();
   const contentType =
     fileResponse.headers?.get("content-type") || "application/octet-stream";

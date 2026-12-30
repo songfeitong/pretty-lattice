@@ -124,76 +124,58 @@ export function createFigureWorkspaceStore(
     emit();
   }
 
+  function sceneResetFields(
+    current: FigureWorkspaceState,
+    scene: SceneSpec | null,
+    launchedFigure?: FigureDocumentState,
+  ) {
+    const camera =
+      launchedFigure?.camera ?? createDefaultCrystalCameraState(scene?.cell.vectors);
+    return {
+      atomLocateRequest: null,
+      bondLocateRequest: null,
+      bondObjectsResetToken: current.bondObjectsResetToken + 1,
+      cameraCommand: {
+        camera,
+        id: current.cameraCommand.id + 1,
+        kind: "reset" as const,
+      },
+      exportError: null,
+      exportProjection: createDefaultExportProjectionState(),
+      figure: launchedFigure ?? createDefaultFigureDocumentState(scene, camera),
+      inspectedSceneObject: null,
+      isStructureSummaryCollapsed: true,
+      previewSettings: createDefaultPreviewSettingsState(scene),
+      pulsedSceneObject: null,
+    };
+  }
+
   function initializeForLaunchedScene(
     scene: SceneSpec,
     figure: FigureDocumentState,
   ) {
     update((current) => ({
       ...current,
+      ...sceneResetFields(current, scene, figure),
       activeCommonPanelTab: "display",
-      atomLocateRequest: null,
-      bondLocateRequest: null,
-      bondObjectsResetToken: current.bondObjectsResetToken + 1,
-      cameraCommand: {
-        camera: figure.camera,
-        id: current.cameraCommand.id + 1,
-        kind: "reset",
-      },
-      exportError: null,
-      exportProjection: createDefaultExportProjectionState(),
-      figure,
-      inspectedSceneObject: null,
       isInspectorOpen: false,
-      isStructureSummaryCollapsed: true,
-      previewSettings: createDefaultPreviewSettingsState(scene),
-      pulsedSceneObject: null,
     }));
   }
 
   function resetForNewScene(scene: SceneSpec | null) {
-    const nextCamera = createDefaultCrystalCameraState(scene?.cell.vectors);
     update((current) => ({
       ...current,
+      ...sceneResetFields(current, scene),
       activeCommonPanelTab: "display",
-      atomLocateRequest: null,
-      bondLocateRequest: null,
-      bondObjectsResetToken: current.bondObjectsResetToken + 1,
-      cameraCommand: {
-        camera: nextCamera,
-        id: current.cameraCommand.id + 1,
-        kind: "reset",
-      },
-      exportError: null,
-      exportProjection: createDefaultExportProjectionState(),
-      figure: createDefaultFigureDocumentState(scene, nextCamera),
-      inspectedSceneObject: null,
       isInspectorOpen: false,
-      isStructureSummaryCollapsed: true,
-      previewSettings: createDefaultPreviewSettingsState(scene),
-      pulsedSceneObject: null,
     }));
   }
 
   function resetAll(scene: SceneSpec) {
     writeSelectionActivation(DEFAULT_SELECTION_ACTIVATION);
-    const nextCamera = createDefaultCrystalCameraState(scene.cell.vectors);
     update((current) => ({
       ...current,
-      atomLocateRequest: null,
-      bondLocateRequest: null,
-      bondObjectsResetToken: current.bondObjectsResetToken + 1,
-      cameraCommand: {
-        camera: nextCamera,
-        id: current.cameraCommand.id + 1,
-        kind: "reset",
-      },
-      exportError: null,
-      exportProjection: createDefaultExportProjectionState(),
-      figure: createDefaultFigureDocumentState(scene, nextCamera),
-      inspectedSceneObject: null,
-      isStructureSummaryCollapsed: true,
-      previewSettings: createDefaultPreviewSettingsState(scene),
-      pulsedSceneObject: null,
+      ...sceneResetFields(current, scene),
       selectionActivation: DEFAULT_SELECTION_ACTIVATION,
     }));
   }

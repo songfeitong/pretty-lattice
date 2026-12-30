@@ -69,7 +69,7 @@ export function InspectorRangeRow({
   valueToSliderPosition: (value: number) => number;
 }) {
   const { t } = useTranslation();
-  const sliderBlur = useAutoBlurSlider();
+  const sliderBlurProps = useAutoBlurSlider();
   const committedInput = useCommittedInput({
     value,
     formatValue: formatPercent,
@@ -113,18 +113,13 @@ export function InspectorRangeRow({
           aria-valuenow={Math.round(value * 100)}
           aria-valuetext={`${formatPercent(value)}%`}
           className="opacity-slider absolute inset-0 z-10 h-full w-full"
-          ref={sliderBlur.ref}
+          {...sliderBlurProps}
           onChange={(event) => {
             const nextPosition = snapSliderPosition(
               Number(event.currentTarget.value) / 1000,
             );
             onValueChange(sliderPositionToValue(nextPosition));
           }}
-          onMouseDown={sliderBlur.handlePointerDown}
-          onMouseUp={sliderBlur.handlePointerEnd}
-          onPointerCancel={sliderBlur.handlePointerEnd}
-          onPointerDown={sliderBlur.handlePointerDown}
-          onPointerUp={sliderBlur.handlePointerEnd}
         />
         <span
           aria-hidden="true"

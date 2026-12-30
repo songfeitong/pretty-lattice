@@ -8,7 +8,6 @@ import { useLazyRef } from "@/hooks/use-lazy-ref";
 import {
   colorToString,
   hexToRgb,
-  hsvToRgb,
   isSameColorValue,
   isSameHsvColorValue,
   parseColorString,
@@ -37,13 +36,11 @@ export interface Store {
   consumeControlledColorEcho: (value: ColorValue) => boolean;
   subscribe: (cb: () => void) => () => void;
   getState: () => StoreState;
-  setColor: (value: ColorValue, options?: { emit?: boolean }) => void;
   setColorAndHsv: (
     color: ColorValue,
     hsv: HSVColorValue,
     options?: { emit?: boolean },
   ) => void;
-  setHsv: (value: HSVColorValue, options?: { emit?: boolean }) => void;
   setOpen: (value: boolean, options?: { emit?: boolean }) => void;
   setFormat: (value: ColorFormat) => void;
   notify: () => void;
@@ -111,13 +108,6 @@ export function useColorPickerStore({
         return pendingEcho ? isSameColorValue(pendingEcho, nextValue) : false;
       },
       getState: () => stateRef.current,
-      setColor: (nextValue, options) => {
-        if (isSameColorValue(stateRef.current.color, nextValue)) return;
-        const format = stateRef.current.format;
-        stateRef.current.color = nextValue;
-        if (options?.emit !== false) emitColor(nextValue, format);
-        store.notify();
-      },
       setColorAndHsv: (color, hsv, options) => {
         if (
           isSameColorValue(stateRef.current.color, color) &&
@@ -129,13 +119,6 @@ export function useColorPickerStore({
         stateRef.current.color = color;
         stateRef.current.hsv = hsv;
         if (options?.emit !== false) emitColor(color, format);
-        store.notify();
-      },
-      setHsv: (nextValue, options) => {
-        if (isSameHsvColorValue(stateRef.current.hsv, nextValue)) return;
-        const format = stateRef.current.format;
-        stateRef.current.hsv = nextValue;
-        if (options?.emit !== false) emitColor(hsvToRgb(nextValue), format);
         store.notify();
       },
       setOpen: (nextValue, options) => {
