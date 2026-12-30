@@ -215,16 +215,20 @@ def _run_gui(
             Console(stderr=True).print(f"[red]Could not prepare launch session:[/red] {exc}")
             raise typer.Exit(code=1) from exc
 
+    launch = partial(
+        run_gui,
+        host=host,
+        port=port,
+        no_open=no_open,
+        reload=reload,
+        verbose=verbose,
+        fallback_to_available_port=fallback_to_available_port,
+    )
     try:
-        run_gui(
-            host=host,
-            port=port,
-            no_open=no_open,
-            reload=reload,
-            verbose=verbose,
-            fallback_to_available_port=fallback_to_available_port,
-            launch_session=launch_session,
-        )
+        if launch_session is not None:
+            launch(launch_session=launch_session)
+        else:
+            launch()
     except OSError as exc:
         Console(stderr=True).print(
             f"[red]Could not bind local server on {host}:{port}:[/red] {exc}"

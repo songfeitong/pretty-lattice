@@ -587,6 +587,46 @@ def test_pretty_lattice_group_routes_file_and_merges_root_and_gui_options(
     assert gui_calls[5]["file"] == Path("render")
 
 
+def test_cli_omits_launch_session_kwarg_without_preloaded_file(monkeypatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_run_gui(
+        *,
+        host: str,
+        port: int,
+        no_open: bool,
+        reload: bool,
+        verbose: bool,
+        fallback_to_available_port: bool,
+    ) -> None:
+        calls.append(
+            {
+                "host": host,
+                "port": port,
+                "no_open": no_open,
+                "reload": reload,
+                "verbose": verbose,
+                "fallback_to_available_port": fallback_to_available_port,
+            }
+        )
+
+    monkeypatch.setattr(cli, "run_gui", fake_run_gui)
+
+    result = runner.invoke(cli.app, ["gui", "--no-open"])
+
+    assert result.exit_code == 0
+    assert calls == [
+        {
+            "host": "127.0.0.1",
+            "port": 8765,
+            "no_open": True,
+            "reload": False,
+            "verbose": False,
+            "fallback_to_available_port": True,
+        }
+    ]
+
+
 def test_cli_rejects_reload_with_file_and_spec_without_file(tmp_path: Path) -> None:
     cif = FIXTURE_DIR / "SrTiO3.cif"
     spec = tmp_path / "fig.json"

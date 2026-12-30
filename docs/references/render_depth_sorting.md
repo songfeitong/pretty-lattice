@@ -14,7 +14,7 @@
 
 1. `BatchedMesh` 会排序 atom batch 内部对象，但 atoms、bonds、unit cell、polyhedra 仍是不同 render objects；当前用 atom `depthWrite=true` 保持结构遮挡稳定，而不是追求严格玻璃混色。
 2. polyhedra surface 当前 `transparent=true` 且 `depthWrite=true`。这能很好地阻止后方面和后方 edge 叠出来；它必须晚于 atoms/bonds/unit cell 绘制，否则会挡住 polyhedra 内部的 transparent atoms 和后方 unit-cell lines。
-3. material preset 目前可以透传 `depthTest` 等 Three.js props。虽然现有 preset 没有破坏排序，但未来如果某个 preset 设置 `depthTest: false`，会直接破坏 structure depth semantics。
+3. material preset 校验器（`web/src/model/materialPresets.ts`）已通过属性白名单拒绝 `depthTest` 等渲染策略属性，避免预设破坏结构深度语义。
 
 ## 用户视角下的正确视觉语义
 
@@ -175,7 +175,7 @@ edge 晚于 surface 绘制，但 surface 已经写入 depth。因为默认 depth
 
 适合当前路径。`BatchedMesh` 自带 per-object sorting 和 culling，这比把所有 bonds merge 成一个普通 geometry 更适合透明 bonds。
 
-拾取时，`batchPicking.ts` 根据 `event.batchId` 找到对应的 `BondRenderItem`。双色键的两个半圆柱分别注册到同一个对象，点击任意一半都会选中整条键。
+拾取时，`batchPicking.ts` 根据 `event.batchId` 找到对应的 `BondRenderItem`。双色键的两个半圆柱分别注册到同一个对象，拾取任意一半都会命中整条键（交互激活遵循选择手势偏好：默认双击选中，单击仅触发闪烁反馈）。
 
 ### Batched polyhedra
 
@@ -205,18 +205,11 @@ edge 晚于 surface 绘制，但 surface 已经写入 depth。因为默认 depth
 
 剩余风险是这套方案仍是语义透明，不是物理透明：如果用户期待多个透明壳层、透明 atoms、透明 bonds 完全按玻璃方式叠色，当前方案仍只是近似。
 
-### 风险 3：material preset 可透传 depthTest
+### 风险 3：material preset 的 depthTest 限制（已通过白名单缓解）
 
-级别：中
+级别：已缓解
 
-`StructureMaterial` 现在会先 spread preset props，再 spread common props。common props 覆盖了 `color`、`opacity`、`transparent`、`depthWrite`、`side`、`vertexColors`，但没有覆盖 `depthTest`。模板里也允许 `depthTest`。
-
-这意味着未来某个 material preset 如果设置 `depthTest:false`，atoms/bonds/polyhedra 的 3D 遮挡会直接坏掉。
-
-建议：
-
-- 从 material preset schema 中禁止 `depthTest`、`depthWrite`、`transparent`、`opacity`、`side`、`color`、`vertexColors` 这类 scene policy props；或
-- 在 `StructureMaterial` 中显式接管 `depthTest`，让 object-level render policy 决定。
+`web/src/model/materialPresets.ts` 的校验器已通过属性白名单拒绝 `depthTest`、`depthWrite`、`transparent`、`opacity`、`side`、`color`、`vertexColors` 等场景渲染策略属性，`StructureMaterial` 的 common props 也继续覆写主要通道，避免材质预设破坏 3D 遮挡语义。后续扩充白名单时仍应继续禁止 `depthTest`。
 
 ### 风险 4：render policy 分散
 
@@ -246,5 +239,4 @@ type StructureRenderRole =
 
 1. 保留当前视觉方案，不做大改。
 2. 在代码中给 `STRUCTURE_RENDER_ORDER` 和 polyhedra `depthWrite=true` 加短注释，说明它们是项目语义而不是任意数字。
-3. 在 `StructureMaterial` 或 material preset validation 中封住 `depthTest` 这类会破坏 scene policy 的 props。
-4. 如果以后要认真支持物理玻璃式透明，再开一个单独设计：不要只调整单个 material flag，需要同时设计跨对象族的透明排序或 order-independent transparency。
+3. 如果以后要认真支持物理玻璃式透明，再开一个单独设计：不要只调整单个 material flag，需要同时设计跨对象族的透明排序或 order-independent transparency（`RenderDocument` 离线导出管线已采用 8 层 WebGL2 Depth Peeling OIT）。
