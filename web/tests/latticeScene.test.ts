@@ -72,7 +72,6 @@ import {
 import { createAtomRenderItems } from "../src/scene/AtomRenderItems";
 import { createBondRenderItems } from "../src/scene/BondRenderItems";
 import {
-  batchIdsForItemId,
   createBatchPickRegistry,
   itemForBatchId,
   registerBatchPickItem,
@@ -400,7 +399,6 @@ describe("computeSceneLayout", () => {
         colorMode: style.bondColorMode,
         items,
         radialSegments: 12,
-        radius: 0.1,
       });
     const initialKey = keyFor([item]);
 
@@ -608,7 +606,9 @@ describe("computeSceneLayout", () => {
 
     expect(itemForBatchId(pickRegistry, 0)?.id).toBe("bond-0");
     expect(itemForBatchId(pickRegistry, 1)?.id).toBe("bond-0");
-    expect(batchIdsForItemId(pickRegistry, "bond-0")).toEqual([0, 1]);
+    expect(pickRegistry.itemByBatchId.get(0)).toBe(items[0]);
+    expect(pickRegistry.itemByBatchId.get(1)).toBe(items[0]);
+    expect(pickRegistry.batchIdByItemId.get("bond-0")).toBe(0);
 
     const startMatrix = new Matrix4();
     const endMatrix = new Matrix4();
@@ -1297,6 +1297,25 @@ describe("computeSceneLayout", () => {
     populateBatchedPolyhedraSurfaces(mesh, batch);
     expect(mesh.instanceCount).toBe(2);
     mesh.dispose();
+  });
+
+  test("rejects a late invalid face without claiming earlier faces or adding edges", () => {
+    const { atoms } = sceneWithOffCenterAtoms();
+    const style = createDefaultStyle();
+    const valid = tetrahedronPolyhedron();
+    const batch = createPolyhedronSurfaceBatchBuild({
+      atoms: [...atoms, atom("Si-4", [NaN, 0, 0])],
+      colorScheme: style.colorScheme,
+      polyhedra: [
+        { ...valid, hullAtomIndices: [0, 1, 2, 4] },
+        valid,
+      ],
+      style,
+    });
+
+    expect(batch?.items.map((item) => item.polyhedronIndex)).toEqual([1]);
+    expect(batch?.items[0]?.indices).toEqual(valid.faces.flat());
+    expect(batch?.edgePositions).toHaveLength(36);
   });
 
   test("deduplicates coincident polyhedron surface faces across the batch", () => {

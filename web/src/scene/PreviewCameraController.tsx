@@ -190,7 +190,6 @@ export function PreviewCameraController({
     domElement: gl.domElement,
     dragSensitivity,
     effectiveMouseInertia,
-    effectiveSafeArea,
     fitZoom,
     interactionLocked,
     interactionMode,

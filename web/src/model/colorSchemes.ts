@@ -10,6 +10,12 @@ import {
   createAutoDistinctElementColorOverrides,
   type ElementColorOverrides,
 } from "./colorSchemes/autoDistinct";
+import {
+  assertKnownKeys,
+  expectCatalogId,
+  expectNonEmptyString,
+  expectRecord,
+} from "./catalogValidation";
 
 export type { ElementColorOverrides } from "./colorSchemes/autoDistinct";
 
@@ -58,7 +64,6 @@ const STATIC_COLORMAP_MODULES: Record<string, unknown> = {
   "../../../src/pretty_lattice/data/colormaps/presets/vesta-soft.json": vestaSoftColormap,
   "../../../src/pretty_lattice/data/colormaps/presets/vesta.json": vestaColormap,
 };
-const COLORMAP_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLORMAP_FILE_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.json$/;
 const ELEMENT_SYMBOL_PATTERN = /^[A-Z][a-z]{0,2}$|^D$|^XX$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
@@ -206,7 +211,7 @@ export function validateColormapCatalogIndex(data: unknown): ColormapCatalogInde
     throw new Error("colormaps.catalog.version must be 1.");
   }
 
-  const defaultColorSchemeId = expectColormapId(
+  const defaultColorSchemeId = expectCatalogId(
     root.defaultColorSchemeId,
     "colormaps.catalog.defaultColorSchemeId",
   );
@@ -272,7 +277,7 @@ function parseColormapCatalogEntry(
   const entry = expectRecord(data, path);
   assertKnownKeys(entry, path, ["file", "id", "label", "tokenElements"]);
 
-  const id = expectColormapId(entry.id, `${path}.id`);
+  const id = expectCatalogId(entry.id, `${path}.id`);
   return {
     file: expectColormapFile(entry.file, `${path}.file`),
     id,
@@ -285,7 +290,7 @@ function parseRawColormap(data: unknown, path: string): RawColormapData {
   const colormap = expectRecord(data, path);
   assertKnownKeys(colormap, path, ["elements", "name"]);
 
-  const name = expectColormapId(colormap.name, `${path}.name`);
+  const name = expectCatalogId(colormap.name, `${path}.name`);
   const elementsRoot = expectRecord(colormap.elements, `${path}.elements`);
   const elements: Record<string, string> = {};
   for (const [element, color] of Object.entries(elementsRoot)) {
@@ -308,46 +313,6 @@ function colormapTokenStyle(colormap: Colormap): CSSProperties {
   return {
     background: `linear-gradient(90deg, ${stops.join(", ")})`,
   };
-}
-
-function expectRecord(data: unknown, path: string): Record<string, unknown> {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    throw new Error(`${path} must be an object.`);
-  }
-
-  return data as Record<string, unknown>;
-}
-
-function assertKnownKeys(
-  data: Record<string, unknown>,
-  path: string,
-  knownKeys: string[],
-) {
-  const allowedKeys = new Set(knownKeys);
-  for (const key of Object.keys(data)) {
-    if (!allowedKeys.has(key)) {
-      throw new Error(`${path}.${key} is not supported.`);
-    }
-  }
-}
-
-function expectNonEmptyString(data: unknown, path: string): string {
-  if (typeof data !== "string" || data.trim() === "") {
-    throw new Error(`${path} must be a non-empty string.`);
-  }
-
-  return data;
-}
-
-function expectColormapId(data: unknown, path: string): string {
-  const value = expectNonEmptyString(data, path);
-  if (!COLORMAP_ID_PATTERN.test(value)) {
-    throw new Error(
-      `${path} must use lowercase letters, numbers, and hyphen separators.`,
-    );
-  }
-
-  return value;
 }
 
 function expectColormapFile(data: unknown, path: string): string {

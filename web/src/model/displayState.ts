@@ -68,18 +68,6 @@ export function createDefaultComponentOpacity(): ComponentOpacityState {
   return { ...DEFAULT_COMPONENT_OPACITY };
 }
 
-export function componentOpacityEquals(
-  firstOpacity: ComponentOpacityState,
-  secondOpacity: ComponentOpacityState,
-): boolean {
-  return (
-    firstOpacity.atoms === secondOpacity.atoms &&
-    firstOpacity.unitCell === secondOpacity.unitCell &&
-    firstOpacity.bonds === secondOpacity.bonds &&
-    firstOpacity.polyhedra === secondOpacity.polyhedra
-  );
-}
-
 export function countPeriodicImageAtoms(scene: SceneSpec | null): number {
   if (!scene) {
     return 0;

@@ -42,33 +42,18 @@ import { computeSceneStructureLayout, type SceneLayout } from "./sceneLayout";
 import { INTERACTIVE_RENDERER_PARAMETERS } from "./rendererParameters";
 import type { VectorTuple } from "./viewMath";
 
-export type { PreviewSafeArea } from "../model/layout";
 export {
-  BOND_RADIUS,
   CELL_FRAME_LINE_WIDTH_PIXELS,
   cellFrameLinePositions,
 } from "./sceneGeometry";
-export { ExportSceneContent } from "./ExportSceneContent";
 export {
-  BOND_COLOR,
-  BOND_TUBE_RADIAL_SEGMENTS,
   EXPORT_SCENE_MESH_DETAIL_PRESETS,
-  POLYHEDRON_EDGE_COLOR,
-  POLYHEDRON_EDGE_OPACITY,
-  POLYHEDRON_SURFACE_OPACITY,
   PREVIEW_SCENE_MESH_DETAIL,
   SCENE_FOG_COLOR,
   createSceneFog,
-  type SceneMeshDetail,
 } from "./StructureSceneObjects";
 export { STRUCTURE_RENDER_ORDER } from "./renderOrder";
-export {
-  computeSceneLayout,
-  computeSceneStructureLayout,
-  previewSafeAreaForViewport,
-  type SceneLayout,
-  type SceneStructureLayout,
-} from "./sceneLayout";
+export { computeSceneLayout, previewSafeAreaForViewport } from "./sceneLayout";
 export { polyhedronGeometryFromAtoms } from "./structureGeometry";
 
 export interface CameraOrientationRef {

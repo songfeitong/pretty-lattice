@@ -6,7 +6,6 @@ import {
   type ElementLegendEntry,
   type ExportBackground,
   type ExportFormat,
-  type ExportSettingsState,
   type StyleState,
 } from "../model";
 import type { RasterExportTextItem } from "../scene/exportRenderer";
@@ -186,10 +185,7 @@ export async function renderLegendCanvas({
   };
 }
 
-export function legendExportStyle(
-  _settings: ExportSettingsState,
-  referenceSize: number,
-): LegendExportStyle {
+export function legendExportStyle(referenceSize: number): LegendExportStyle {
   const fontSize = Math.round(referenceSize * LEGEND_EXPORT_FONT_RATIO);
 
   return {

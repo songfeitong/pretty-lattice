@@ -3,7 +3,6 @@ import { Camera, MOUSE, OrthographicCamera, Quaternion, TOUCH, Vector3 } from "t
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TrackballControls } from "three/examples/jsm/controls/TrackballControls.js";
 
-import type { PreviewSafeArea } from "../model/layout";
 import {
   BASE_ORBIT_DRAG_SENSITIVITY,
   BASE_TRACKBALL_DRAG_SENSITIVITY,
@@ -45,7 +44,6 @@ export function useCameraControls({
   domElement,
   dragSensitivity,
   effectiveMouseInertia,
-  effectiveSafeArea,
   fitZoom,
   interactionLocked,
   interactionMode,
@@ -61,7 +59,6 @@ export function useCameraControls({
   domElement: HTMLElement;
   dragSensitivity: number;
   effectiveMouseInertia: boolean;
-  effectiveSafeArea: PreviewSafeArea;
   fitZoom: number;
   interactionLocked: boolean;
   interactionMode: InteractionMode;
@@ -103,7 +100,6 @@ export function useCameraControls({
   effectiveMouseInertiaRef.current = effectiveMouseInertia;
   fitZoomRef.current = fitZoom;
   interactionLockedRef.current = interactionLocked;
-  void effectiveSafeArea;
 
   const trackballDirectFlushPendingRef = useRef(false);
   const trackballInertiaPendingRef = useRef(false);

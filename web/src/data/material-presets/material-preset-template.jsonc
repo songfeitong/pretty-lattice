@@ -6,29 +6,19 @@
   // Supported material types:
   // - MeshBasicMaterial
   // - MeshLambertMaterial
+  // - MeshPhysicalMaterial
   // - MeshStandardMaterial
   //
-  // Props are passed through to the matching Three.js material. Use official
-  // Three.js property names where possible. JSON can express numbers, booleans,
-  // strings, arrays, and plain objects; runtime objects such as Texture, Color
-  // instances, and Vector classes are not loaded from this template yet. Depth
-  // Depth fading/fog is controlled globally by the scene and should not be set here.
+  // Only properties listed in MATERIAL_PROP_ALLOWLIST for the selected type
+  // are accepted. The scene controls depth fading globally.
   "material": {
     "type": "MeshStandardMaterial",
     "props": {
       "flatShading": false,
-      "wireframe": false,
-
       "metalness": 0.0,
       "roughness": 0.45,
-
-      // These are supported by Three.js materials, but Pretty Lattice scene
-      // objects currently override color, opacity, transparent, depthWrite,
-      // side, and vertexColors so atoms/bonds/polyhedra keep their own state.
       "emissive": "#000000",
-      "emissiveIntensity": 0.0,
-      "alphaTest": 0.0,
-      "depthTest": true
+      "emissiveIntensity": 0.0
     }
   },
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo } from "react";
-import { OrthographicCamera, Quaternion, Vector3 } from "three";
+import { OrthographicCamera } from "three";
 import { useThree } from "@react-three/fiber";
 
 import type { AtomSpec, SceneSpec } from "../api/scene";
@@ -8,14 +8,16 @@ import type {
   StyleState,
   UnitCellLineStyle,
 } from "../model";
-import type { CameraPoseSnapshot } from "./cameraPose";
-import { applyCameraPoseSnapshot } from "./cameraPose";
+import {
+  applyCameraPoseSnapshot,
+  cameraOutwardFromSnapshot,
+  type CameraPoseSnapshot,
+} from "./cameraPose";
 import type { ResolvedStructureMaterialFamilies } from "./materialPresetResolver";
 import type { SceneLayout } from "./sceneLayout";
 import type { SceneMeshDetail } from "./StructureSceneObjects";
 import { MemoizedStructureSceneObjects, SceneFog } from "./StructureSceneObjects";
 import { applyOrthographicExportFrame, type StructureExportFramePlan } from "./exportFrame";
-import type { VectorTuple } from "./viewMath";
 
 export function ExportSceneContent({
   backgroundColor,
@@ -54,12 +56,10 @@ export function ExportSceneContent({
 }) {
   const { camera } = useThree();
   const baseCameraDistance = Math.max(4, layout.standardPose.distance);
-  const cameraOutward = useMemo<VectorTuple>(() => {
-    const outward = new Vector3(0, 0, 1)
-      .applyQuaternion(new Quaternion(...cameraPose.quaternion).normalize())
-      .normalize();
-    return [outward.x, outward.y, outward.z];
-  }, [cameraPose]);
+  const cameraOutward = useMemo(
+    () => cameraOutwardFromSnapshot(cameraPose),
+    [cameraPose],
+  );
   const cameraDistance = useMemo(
     () => exportCameraDepthAlongOutward(cameraPose, baseCameraDistance),
     [baseCameraDistance, cameraPose],
@@ -112,14 +112,12 @@ export function exportCameraDepthAlongOutward(
   cameraPose: CameraPoseSnapshot,
   baseCameraDistance: number,
 ): number {
-  const outward = new Vector3(0, 0, 1)
-    .applyQuaternion(new Quaternion(...cameraPose.quaternion).normalize())
-    .normalize();
+  const outward = cameraOutwardFromSnapshot(cameraPose);
   const safeBaseDistance = Math.max(4, baseCameraDistance);
   const targetDepthOffset =
-    cameraPose.target[0] * outward.x +
-    cameraPose.target[1] * outward.y +
-    cameraPose.target[2] * outward.z;
+    cameraPose.target[0] * outward[0] +
+    cameraPose.target[1] * outward[1] +
+    cameraPose.target[2] * outward[2];
   return safeBaseDistance + targetDepthOffset;
 }
 

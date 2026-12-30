@@ -1,5 +1,5 @@
 import { visibleSceneForComponents } from "../model";
-import { encodeRasterTextPdf } from "./pdfTextExport";
+import { rasterExportFile } from "./rasterExportFile";
 import { renderCombinedExportRaster } from "./combinedExportRaster";
 import type {
   CreateFigureExportOptions,
@@ -40,25 +40,10 @@ export async function createCombinedExportFile({
     visibleScene,
   });
 
-  if (settings.format === "pdf") {
-    return {
-      blob: await encodeRasterTextPdf(rasterImage, {
-        background: settings.background,
-        halo: false,
-        strictFonts,
-      }),
-      fileName: `${exportFileStem(fileName)}.pdf`,
-      format: "pdf",
-      height: rasterImage.height,
-      width: rasterImage.width,
-    };
-  }
-
-  return {
-    blob: rasterImage.blob,
+  return rasterExportFile(rasterImage, {
+    background: settings.background,
     fileName: `${exportFileStem(fileName)}.${settings.format}`,
     format: settings.format,
-    height: rasterImage.height,
-    width: rasterImage.width,
-  };
+    strictFonts,
+  });
 }

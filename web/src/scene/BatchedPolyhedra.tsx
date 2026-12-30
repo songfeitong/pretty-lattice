@@ -20,6 +20,7 @@ import {
 } from "../model/colorSchemes";
 import type { StyleState } from "../model";
 import { resolveAtomAppearance } from "../model";
+import { hashString, prepareBatchGeometry } from "./batchGeometry";
 import { StructureMaterial } from "./StructureMaterial";
 import type { ResolvedStructureMaterialFamily } from "./materialPresetResolver";
 import { STRUCTURE_RENDER_ORDER } from "./renderOrder";
@@ -178,18 +179,10 @@ export function createPolyhedronSurfaceBatchBuild({
       return;
     }
 
-    if (!isValidPolyhedronForAtoms(polyhedron, atoms)) {
-      return;
-    }
-
     const fullMeshData = polyhedronMeshDataFromAtoms(polyhedron, atoms);
     if (!fullMeshData) {
       return;
     }
-
-    edgePositions.push(
-      ...extractPolyhedronEdgePositions(fullMeshData.positions, fullMeshData.indices),
-    );
 
     const surfacePolyhedron = uniqueSurfacePolyhedron(
       polyhedron,
@@ -200,7 +193,14 @@ export function createPolyhedronSurfaceBatchBuild({
       return;
     }
 
-    const surfaceMeshData = polyhedronMeshDataFromAtoms(surfacePolyhedron, atoms);
+    edgePositions.push(
+      ...extractPolyhedronEdgePositions(fullMeshData.positions, fullMeshData.indices),
+    );
+
+    const surfaceMeshData =
+      surfacePolyhedron === polyhedron
+        ? fullMeshData
+        : polyhedronMeshDataFromAtoms(surfacePolyhedron, atoms);
     if (!surfaceMeshData) {
       return;
     }
@@ -243,23 +243,6 @@ export function createPolyhedronSurfaceBatchBuild({
   };
 }
 
-function isValidPolyhedronForAtoms(
-  polyhedron: PolyhedronSpec,
-  atoms: AtomSpec[],
-): boolean {
-  if (polyhedron.faces.length === 0) {
-    return false;
-  }
-
-  if (polyhedron.hullAtomIndices.some((atomIndex) => !atoms[atomIndex])) {
-    return false;
-  }
-
-  return polyhedron.faces.every(
-    (face) => polyhedronSurfaceFaceKey(polyhedron, atoms, face) !== null,
-  );
-}
-
 function uniqueSurfacePolyhedron(
   polyhedron: PolyhedronSpec,
   atoms: AtomSpec[],
@@ -267,12 +250,6 @@ function uniqueSurfacePolyhedron(
 ): PolyhedronSpec | null {
   const pendingFaceKeys = new Set<string>();
   const uniqueFaces: PolyhedronSpec["faces"] = [];
-
-  for (const atomIndex of polyhedron.hullAtomIndices) {
-    if (!atoms[atomIndex]) {
-      return null;
-    }
-  }
 
   for (const face of polyhedron.faces) {
     const faceKey = polyhedronSurfaceFaceKey(polyhedron, atoms, face);
@@ -356,8 +333,7 @@ export function populateBatchedPolyhedraSurfaces(
       indices: item.indices,
       positions: item.positions,
     });
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
+    prepareBatchGeometry(geometry);
     const geometryId = mesh.addGeometry(geometry);
     geometry.dispose();
     const batchId = mesh.addInstance(geometryId);
@@ -527,15 +503,6 @@ function hashNumberArray(values: readonly number[], initialHash: number): number
     hash = hashNumber(hash, values[index] ?? 0);
   }
   return hash;
-}
-
-function hashString(value: string, initialHash = 2166136261): number {
-  let hash = initialHash;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }
 
 function hashNumber(initialHash: number, value: number): number {

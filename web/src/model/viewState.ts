@@ -134,7 +134,7 @@ export function formatLightStrengthPercent(lightStrength: number): string {
   return String(Math.round(clampLightStrength(lightStrength) * 100));
 }
 
-export function parseDragSensitivityPercentInput(value: string): number | null {
+function parsePositivePercent(value: string): number | null {
   const normalizedValue = value.trim().replace(/%$/, "");
   if (normalizedValue.length === 0) {
     return null;
@@ -145,21 +145,17 @@ export function parseDragSensitivityPercentInput(value: string): number | null {
     return null;
   }
 
-  return clampDragSensitivity(percent / 100);
+  return percent / 100;
+}
+
+export function parseDragSensitivityPercentInput(value: string): number | null {
+  const ratio = parsePositivePercent(value);
+  return ratio === null ? null : clampDragSensitivity(ratio);
 }
 
 export function parseLightStrengthPercentInput(value: string): number | null {
-  const normalizedValue = value.trim().replace(/%$/, "");
-  if (normalizedValue.length === 0) {
-    return null;
-  }
-
-  const percent = Number(normalizedValue);
-  if (!Number.isFinite(percent) || percent <= 0) {
-    return null;
-  }
-
-  return clampLightStrength(percent / 100);
+  const ratio = parsePositivePercent(value);
+  return ratio === null ? null : clampLightStrength(ratio);
 }
 
 export function formatZoomPercent(viewScale: number): string {
@@ -167,17 +163,8 @@ export function formatZoomPercent(viewScale: number): string {
 }
 
 export function parseZoomPercentInput(value: string): number | null {
-  const normalizedValue = value.trim().replace(/%$/, "");
-  if (normalizedValue.length === 0) {
-    return null;
-  }
-
-  const percent = Number(normalizedValue);
-  if (!Number.isFinite(percent) || percent <= 0) {
-    return null;
-  }
-
-  return clampViewScale(percent / 100);
+  const ratio = parsePositivePercent(value);
+  return ratio === null ? null : clampViewScale(ratio);
 }
 
 function logarithmicSliderPosition(value: number, min: number, max: number): number {

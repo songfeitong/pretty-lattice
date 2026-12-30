@@ -266,18 +266,6 @@ export function syncExportSettingsProjectedSize(
   };
 }
 
-export function syncExportSettingsAspectRatio(
-  settings: ExportSettingsState,
-  aspectRatio: number,
-  pixelsPerProjectedUnit: number | null = null,
-): ExportSettingsState {
-  return syncExportSettingsProjectedSize(
-    settings,
-    projectedSizeFromAspectRatio(aspectRatio),
-    pixelsPerProjectedUnit,
-  );
-}
-
 export function setExportFormat(
   settings: ExportSettingsState,
   format: ExportFormat,
@@ -563,14 +551,6 @@ function normalizeExportProjectedSize(
 
 function hasExportProjectedScale(value: number | null | undefined): value is number {
   return value !== null && value !== undefined && Number.isFinite(value) && value > 0;
-}
-
-function projectedSizeFromAspectRatio(aspectRatio: number): ExportProjectedSize {
-  const safeAspectRatio = normalizeExportAspectRatio(aspectRatio);
-  return {
-    height: 1,
-    width: safeAspectRatio,
-  };
 }
 
 function parsePositiveIntegerInput(value: string): number | null {

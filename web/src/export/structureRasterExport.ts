@@ -3,6 +3,7 @@ import type { CameraPoseSnapshot } from "../scene/cameraPose";
 import type {
   RasterExportCanvas,
   RasterExportImage,
+  RenderStructureCanvasOptions,
 } from "../scene/exportRenderer";
 import type {
   ComponentOpacityState,
@@ -32,7 +33,7 @@ export interface RenderExportStructureOptions {
   visibleScene: SceneSpec;
 }
 
-export async function renderExportCanvas({
+function structureCanvasOptions({
   cameraPose,
   colorSourceAtoms,
   componentOpacity,
@@ -43,10 +44,8 @@ export async function renderExportCanvas({
   structureLineWidth,
   unitCellLineStyle,
   visibleScene,
-}: RenderExportStructureOptions): Promise<RasterExportCanvas> {
-  const { renderStructureRasterCanvas } = await import("../scene/exportRenderer");
-
-  return renderStructureRasterCanvas({
+}: RenderExportStructureOptions): RenderStructureCanvasOptions {
+  return {
     backgroundColor: exportBackgroundColor(settings.background),
     cameraPose,
     colorSourceAtoms,
@@ -64,7 +63,14 @@ export async function renderExportCanvas({
       settings.background === "black" ? DARK_BACKGROUND_UNIT_CELL_LINE_COLOR : undefined,
     unitCellLineStyle,
     width: settings.width,
-  });
+  };
+}
+
+export async function renderExportCanvas(
+  options: RenderExportStructureOptions,
+): Promise<RasterExportCanvas> {
+  const { renderStructureRasterCanvas } = await import("../scene/exportRenderer");
+  return renderStructureRasterCanvas(structureCanvasOptions(options));
 }
 
 export async function renderExportRaster(
@@ -73,25 +79,7 @@ export async function renderExportRaster(
   const { renderStructureRasterImage } = await import("../scene/exportRenderer");
 
   return renderStructureRasterImage({
-    backgroundColor: exportBackgroundColor(options.settings.background),
-    cameraPose: options.cameraPose,
-    colorSourceAtoms: options.colorSourceAtoms,
-    componentOpacity: options.componentOpacity,
-    height: options.settings.height,
+    ...structureCanvasOptions(options),
     imageFormat: rasterFormatForExportFormat(options.settings.format),
-    lightStrength: options.lightStrength,
-    meshQuality: options.settings.meshQuality,
-    scene: options.visibleScene,
-    showAtoms: options.componentVisibility.atoms,
-    showUnitCell: options.componentVisibility.unitCell,
-    style: options.style,
-    structureLineWidth: options.structureLineWidth,
-    supersampling: options.settings.supersampling,
-    unitCellLineColor:
-      options.settings.background === "black"
-        ? DARK_BACKGROUND_UNIT_CELL_LINE_COLOR
-        : undefined,
-    unitCellLineStyle: options.unitCellLineStyle,
-    width: options.settings.width,
   });
 }

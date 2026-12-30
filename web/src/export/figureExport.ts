@@ -15,10 +15,7 @@ import {
   legendExportStyle,
 } from "./legendExport";
 import { exportAccessoryReferenceSize } from "./rasterCanvas";
-import {
-  createStructureExportFile,
-  createStructureExportResult,
-} from "./structureExportFile";
+import { createStructureExportResult } from "./structureExportFile";
 import type {
   CreateFigureExportOptions,
   FigureExportFile,
@@ -64,7 +61,10 @@ export async function createFigureExportFiles(
   let structureBounds: RasterExportBounds | undefined;
 
   if (settings.components.structure) {
-    const structureResult = await createStructureExportResult(options);
+    const structureResult = await createStructureExportResult(
+      options,
+      visibleScene,
+    );
     structureBounds = structureResult.contentBounds;
     files.push(structureResult.file);
   }
@@ -85,7 +85,7 @@ export async function createFigureExportFiles(
         background: settings.background,
         scene,
         showCrystalAxisLabels,
-        size: crystalAxisExportSize(settings, accessoryReferenceSize),
+        size: crystalAxisExportSize(accessoryReferenceSize),
         strictFonts,
         supersampling: settings.supersampling,
       }),
@@ -101,17 +101,11 @@ export async function createFigureExportFiles(
         background: settings.background,
         layout: settings.legendLayout,
         strictFonts,
-        style: legendExportStyle(settings, accessoryReferenceSize),
+        style: legendExportStyle(accessoryReferenceSize),
         supersampling: settings.supersampling,
       }),
     );
   }
 
   return files;
-}
-
-export async function createFigureExportFile(
-  options: CreateFigureExportOptions,
-): Promise<FigureExportFile> {
-  return createStructureExportFile(options);
 }

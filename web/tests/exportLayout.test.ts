@@ -129,19 +129,14 @@ describe("combined export layout", () => {
   });
 
   test("unifies standalone and combined accessory reference sizing via geometric mean", () => {
-    const settings = {
-      ...createDefaultExportSettings(),
-      height: 1200,
-      width: 2400,
-    };
     const bounds = { height: 1200, width: 2400 };
     const referenceSize = exportAccessoryReferenceSize(bounds);
 
     expect(referenceSize).toBeCloseTo(Math.sqrt(1200 * 2400));
-    expect(crystalAxisExportSize(settings, referenceSize)).toBe(
+    expect(crystalAxisExportSize(referenceSize)).toBe(
       Math.round(referenceSize),
     );
-    expect(legendExportStyle(settings, referenceSize).fontSize).toBe(
+    expect(legendExportStyle(referenceSize).fontSize).toBe(
       Math.round(referenceSize * 0.045),
     );
   });

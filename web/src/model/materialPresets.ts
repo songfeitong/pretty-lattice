@@ -5,6 +5,12 @@ import classicMattePresetData from "../data/material-presets/presets/classic-mat
 import glossyPresetData from "../data/material-presets/presets/glossy.json";
 import metallicPresetData from "../data/material-presets/presets/metallic.json";
 import modernMattePresetData from "../data/material-presets/presets/modern-matte.json";
+import {
+  assertKnownKeys,
+  expectCatalogId,
+  expectNonEmptyString,
+  expectRecord,
+} from "./catalogValidation";
 
 export type MaterialPresetId = string;
 export type MaterialPresetMaterialType =
@@ -83,7 +89,6 @@ const STATIC_MATERIAL_PRESET_MODULES: Record<string, unknown> = {
   "../data/material-presets/presets/metallic.json": metallicPresetData,
   "../data/material-presets/presets/modern-matte.json": modernMattePresetData,
 };
-const MATERIAL_PRESET_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SUPPORTED_MATERIAL_TYPES = new Set<MaterialPresetMaterialType>([
   "MeshBasicMaterial",
   "MeshLambertMaterial",
@@ -217,7 +222,7 @@ export function validateMaterialPresetCatalogIndex(
     throw new Error("material presets.version must be 1.");
   }
 
-  const defaultPresetId = expectPresetId(
+  const defaultPresetId = expectCatalogId(
     root.defaultPresetId,
     "material presets.defaultPresetId",
   );
@@ -227,7 +232,7 @@ export function validateMaterialPresetCatalogIndex(
 
   const ids = new Set<string>();
   const presetOrder = root.presetOrder.map((entry, index) => {
-    const presetId = expectPresetId(entry, `material presets.presetOrder[${index}]`);
+    const presetId = expectCatalogId(entry, `material presets.presetOrder[${index}]`);
     if (ids.has(presetId)) {
       throw new Error(`Duplicate material preset ID "${presetId}".`);
     }
@@ -261,7 +266,7 @@ export function validateMaterialPresetData(data: unknown): MaterialPresetCatalog
     throw new Error("material presets.version must be 1.");
   }
 
-  const defaultPresetId = expectPresetId(
+  const defaultPresetId = expectCatalogId(
     root.defaultPresetId,
     "material presets.defaultPresetId",
   );
@@ -314,7 +319,7 @@ function parseMaterialPreset(data: unknown, path: string): MaterialPreset {
     "overrides",
   ]);
 
-  const id = expectPresetId(rawPreset.id, `${path}.id`);
+  const id = expectCatalogId(rawPreset.id, `${path}.id`);
   const label = expectNonEmptyString(rawPreset.label, `${path}.label`);
   const description =
     rawPreset.description === undefined
@@ -406,46 +411,6 @@ function parseMaterial(data: unknown, path: string): MaterialPresetMaterial {
     props: expectMaterialProps(material.props, `${path}.props`, type),
     type,
   };
-}
-
-function expectRecord(data: unknown, path: string): Record<string, unknown> {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    throw new Error(`${path} must be an object.`);
-  }
-
-  return data as Record<string, unknown>;
-}
-
-function assertKnownKeys(
-  data: Record<string, unknown>,
-  path: string,
-  knownKeys: string[],
-) {
-  const allowedKeys = new Set(knownKeys);
-  for (const key of Object.keys(data)) {
-    if (!allowedKeys.has(key)) {
-      throw new Error(`${path}.${key} is not supported.`);
-    }
-  }
-}
-
-function expectNonEmptyString(data: unknown, path: string): string {
-  if (typeof data !== "string" || data.trim() === "") {
-    throw new Error(`${path} must be a non-empty string.`);
-  }
-
-  return data;
-}
-
-function expectPresetId(data: unknown, path: string): string {
-  const value = expectNonEmptyString(data, path);
-  if (!MATERIAL_PRESET_ID_PATTERN.test(value)) {
-    throw new Error(
-      `${path} must use lowercase letters, numbers, and hyphen separators.`,
-    );
-  }
-
-  return value;
 }
 
 function expectMaterialType(data: unknown, path: string): MaterialPresetMaterialType {

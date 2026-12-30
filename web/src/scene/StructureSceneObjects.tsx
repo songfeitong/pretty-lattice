@@ -11,7 +11,6 @@ import type {
 } from "../model";
 import {
   baseColorSchemeForStyle,
-  DEFAULT_BOND_COLOR,
   elementColorOverridesForStyle,
 } from "../model";
 import { PREVIEW_THEME_COLORS } from "../theme/previewTheme";
@@ -33,11 +32,6 @@ import { BOND_RADIUS } from "./sceneGeometry";
 import { CellFrame } from "./CellFrame";
 import { MemoizedBatchedPolyhedra } from "./BatchedPolyhedra";
 import { isRenderableItem } from "./renderItemPolicy";
-export {
-  POLYHEDRON_EDGE_COLOR,
-  POLYHEDRON_EDGE_OPACITY,
-  POLYHEDRON_SURFACE_OPACITY,
-} from "./BatchedPolyhedra";
 
 export interface SceneMeshDetail {
   bondRadialSegments: number;
@@ -45,7 +39,6 @@ export interface SceneMeshDetail {
   sphereWidthSegments: number;
 }
 
-export const BOND_COLOR = DEFAULT_BOND_COLOR;
 export const BOND_TUBE_RADIAL_SEGMENTS = 24;
 export const SCENE_FOG_COLOR = PREVIEW_THEME_COLORS.light.fog;
 const FOG_FRONT_PADDING_RATIO = 0.4;

@@ -26,9 +26,6 @@ export const DEFAULT_BOND_ALGORITHM: BondAlgorithm =
   sceneContract.defaultBondAlgorithm as BondAlgorithm;
 export const LARGE_STRUCTURE_BOND_ALGORITHM: BondAlgorithm =
   sceneContract.largeStructureBondAlgorithm as BondAlgorithm;
-export const IMAGE_REASONS = sceneContract.imageReasons as ImageReason[];
-export const VISIBILITY_DEPENDENCIES =
-  sceneContract.visibilityDependencies as VisibilityDependency[];
 export const PREVIEW_LIMIT_ERROR_CODES = sceneContract.previewLimitErrorCodes;
 
 export const MAX_HEADER_CUTOFF_OVERRIDES_BYTES = 4 * 1024;

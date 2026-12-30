@@ -42,12 +42,6 @@ import {
   type OrientationGizmoAxisLabel,
   type OrientationGizmoAxisSpec,
 } from "./orientationGizmoMath";
-export {
-  ORIENTATION_GIZMO_CAMERA_POSITION,
-  ORIENTATION_GIZMO_LABEL_DISTANCE,
-  ORIENTATION_GIZMO_SCALE,
-  ORIENTATION_GIZMO_ZOOM_PER_CANVAS_PIXEL,
-} from "./orientationGizmoMath";
 import { pickOrientationGizmoAxis } from "./orientationGizmoHitTesting";
 import { PREVIEW_AMBIENT_LIGHT_INTENSITY } from "./renderAppearance";
 import { INTERACTIVE_RENDERER_PARAMETERS } from "./rendererParameters";

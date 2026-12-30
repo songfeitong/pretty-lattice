@@ -52,7 +52,7 @@ export interface FigureLightingState {
 }
 
 /**
- * Canonical, 100% JSON-serializable figure specification state.
+ * Canonical JSON-serializable figure specification state.
  * Contains only user-authored figure state (no runtime caches, Sets, Maps, or refs).
  */
 export interface FigureDocumentState {

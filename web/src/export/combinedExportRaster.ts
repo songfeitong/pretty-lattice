@@ -134,7 +134,7 @@ export async function renderCombinedExportRaster({
       entries: deriveExportLegendEntries(visibleScene, style, scene.atoms),
       includeText: settings.format !== "pdf",
       layout: settings.legendLayout,
-      style: legendExportStyle(settings, accessoryReferenceSize),
+      style: legendExportStyle(accessoryReferenceSize),
       supersampling: settings.supersampling,
       textBackground: settings.background,
     });
@@ -162,7 +162,7 @@ export async function renderCombinedExportRaster({
       format: settings.format,
       scene,
       showCrystalAxisLabels,
-      size: crystalAxisExportSize(settings, accessoryReferenceSize),
+      size: crystalAxisExportSize(accessoryReferenceSize),
       supersampling: settings.supersampling,
     });
     const position = combinedCrystalAxesPosition(

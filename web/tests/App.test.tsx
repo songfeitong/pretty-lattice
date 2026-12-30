@@ -226,13 +226,6 @@ function exportMimeType(format: ExportFormat) {
   return format === "jpg" ? "image/jpeg" : "image/png";
 }
 
-async function downloadFigureExportZipMock(
-  files: FigureExportFile[],
-  sourceFileName: string | null,
-) {
-  exportZipDownloads.push({ files, sourceFileName });
-}
-
 async function downloadFigureExportFilesMock(
   files: FigureExportFile[],
   sourceFileName: string | null,
@@ -250,7 +243,6 @@ mock.module("../src/app/exportFigure", () => ({
   createFigureExportZipBlob: actualCreateFigureExportZipBlob,
   createZipBlob: actualCreateZipBlob,
   downloadFigureExportFiles: downloadFigureExportFilesMock,
-  downloadFigureExportZip: downloadFigureExportZipMock,
 }));
 
 const { App } = await import("../src/app/App");

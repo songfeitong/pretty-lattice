@@ -8,7 +8,6 @@ import {
 } from "react";
 import {
   BatchedMesh,
-  BufferGeometry,
   Color,
   Matrix4,
   Quaternion,
@@ -47,6 +46,7 @@ import {
   registerBatchPickItem,
   type BatchPickRegistry,
 } from "./batchPicking";
+import { hashString, prepareBatchGeometry } from "./batchGeometry";
 import type { VectorTuple } from "./viewMath";
 import { selectionPointerAction } from "./selectionActivation";
 import {
@@ -651,14 +651,6 @@ function atomSphereGeometryBudget(
   return budget;
 }
 
-function prepareBatchGeometry<TGeometry extends BufferGeometry>(
-  geometry: TGeometry,
-): TGeometry {
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
-}
-
 export function atomBatchCapacityKey({
   itemCount,
   sphereHeightSegments,
@@ -689,13 +681,4 @@ export function atomBatchContentKey({
     );
   }
   return `atoms:${items.length}:${hash.toString(36)}`;
-}
-
-function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }

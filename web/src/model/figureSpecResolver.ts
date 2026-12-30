@@ -493,7 +493,6 @@ export function resolveFigureSpec(
       strict,
     );
 
-  // Advisory warning when fog.enabled is explicitly true against transparent export background.
   if (
     validated?.scene?.fog?.enabled === true &&
     exportSettings.background === "transparent"
@@ -736,7 +735,6 @@ function validateFigureSpecObject(
     result.export = validateExport(root.export, "/export");
   }
 
-  // Cross-section invariant: at least one of structure, legend, or axes must be visible.
   const effectiveStructureVisible = result.structure?.visible ?? true;
   const effectiveLegendVisible = result.legend?.visible ?? false;
   const effectiveAxesVisible = result.axes?.visible ?? false;
@@ -972,11 +970,11 @@ function validateCamera(raw: unknown, path: string): FigureSpecCamera {
   return result;
 }
 
-function validateAtoms(raw: unknown, path: string): FigureSpecAtoms {
-  const obj = expectPlainObject(raw, path);
-  assertAllowedKeys(obj, ATOMS_KEYS, path);
-
-  const result: FigureSpecAtoms = {};
+function validateVisibilityAndOpacity(
+  obj: Record<string, unknown>,
+  path: string,
+): { visible?: boolean; opacity?: number } {
+  const result: { visible?: boolean; opacity?: number } = {};
   if (obj.visible !== undefined) {
     result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
   }
@@ -988,6 +986,41 @@ function validateAtoms(raw: unknown, path: string): FigureSpecAtoms {
       joinJsonPointer(path, "opacity"),
     );
   }
+  return result;
+}
+
+function validateOverrideOpacityAndRadius(
+  obj: Record<string, unknown>,
+  path: string,
+  override: FigureSpecAtomOverride | FigureSpecBondOverride,
+) {
+  if (obj.opacity !== undefined) {
+    override.opacity = expectNumberInRange(
+      obj.opacity,
+      0,
+      1,
+      joinJsonPointer(path, "opacity"),
+    );
+  }
+  if (obj.radiusAngstrom !== undefined) {
+    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
+    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
+    if (radius < MIN_OVERRIDE_RADIUS_ANGSTROM) {
+      throw new FigureSpecResolutionError(
+        `${radiusPath} must be >= ${MIN_OVERRIDE_RADIUS_ANGSTROM}, got ${radius}.`,
+        "out-of-range",
+        radiusPath,
+      );
+    }
+    override.radiusAngstrom = radius;
+  }
+}
+
+function validateAtoms(raw: unknown, path: string): FigureSpecAtoms {
+  const obj = expectPlainObject(raw, path);
+  assertAllowedKeys(obj, ATOMS_KEYS, path);
+
+  const result: FigureSpecAtoms = validateVisibilityAndOpacity(obj, path);
   if (obj.colorScheme !== undefined) {
     const schemePath = joinJsonPointer(path, "colorScheme");
     assertNotNull(obj.colorScheme, schemePath);
@@ -1078,26 +1111,7 @@ function validateAtomOverride(
       joinJsonPointer(path, "color"),
     );
   }
-  if (obj.opacity !== undefined) {
-    override.opacity = expectNumberInRange(
-      obj.opacity,
-      0,
-      1,
-      joinJsonPointer(path, "opacity"),
-    );
-  }
-  if (obj.radiusAngstrom !== undefined) {
-    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
-    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
-    if (radius < MIN_OVERRIDE_RADIUS_ANGSTROM) {
-      throw new FigureSpecResolutionError(
-        `${radiusPath} must be >= ${MIN_OVERRIDE_RADIUS_ANGSTROM}, got ${radius}.`,
-        "out-of-range",
-        radiusPath,
-      );
-    }
-    override.radiusAngstrom = radius;
-  }
+  validateOverrideOpacityAndRadius(obj, path, override);
   return override;
 }
 
@@ -1109,18 +1123,7 @@ function validateBonds(
   const obj = expectPlainObject(raw, path);
   assertAllowedKeys(obj, BONDS_KEYS, path);
 
-  const result: FigureSpecBonds = {};
-  if (obj.visible !== undefined) {
-    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
-  }
-  if (obj.opacity !== undefined) {
-    result.opacity = expectNumberInRange(
-      obj.opacity,
-      0,
-      1,
-      joinJsonPointer(path, "opacity"),
-    );
-  }
+  const result: FigureSpecBonds = validateVisibilityAndOpacity(obj, path);
   if (obj.radiusAngstrom !== undefined) {
     const radiusPath = joinJsonPointer(path, "radiusAngstrom");
     const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
@@ -1220,26 +1223,7 @@ function validateBondOverride(
       joinJsonPointer(path, "visible"),
     );
   }
-  if (obj.opacity !== undefined) {
-    override.opacity = expectNumberInRange(
-      obj.opacity,
-      0,
-      1,
-      joinJsonPointer(path, "opacity"),
-    );
-  }
-  if (obj.radiusAngstrom !== undefined) {
-    const radiusPath = joinJsonPointer(path, "radiusAngstrom");
-    const radius = expectFiniteNumber(obj.radiusAngstrom, radiusPath);
-    if (radius < MIN_OVERRIDE_RADIUS_ANGSTROM) {
-      throw new FigureSpecResolutionError(
-        `${radiusPath} must be >= ${MIN_OVERRIDE_RADIUS_ANGSTROM}, got ${radius}.`,
-        "out-of-range",
-        radiusPath,
-      );
-    }
-    override.radiusAngstrom = radius;
-  }
+  validateOverrideOpacityAndRadius(obj, path, override);
   return override;
 }
 
@@ -1247,18 +1231,7 @@ function validatePolyhedra(raw: unknown, path: string): FigureSpecPolyhedra {
   const obj = expectPlainObject(raw, path);
   assertAllowedKeys(obj, POLYHEDRA_KEYS, path);
 
-  const result: FigureSpecPolyhedra = {};
-  if (obj.visible !== undefined) {
-    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
-  }
-  if (obj.opacity !== undefined) {
-    result.opacity = expectNumberInRange(
-      obj.opacity,
-      0,
-      1,
-      joinJsonPointer(path, "opacity"),
-    );
-  }
+  const result: FigureSpecPolyhedra = validateVisibilityAndOpacity(obj, path);
   if (obj.edgeWidthScale !== undefined) {
     result.edgeWidthScale = expectNumberInRange(
       obj.edgeWidthScale,
@@ -1274,18 +1247,7 @@ function validateUnitCell(raw: unknown, path: string): FigureSpecUnitCell {
   const obj = expectPlainObject(raw, path);
   assertAllowedKeys(obj, UNIT_CELL_KEYS, path);
 
-  const result: FigureSpecUnitCell = {};
-  if (obj.visible !== undefined) {
-    result.visible = expectBoolean(obj.visible, joinJsonPointer(path, "visible"));
-  }
-  if (obj.opacity !== undefined) {
-    result.opacity = expectNumberInRange(
-      obj.opacity,
-      0,
-      1,
-      joinJsonPointer(path, "opacity"),
-    );
-  }
+  const result: FigureSpecUnitCell = validateVisibilityAndOpacity(obj, path);
   if (obj.lineStyle !== undefined) {
     const stylePath = joinJsonPointer(path, "lineStyle");
     assertNotNull(obj.lineStyle, stylePath);

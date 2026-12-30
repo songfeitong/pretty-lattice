@@ -8,7 +8,6 @@ import {
 } from "react";
 import {
   BatchedMesh,
-  BufferGeometry,
   Color,
   CylinderGeometry,
   Matrix4,
@@ -29,6 +28,7 @@ import {
   registerBatchPickItem,
   type BatchPickRegistry,
 } from "./batchPicking";
+import { hashString, prepareBatchGeometry } from "./batchGeometry";
 import {
   ATOM_HIGHLIGHT_PULSE_COLOR_MIX,
   ATOM_HIGHLIGHT_PULSE_MS,
@@ -93,7 +93,6 @@ export function BatchedBonds({
   pulseBondId: string | null;
   pulseToken: number;
   selectionHighlightColor?: string;
-  thicknessScale?: number;
 }) {
   const meshRef = useRef<BatchedMesh | null>(null);
   const pickRegistryRef = useRef<BatchPickRegistry<BondRenderItem>>(
@@ -468,14 +467,6 @@ function BondHighlightAnimator({
 
 function ignoreBondHighlightRaycast() {}
 
-function prepareBatchGeometry<TGeometry extends BufferGeometry>(
-  geometry: TGeometry,
-): TGeometry {
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
-}
-
 export function unitBondCylinderGeometry(
   radialSegments: number,
   openEnded: boolean,
@@ -530,7 +521,6 @@ export function bondBatchPopulationKey({
   colorMode: BondColorMode;
   items: BondRenderItem[];
   radialSegments: number;
-  radius?: number;
 }): string {
   let hash = hashString(`${colorMode}:${radialSegments}`);
   for (const item of items) {
@@ -551,13 +541,4 @@ export function bondBatchPopulationKey({
     );
   }
   return `bonds:${items.length}:${hash.toString(36)}`;
-}
-
-function hashString(value: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }
