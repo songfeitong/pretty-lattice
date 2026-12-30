@@ -8,10 +8,10 @@ from threading import Event
 from typing import Literal
 
 from pretty_lattice.render_document import RenderDocument
-from pretty_lattice.render_protocol import MAX_DOCUMENT_BYTES, RenderResult
 from pretty_lattice.render_protocol import OUTPUT_TYPES as OUTPUT_TYPES
 from pretty_lattice.render_protocol import RenderError as RenderError
 from pretty_lattice.render_protocol import RenderMeta as RenderMeta
+from pretty_lattice.render_protocol import RenderResult, _encode_document
 from pretty_lattice.render_protocol import RenderWarning as RenderWarning
 from pretty_lattice.server.render_cache import SceneSnapshot
 
@@ -87,11 +87,7 @@ class RenderJob:
     def document(
         cls, document: bytes | RenderDocument, *, file_name: str, cancelled: Event | None = None
     ) -> RenderJob:
-        raw = document if isinstance(document, bytes) else document.model_dump_json().encode()
-        if len(raw) > MAX_DOCUMENT_BYTES:
-            raise ValueError("Document exceeds 16 MiB.")
-        if isinstance(document, bytes):
-            document = RenderDocument.model_validate_json(raw)
+        raw, document = _encode_document(document)
         header = json.dumps({"kind": "document", "fileName": file_name}, separators=(",", ":"))
         return cls(
             payload=b"".join((header[:-1].encode(), b',"document":', raw, b"}")),

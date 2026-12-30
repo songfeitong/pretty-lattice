@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, field_validator
 
 from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
-from pretty_lattice.render_document import ProjectionMetadata
+from pretty_lattice.render_document import ProjectionMetadata, RenderDocument
 
 Backend = Literal["auto", "gpu", "software"]
 PROTOCOL_VERSION = 3
@@ -23,6 +23,15 @@ OUTPUT_TYPES = {
     "pdf": ("application/pdf", b"%PDF-"),
     "zip": ("application/zip", b"PK\x03\x04"),
 }
+
+
+def _encode_document(document: RenderDocument | bytes) -> tuple[bytes, RenderDocument]:
+    raw = document if isinstance(document, bytes) else document.model_dump_json().encode()
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ValueError("Document exceeds 16 MiB.")
+    if isinstance(document, bytes):
+        document = RenderDocument.model_validate_json(raw)
+    return raw, document
 
 
 class _RenderMessage(BaseModel):

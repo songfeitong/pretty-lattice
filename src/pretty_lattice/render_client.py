@@ -24,7 +24,6 @@ from pretty_lattice.figure_spec import (
 from pretty_lattice.render_document import RenderDocument
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
-    MAX_DOCUMENT_BYTES,
     MAX_ENVELOPE_BYTES,
     MAX_RENDER_BYTES,
     Backend,
@@ -34,6 +33,7 @@ from pretty_lattice.render_protocol import (
     RenderResult,
     WorkerMeta,
     WorkerRequest,
+    _encode_document,
     pack,
     unpack,
 )
@@ -239,11 +239,7 @@ def render_document(
             verbose=verbose,
         )
     _validate_browser_options(backend, timeout)
-    payload = document if isinstance(document, bytes) else document.model_dump_json().encode()
-    if len(payload) > MAX_DOCUMENT_BYTES:
-        raise ValueError("Document exceeds 16 MiB.")
-    if isinstance(document, bytes):
-        document = RenderDocument.model_validate_json(payload)
+    payload, document = _encode_document(document)
     options = DocumentWorkerRequest(kind="document", filename=filename, timeout=timeout)
     return _render_via_worker(
         options,

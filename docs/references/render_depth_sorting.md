@@ -4,7 +4,7 @@
 
 ## 结论先行
 
-当前默认视觉路径大体是合理的：atoms 和 bonds 在 100% opacity 时作为实体对象写入 depth buffer；低 opacity atoms 仍写入 depth buffer，用稳定的结构遮挡优先于物理玻璃式混色；unit-cell frame 作为 depth-tested 参考线在主结构之后、polyhedra 之前绘制；polyhedra 作为半透明语义壳层，在主结构和 unit cell 之后绘制并写入自己的深度来抑制后方面和后方白边叠色；selection ring 最后绘制但仍参与 depth test。
+当前默认视觉路径大体是合理的：atoms 和 bonds 在 100% opacity 时作为实体对象写入 depth buffer；低 opacity atoms 仍写入 depth buffer，用稳定的结构遮挡优先于物理玻璃式混色；unit-cell frame 作为 depth-tested 参考线在主结构之后、polyhedra 之前绘制；polyhedra 作为半透明语义壳层，在主结构和 unit cell 之后绘制并写入自己的深度来抑制后方面和后方白边叠色。原子选中轮廓和键高亮随后绘制，仍参与深度测试。
 
 这套方案最重要的优点是它符合 Pretty Lattice 的用户语义，而不是追求物理正确的玻璃透明：polyhedra 是“配位壳层提示”，unit cell 是“空间参考线”，atoms/bonds 是主要结构实体。
 
@@ -26,7 +26,7 @@
 | Bonds | 主结构实体 | 默认是 solid cylinders，应该被前方 atoms 遮挡，也能遮挡后方 unit-cell lines。低 opacity 时同 atoms，是近似 ghosting。 |
 | Unit cell | 空间参考线 | 不应该永远盖在最上面；它应该按真实 3D 深度被前方 atom/bond 遮挡，也应该在几何上位于前方时显示在 atom/bond 前面。 |
 | Polyhedra surface | 配位壳层提示 | 应该是半透明壳层，能让 atoms/bonds 透出来；但不应该让同一壳层背面的面、相邻重合面、后方 polyhedra edges 反复叠色。 |
-| Highlight/ring | 交互反馈 | 高亮 tint 属于 atom 本身；selection ring 是 scene-attached overlay，应该足够靠前，但仍可被更前方实体遮挡，避免变成纯屏幕 HUD。 |
+| 选中反馈 | 交互反馈 | 原子着色随原子本体绘制。原子轮廓和键高亮附着在对应的几何体上，前方实体仍可遮挡它们。 |
 
 这个语义和物理透明不同。物理玻璃通常希望多层透明表面都叠加；我们对 polyhedra 的目标正好相反：它是一个“可看穿的壳层标注”，不是多层玻璃。
 
@@ -42,7 +42,7 @@
 4. WebGLRenderer 把 object/material 分到三个 render list：opaque、transmissive、transparent。本项目主要涉及 opaque 和 transparent。源码依据是 `WebGLRenderLists.js` 中 `material.transparent === true` 的分流。
 5. WebGLRenderer 总是先画 opaque，再画 transmissive，再画 transparent。`renderOrder` 只能影响各自 list 内部排序，不能让 transparent 对象跑到 opaque 之前。
 6. 默认 opaque sort 是 low-to-high `renderOrder`，再考虑 material id、z、object id；默认 transparent sort 也是 low-to-high `renderOrder`，然后 back-to-front z。源码依据是 `painterSortStable` 和 `reversePainterSortStable`。
-7. `Object3D.renderOrder` 对 `Group` 有特殊含义：Group 的 `renderOrder` 会成为后代的 group order。我们当前主要给 leaf objects 设置 `renderOrder`。
+7. `Object3D.renderOrder` 对 `Group` 有特殊含义：Group 的 `renderOrder` 会成为后代的 group order。键高亮就是通过父组指定顺序的。
 8. `BatchedMesh` 有自己的 `sortObjects` 和 `perObjectFrustumCulled`，默认都是 `true`。它会在 `onBeforeRender` 中按 material 是否 transparent 对 batch 内 draw ranges 排序。
 9. `InstancedMesh` 不会自动重排单个 instance。Three.js examples 提供 `SceneUtils.sortInstancedMesh(...)`，但那会重排 `instanceMatrix` / `instanceColor` 等 attributes，必须同步维护 atom id 到 instance id 的映射。
 10. `transparent + DoubleSide` 的 material 默认 `forceSinglePass=false`，Three.js 会 back side 和 front side 各画一遍。这一点会影响 polyhedra surface。
@@ -61,32 +61,18 @@
 
 ## 当前实现
 
-当前集中排序常量在 `web/src/scene/renderOrder.ts`：
+[renderOrder.ts](../../web/src/scene/renderOrder.ts) 定义了 `STRUCTURE_RENDER_ORDER`。Three.js 分别排序 opaque 和 transparent 两个列表。
 
-```ts
-export const STRUCTURE_RENDER_ORDER = {
-  atomMesh: 10,
-  bondMesh: 11,
-  unitCellFrame: 12,
-  polyhedronSurface: 20,
-  polyhedronEdge: 21,
-  atomSelectionRing: 40,
-} as const;
-```
-
-这个顺序本身是合理的。需要注意的是，Three.js 的 opaque 和 transparent list 分开，所以这组数字不是全局绝对绘制顺序。它的真实含义是：
-
-1. 在 transparent list 内，transparent atoms 早于 transparent bonds，unit cell 早于 polyhedra surface/edge，selection ring 最晚。
-2. 在 opaque list 内，atoms/bonds 只有自己；默认 100% opacity 时它们会先于所有 transparent 对象绘制。
+- 默认全不透明的原子和键先进入 opaque 列表绘制。
+- 在 transparent 列表中，同组内依次绘制透明原子（`atomMesh`）、透明键（`bondMesh`）、晶胞线（`unitCellFrame`）、多面体表面（`polyhedronSurface`）和边线（`polyhedronEdge`），再绘制原子轮廓（`atomSelectionRim`）。键高亮的父组使用 `bondSelectionHighlight`，其子网格按该组的顺序绘制。
 
 ### Atoms
 
 当前路径：`web/src/scene/BatchedAtoms.tsx`
 
-材质策略：
+批次中只要有一个原子的 `opacity < 1`，整个批次就进入 transparent 列表。
 
-- `opacity < 1` 时：`transparent=true`，`depthWrite=true`。
-- `opacity === 1` 时：`transparent=false`，`depthWrite=true`。
+- 两种列表中都保持 `depthWrite=true`。
 - `renderOrder=STRUCTURE_RENDER_ORDER.atomMesh`。
 
 默认状态下这是正确的。atoms 是实体对象，会写 depth，和 bonds、unit cell、polyhedra 的遮挡关系由 depth buffer 决定。
@@ -101,10 +87,10 @@ Atoms 的 render order 早于 bonds。这样当 atoms 和 bonds 都进入 transp
 
 当前路径：`web/src/scene/BatchedBonds.tsx`
 
-材质策略和 atoms 一样：
+键批次的深度写入取决于批次内所有键的透明度。
 
-- `opacity < 1` 时：`transparent=true`，`depthWrite=false`。
-- `opacity === 1` 时：`transparent=false`，`depthWrite=true`。
+- 任一键的 `opacity < 1` 时，`transparent=true`，`depthWrite=false`。
+- 所有键都不透明时，`transparent=false`，`depthWrite=true`。
 - `renderOrder=STRUCTURE_RENDER_ORDER.bondMesh`。
 
 默认 100% opacity 下这是正确的。bond cylinders 和 atom spheres 同为实体结构对象，depth buffer 会处理真实遮挡；低 opacity 下 bonds 晚于 atoms 绘制，以便 transparent atoms 先写 depth，稳定遮挡插入原子球内部的 bond 片段。
@@ -162,39 +148,17 @@ edge 晚于 surface 绘制，但 surface 已经写入 depth。因为默认 depth
 
 这块当前设计是合理的。`polygonOffsetFactor=3` 也有助于让 surface depth 稍微后移，减少前表面 edge 和 surface 的 z-fighting。
 
-### Atom Highlight and Selection Ring
+### 原子轮廓和键高亮
 
-当前路径：
+[BatchedAtoms.tsx](../../web/src/scene/BatchedAtoms.tsx) 中的 `AtomHighlightAnimator` 直接修改原子实例颜色。选中时，`AtomSelectionRimAnimator` 还会在同一球心绘制半径为原子半径 1.04 倍的球面。片元着色器根据法线与视线的夹角计算透明度，让轮廓处更亮，并丢弃接近透明的片元。
 
-- `web/src/scene/BatchedAtoms.tsx`
-- `web/src/scene/AtomSelectionRing.tsx`
+[BatchedBonds.tsx](../../web/src/scene/BatchedBonds.tsx) 中的 `BondHighlightAnimator` 沿选中键绘制一个半径为键半径 1.01 倍的圆柱，使用透明的 `MeshBasicMaterial` 从白色过渡到选中色。
 
-高亮 tint 不是单独对象，而是直接改 `BatchedMesh` 中对应 batch item 的颜色。这很好：它随 atom 本身参加同一套 depth/lighting/opacity 规则，不会产生额外排序层。
-
-selection ring 是一个 `SpriteMaterial`：
-
-- `transparent=true`。
-- `depthWrite=false`。
-- 没有显式 `depthTest`，所以继承 material 默认 `depthTest=true`。
-- `renderOrder=STRUCTURE_RENDER_ORDER.atomSelectionRing`。
-
-这意味着 selection ring 最后画，但仍然能被更前方的 scene geometry 遮挡。这个语义更像“贴在结构里的选中 halo”，不是永远置顶的 UI HUD。已知限制是：当选中 atom 位于 polyhedra 内部时，polyhedra surface 已经写入 depth buffer，ring 后画时可能被 depth test 挡住。要彻底改善这个问题，应该考虑 selected atom 的几何 halo，而不是继续只调整 sprite render order。
+两个高亮网格都跳过拾取，启用透明混合，保留默认深度测试并关闭深度写入。已经写入深度的前景实体或多面体表面仍能遮住它们。
 
 ## Opacity 100% 跳变策略
 
-当前有两套策略：
-
-1. atoms/bonds：`opacity === 100%` 时切回 opaque queue，并打开 `depthWrite`。
-2. unit cell/polyhedra/ring：即使 opacity 是 100%，也保持 transparent queue。
-
-这不是天然错误，因为它们的语义不同：
-
-- atoms/bonds 是实体结构，100% 时应该是 solid geometry。
-- unit cell 是 overlay line，需要稳定地在结构实体之后画，但为了能透过 polyhedra 壳层看到，它应该在 polyhedra surface 之前画。
-- polyhedra 是语义透明壳层，即使 100% 也仍然属于“壳层/标注”对象，不应该突然变成实体结构。
-- ring 是交互 overlay，必然属于 transparent path。
-
-但这套策略现在分散在不同组件里，缺少一个显式的 policy 名字。后续建议增加一个小的 render-policy helper 或至少注释，把这些规则写成项目语义，而不是让读代码的人误以为只是 Three.js flag 拼凑。
+原子和键按批次切换队列。全不透明的批次进入 opaque 列表并写入深度。透明批次中，原子仍写入深度，键关闭深度写入。晶胞线、多面体和两种选中反馈始终在 transparent 列表中绘制，其中只有多面体表面写入深度。
 
 ## BatchedMesh and InstancedMesh 审计
 
@@ -206,16 +170,12 @@ selection ring 是一个 `SpriteMaterial`：
 
 - `BatchedMesh` 只排序自己内部的 batch items，不会把 atom batch 和 bond batch 交错成一个全局透明列表。
 - 无 `WEBGL_multi_draw` 的浏览器会退化成多个 draw calls；本项目接受这个边缘浏览器代价，优先保持代码统一。
-- 如果未来做 bond selection，需要给 `BondSpec` 增加稳定 id，并复用现有 batch picking registry。
 
 ### Batched bonds
 
 适合当前路径。`BatchedMesh` 自带 per-object sorting 和 culling，这比把所有 bonds merge 成一个普通 geometry 更适合透明 bonds。
 
-主要建议：
-
-- 显式设置 `mesh.sortObjects = true` 和 `mesh.perObjectFrustumCulled = true`，不是因为默认错，而是因为 bonds 和 polyhedra 都依赖这个语义，显式更稳。
-- 如果以后 bond selection/hover 变复杂，BatchedMesh 的 per-instance identity 需要额外设计。
+拾取时，`batchPicking.ts` 根据 `event.batchId` 找到对应的 `BondRenderItem`。双色键的两个半圆柱分别注册到同一个对象，点击任意一半都会选中整条键。
 
 ### Batched polyhedra
 
@@ -262,7 +222,7 @@ selection ring 是一个 `SpriteMaterial`：
 
 级别：低到中
 
-`opacity < 1` 的跳变规则写在 atoms/bonds 各自组件里；unit cell/polyhedra/ring 又各自手写 transparent/depth policy。现在还能读懂，但后续新增 object 类型时容易复发排序 bug。
+原子和键的组件各自判断 `opacity < 1`。晶胞线、多面体和选中反馈也分别设置透明度和深度策略。新增对象类型时容易遗漏排序规则。
 
 建议增加类似：
 

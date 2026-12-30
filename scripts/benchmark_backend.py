@@ -56,8 +56,7 @@ type Scene = dict[str, Any]
 
 
 @contextmanager
-def _running_backend(app: FastAPI | None = None) -> Any:
-    app = app or create_app(prewarm_structure_stack=False)
+def _running_backend(app: FastAPI) -> Any:
     server = uvicorn.Server(
         uvicorn.Config(
             app,
@@ -359,17 +358,11 @@ def _timed_preview_request(
     payload: bytes,
     filename: str,
     bond_algorithm: str | None = None,
-    include_connectivity: bool = True,
 ) -> tuple[float, dict[str, Any]]:
-    params = []
-    if bond_algorithm:
-        params.append(f"bondAlgorithm={bond_algorithm}")
-    if include_connectivity:
-        params.append("includeConnectivity=true")
-    query = f"?{'&'.join(params)}" if params else ""
+    query = f"bondAlgorithm={bond_algorithm}&" if bond_algorithm else ""
     started = perf_counter()
     response = client.post(
-        f"/api/structure-preview{query}",
+        f"/api/structure-preview?{query}includeConnectivity=true",
         content=payload,
         headers={"x-pretty-lattice-filename": filename},
     )

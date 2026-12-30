@@ -152,6 +152,17 @@ async def create_structure_preview(
         ) from exc
 
 
+def _malformed_multipart() -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"message": "Malformed multipart structure upload."},
+    )
+
+
+def _upload_too_large(message: str) -> HTTPException:
+    return HTTPException(status_code=413, detail={"code": "upload-too-large", "message": message})
+
+
 async def _extract_upload(
     request: Request,
     *,
@@ -180,26 +191,17 @@ async def _extract_multipart_upload(
         max_bytes=MAX_STRUCTURE_UPLOAD_BYTES + MAX_MULTIPART_OVERHEAD_BYTES,
     )
     if "\r" in content_type or "\n" in content_type:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Malformed multipart structure upload."},
-        )
+        raise _malformed_multipart()
     try:
         header_prefix = (
             f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1")
         )
     except UnicodeEncodeError as exc:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Malformed multipart structure upload."},
-        ) from exc
+        raise _malformed_multipart() from exc
 
     message = BytesParser(policy=default_email_policy).parsebytes(header_prefix + raw_body)
     if not message.is_multipart() or _has_email_defects(message):
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Malformed multipart structure upload."},
-        )
+        raise _malformed_multipart()
 
     file_payload: bytes | None = None
     part_filename: str | None = None
@@ -210,10 +212,7 @@ async def _extract_multipart_upload(
 
     for part in message.iter_parts():
         if _has_email_defects(part):
-            raise HTTPException(
-                status_code=400,
-                detail={"message": "Malformed multipart structure upload."},
-            )
+            raise _malformed_multipart()
         field_name = part.get_param("name", header="content-disposition")
         if isinstance(field_name, str) and field_name in _UNIQUE_MULTIPART_FIELDS:
             if field_name in seen_fields:
@@ -226,10 +225,7 @@ async def _extract_multipart_upload(
             seen_fields.add(field_name)
         raw_part = part.get_payload(decode=True)
         if _has_email_defects(part):
-            raise HTTPException(
-                status_code=400,
-                detail={"message": "Malformed multipart structure upload."},
-            )
+            raise _malformed_multipart()
         part_bytes = raw_part if isinstance(raw_part, bytes) else b""
         if field_name == "file":
             file_payload = part_bytes
@@ -249,13 +245,7 @@ async def _extract_multipart_upload(
             detail={"message": "Multipart upload is missing the 'file' part."},
         )
     if len(file_payload) > MAX_STRUCTURE_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail={
-                "code": "upload-too-large",
-                "message": STRUCTURE_FILE_TOO_LARGE_MESSAGE,
-            },
-        )
+        raise _upload_too_large(STRUCTURE_FILE_TOO_LARGE_MESSAGE)
 
     metadata_filename: str | None = None
     metadata_overrides: str | None = None
@@ -337,24 +327,12 @@ async def _read_bounded_body(
         except ValueError:
             upload_size = None
         if upload_size is not None and upload_size > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail={
-                    "code": "upload-too-large",
-                    "message": message,
-                },
-            )
+            raise _upload_too_large(message)
 
     payload = bytearray()
     async for chunk in request.stream():
         if len(payload) + len(chunk) > max_bytes:
-            raise HTTPException(
-                status_code=413,
-                detail={
-                    "code": "upload-too-large",
-                    "message": message,
-                },
-            )
+            raise _upload_too_large(message)
         payload.extend(chunk)
     return bytes(payload)
 

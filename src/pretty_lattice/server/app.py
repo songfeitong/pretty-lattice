@@ -153,13 +153,6 @@ def _mount_static_web(
     app.include_router(spa_router)
 
 
-def _resolve_static_root(
-    static_root: Path | None = None,
-    dev_static_fallback: bool = True,
-) -> Path | None:
-    return resolve_static_root(static_root, trusted_dev_fallback=dev_static_fallback)
-
-
 def _resolve_static_file(static_root: Path, path: str) -> Path | None:
     root = static_root.resolve()
     candidate = (root / path).resolve()

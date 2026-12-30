@@ -5,7 +5,7 @@ description: Inspect crystal structures and render publication-ready crystal fig
 
 # Pretty Lattice (`prl`) — Agent Crystal Figure Workflow
 
-Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline shared identically between the interactive GUI and headless CLI. Input structure files are treated as read-only.
+The GUI and headless CLI share the crystal export pipeline and treat structure files as read-only. The Python SDK compiles Cartesian scenes into `RenderDocument` for a separate rendering path.
 
 ## Recommended Multimodal Loop
 
@@ -47,13 +47,13 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
    ```bash
    prl structure.cif --spec fig1.json
    ```
-   Opens the exact resolved figure in the local browser GUI with full interactive controls.
+   Opens the structure and saved recipe in the local browser GUI.
 
 ## Key CLI Reference
 
 - **Camera orientation**:
   - Viewing direction (mutually exclusive):
-    - `--standard` (default): Naumann/VESTA-style standard crystallographic view (clears any inherited `view`/`plane`/`up`).
+    - `--standard` selects the Naumann/VESTA-style standard view and clears inherited `view`, `plane`, `up` and `rollDegrees`. Use `--standard --roll DEG` to set a rotation in the same call.
     - `--view u,v,w`: look along direct lattice vector `[u v w]` (outward toward viewer).
     - `--plane h,k,l`: look normal to crystallographic plane `(h k l)` (uses reciprocal lattice — critical for monoclinic/triclinic cells).
   - In-plane rotation (combinable with any direction above):
@@ -67,10 +67,11 @@ Pretty Lattice renders crystal structures using a single Three.js WebGL pipeline
   - Multi-component outputs (`--legend`, `--axes`) default to `--combined` (`export.composition: "combined"`). For separate files, pass `--no-combined -o panels.zip` (optional `--format pdf|png|jpg`).
   - JPG defaults to `white` background; `--bg transparent` with JPG is rejected.
   - `--width` / `--height`: `64..6000` px (`export.widthPx` / `export.heightPx`); `--supersampling`: `1 | 2 | 4`; `--mesh-quality`: `low | medium | high | xhigh`; `--fit / --no-fit`: `export.sizing` (`"fit"` vs `"fixed"`).
-  - `--write-spec PATH`: saves a reproducible canonical `FigureSpec v1` snapshot (including `source.sha256` and realized `sizing: "fixed"` dimensions) for pixel-identical raster re-renders in the same rendering environment and GUI handoff.
+  - Both `widthPx × supersampling` and `heightPx × supersampling` must be `<= 8192` pixels. At 4× sampling the maximum output side is 2048 px.
+  - `--write-spec PATH` saves a canonical `FigureSpec v1` snapshot with `source.sha256` and realized `sizing: "fixed"` dimensions for re-rendering and GUI handoff. Browser, graphics backend and fonts can affect the result.
   - `--strict`: fail instead of warning if a spec references missing elements/sites/bonds or a different `source.sha256`.
   - `--backend auto|gpu|software`: defaults to `auto` (GPU with automatic SwiftShader fallback).
-  - **Warm worker & batch mode**: `prl render` automatically starts and reuses an idle-timeout local render worker (exits after 5 minutes idle), dropping repeat/iterated renders from ~2.3s to **~0.25–0.4s** with byte-identical output. Use `--no-daemon` for isolated one-shot CI runs, `prl worker status|stop` to inspect or stop the worker, or `prl render --batch manifest.json --json` to render a multi-figure manifest in one browser session.
+  - `prl render` reuses a local worker to avoid repeated browser startup. By default it exits after five idle minutes. Use `--no-daemon` for isolated one-shot CI runs, `prl worker status|stop` to inspect or stop the worker, or `prl render --batch manifest.json --json` to render a multi-figure manifest in one browser session.
 
 ## Minimal `FigureSpec v1` Example
 
@@ -188,6 +189,7 @@ Use `clearance=0` for full segments. Cylinders default to zero clearance.
 
 ### Units and export checks
 
+- Each frame dimension multiplied by the supersampling factor must be `<= 8192` pixels.
 - Positions, radii, arrow heads, numerical clearance and both values in
   `dash=(length, gap)` use Å. Line widths, label sizes and `offset_px=(right, down)`
   use final image pixels. For equal scale across panels use
@@ -218,4 +220,4 @@ Use `clearance=0` for full segments. Cylinders default to zero clearance.
 
 - **Batch consistency across doped/relaxed variants**: design one portable recipe (omitting `source.sha256`, `atoms.sites`, and `bonds.relations`), then apply `--spec style.json` to every structure in the series. Unordered bond-family keys (`Ti|O` == `O|Ti`) match automatically, and explicit `atoms.elements.*.color` overrides layer cleanly on top of `autoDistinguishColors`.
 - **Avoid overwriting inputs**: `-o` and `--write-spec` refuse to overwrite the input structure or `--spec` file.
-- **Fast iteration**: thanks to the auto-warm render worker, tweaking views/colors/opacity on the same crystal takes only ~0.25–0.4s after the first call. For multi-panel paper series, use `prl render --batch manifest.json` (with `{ "version": 1, "defaults": { "spec": "...", "overrides": {...} }, "jobs": [{ "file": "...", "output": "...", "overrides": {...} }] }`).
+- For a multi-panel series, use `prl render --batch manifest.json` (with `{ "version": 1, "defaults": { "spec": "...", "overrides": {...} }, "jobs": [{ "file": "...", "output": "...", "overrides": {...} }] }`).

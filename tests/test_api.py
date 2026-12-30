@@ -20,6 +20,10 @@ from pretty_lattice.server.launch_session import create_launch_session
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "structures"
 
 
+def _preview_client() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://testserver")
+
+
 @pytest.mark.anyio
 async def test_health_endpoint() -> None:
     app = create_app()
@@ -110,9 +114,7 @@ async def test_app_lifespan_starts_structure_prewarm(monkeypatch, tmp_path) -> N
 async def test_structure_preview_upload_endpoint_returns_scene() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview",
             content=payload,
@@ -180,9 +182,7 @@ async def test_structure_preview_upload_endpoint_returns_scene() -> None:
 async def test_structure_preview_upload_endpoint_gzips_large_json_response() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview",
             content=payload,
@@ -227,9 +227,7 @@ async def test_gzip_middleware_skips_precompressed_static_assets(tmp_path: Path)
 async def test_structure_preview_upload_endpoint_accepts_supported_bond_algorithm() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=minimum-distance",
             content=payload,
@@ -245,9 +243,7 @@ async def test_structure_preview_upload_endpoint_accepts_supported_bond_algorith
 async def test_structure_preview_upload_endpoint_accepts_cutoff_dict_bond_algorithm() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=cut-off-dict",
             content=payload,
@@ -263,9 +259,7 @@ async def test_structure_preview_upload_endpoint_accepts_cutoff_dict_bond_algori
 async def test_structure_preview_upload_endpoint_applies_sparse_family_cutoffs() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             content=payload,
@@ -288,9 +282,7 @@ async def test_structure_preview_upload_endpoint_accepts_multipart_cutoff_overri
     # Pad JSON with whitespace beyond 16 KiB to verify multipart bypasses HTTP header limits.
     overrides_json = '{"Sr|O":{"min":0,"max":2}}' + (" " * 20_000)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             files={"file": ("SrTiO3.cif", payload, "chemical/x-cif")},
@@ -311,9 +303,7 @@ async def test_structure_preview_upload_endpoint_accepts_multipart_cutoff_overri
 async def test_structure_preview_upload_endpoint_accepts_multipart_metadata_field() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             files={"file": ("uploaded", payload, "application/octet-stream")},
@@ -333,9 +323,7 @@ async def test_structure_preview_upload_endpoint_accepts_multipart_metadata_fiel
 
 @pytest.mark.anyio
 async def test_structure_preview_multipart_rejects_missing_file_and_oversized_file() -> None:
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         missing_file = await client.post(
             "/api/structure-preview",
             files={"other": ("note.txt", b"hello", "text/plain")},
@@ -381,9 +369,7 @@ async def test_structure_preview_multipart_rejects_truncated_and_duplicate_parts
         "Content-Type: chemical/x-cif\r\n\r\n"
     ).encode() + payload + f"\r\n--{boundary}--\r\n".encode()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         truncated_body_resp = await client.post(
             "/api/structure-preview",
             content=truncated_body,
@@ -412,9 +398,7 @@ async def test_structure_preview_multipart_rejects_truncated_and_duplicate_parts
 async def test_structure_preview_rejects_huge_json_integer_cutoff_override_with_400() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             content=payload,
@@ -460,9 +444,7 @@ async def test_structure_preview_multipart_rejects_defects_and_huge_metadata_int
         f"--{boundary}--\r\n"
     ).encode()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         for body in (duplicate_param_body, invalid_base64_body, huge_int_metadata_body):
             response = await client.post(
                 "/api/structure-preview",
@@ -500,9 +482,7 @@ async def test_structure_preview_handles_disordered_and_missing_radius_structure
 ) -> None:
     payload = structure.to(fmt="cif").encode("utf-8")
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         default_response = await client.post(
             "/api/structure-preview",
             content=payload,
@@ -528,9 +508,7 @@ async def test_structure_preview_handles_disordered_and_missing_radius_structure
 async def test_structure_preview_upload_endpoint_rejects_invalid_family_cutoffs() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             content=payload,
@@ -555,9 +533,7 @@ async def test_structure_preview_upload_endpoint_fails_custom_recalculation_atom
 
     monkeypatch.setattr(connectivity_module, "build_bonds", fail_bonds)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=crystal-nn",
             content=payload,
@@ -581,9 +557,7 @@ async def test_structure_preview_upload_endpoint_fails_custom_recalculation_atom
 async def test_structure_preview_upload_endpoint_rejects_unsupported_bond_algorithm() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?bondAlgorithm=custom-cutoff",
             content=payload,
@@ -603,9 +577,7 @@ async def test_structure_preview_upload_endpoint_returns_bond_warning(monkeypatc
 
     monkeypatch.setattr(connectivity_module, "build_bonds", fail_bonds)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview",
             content=payload,
@@ -636,9 +608,7 @@ async def test_explicit_connectivity_endpoint_fails_instead_of_returning_ready_w
 
     monkeypatch.setattr(connectivity_module, "build_bonds", fail_bonds)
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview?includeConnectivity=true",
             content=payload,
@@ -659,9 +629,7 @@ async def test_explicit_connectivity_endpoint_fails_instead_of_returning_ready_w
 async def test_structure_preview_upload_endpoint_requires_pymatgen_recognizable_filename() -> None:
     payload = (FIXTURE_DIR / "SrTiO3.cif").read_bytes()
 
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post("/api/structure-preview", content=payload)
         result = response.json()
 
@@ -671,9 +639,7 @@ async def test_structure_preview_upload_endpoint_requires_pymatgen_recognizable_
 
 @pytest.mark.anyio
 async def test_structure_preview_upload_endpoint_returns_parse_error() -> None:
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview",
             content=b"not a structure",
@@ -686,9 +652,7 @@ async def test_structure_preview_upload_endpoint_returns_parse_error() -> None:
 
 @pytest.mark.anyio
 async def test_structure_preview_upload_endpoint_rejects_oversized_payload() -> None:
-    async with AsyncClient(
-        transport=ASGITransport(app=create_app()), base_url="http://testserver"
-    ) as client:
+    async with _preview_client() as client:
         response = await client.post(
             "/api/structure-preview",
             content=b"x" * (4 * 1024 * 1024 + 1),

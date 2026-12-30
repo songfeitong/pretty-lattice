@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -215,25 +216,15 @@ def _run_gui(
             raise typer.Exit(code=1) from exc
 
     try:
-        if launch_session is not None:
-            run_gui(
-                host=host,
-                port=port,
-                no_open=no_open,
-                reload=reload,
-                verbose=verbose,
-                fallback_to_available_port=fallback_to_available_port,
-                launch_session=launch_session,
-            )
-        else:
-            run_gui(
-                host=host,
-                port=port,
-                no_open=no_open,
-                reload=reload,
-                verbose=verbose,
-                fallback_to_available_port=fallback_to_available_port,
-            )
+        run_gui(
+            host=host,
+            port=port,
+            no_open=no_open,
+            reload=reload,
+            verbose=verbose,
+            fallback_to_available_port=fallback_to_available_port,
+            launch_session=launch_session,
+        )
     except OSError as exc:
         Console(stderr=True).print(
             f"[red]Could not bind local server on {host}:{port}:[/red] {exc}"
@@ -273,29 +264,19 @@ def gui(
         reload=merged_reload,
     )
 
-    fallback = _port_uses_default(ctx)
-    if file is not None or resolved_spec is not None or merged_strict:
-        _run_gui(
-            host=merged_host,
-            port=merged_port,
-            no_open=merged_no_open,
-            reload=merged_reload,
-            verbose=merged_verbose,
-            fallback_to_available_port=fallback,
-            file=file,
-            spec=resolved_spec,
-            strict=merged_strict,
-        )
-        return
-
-    _run_gui(
+    launch = partial(
+        _run_gui,
         host=merged_host,
         port=merged_port,
         no_open=merged_no_open,
         reload=merged_reload,
         verbose=merged_verbose,
-        fallback_to_available_port=fallback,
+        fallback_to_available_port=_port_uses_default(ctx),
     )
+    if file is not None or resolved_spec is not None or merged_strict:
+        launch(file=file, spec=resolved_spec, strict=merged_strict)
+    else:
+        launch()
 
 
 @app.command(context_settings={"help_option_names": HELP_OPTION_NAMES})
@@ -337,12 +318,7 @@ def inspect(
         inspect_structure_file,
         render_inspection_rich,
     )
-    from pretty_lattice.structures.preview_limits import PreviewLimitExceeded
-    from pretty_lattice.structures.readers import StructureReadError
-    from pretty_lattice.structures.schema import (
-        CustomBondRecalculationError,
-        UnsupportedBondAlgorithmError,
-    )
+    from pretty_lattice.structures.schema import CustomBondRecalculationError
 
     try:
         report = inspect_structure_file(
@@ -353,13 +329,7 @@ def inspect(
             include_bonds=bonds,
             symprec=symprec,
         )
-    except (
-        StructureReadError,
-        UnsupportedBondAlgorithmError,
-        CustomBondRecalculationError,
-        PreviewLimitExceeded,
-        ValueError,
-    ) as exc:
+    except (CustomBondRecalculationError, ValueError) as exc:
         Console(stderr=True).print(f"[red]Inspection failed:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 

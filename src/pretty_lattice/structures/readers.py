@@ -52,9 +52,6 @@ def safe_upload_name(filename: str) -> str:
     return name
 
 
-_safe_upload_name = safe_upload_name
-
-
 def _ensure_structure(structure: Structure, display_name: str) -> Structure:
     if not isinstance(structure, Structure):
         raise StructureReadError(f"Parsed {display_name}, but did not get a pymatgen Structure.")

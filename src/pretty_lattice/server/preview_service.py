@@ -20,7 +20,6 @@ from pretty_lattice.structures.schema import BondCutoffRange
 
 _PREVIEW_TASK_LIMITER = CapacityLimiter(PREVIEW_TASK_CONCURRENCY)
 PREVIEW_STRUCTURE_CACHE = RecentStructureCache()
-_structure_cache_key = structure_cache_key
 
 __all__ = [
     "PREVIEW_STRUCTURE_CACHE",

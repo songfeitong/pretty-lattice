@@ -93,18 +93,22 @@ def test_cli_import_defers_server_app() -> None:
     assert result.stdout.strip() == "False"
 
 
-def test_root_command_starts_gui(monkeypatch) -> None:
+@pytest.fixture
+def gui_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
     calls: list[dict[str, object]] = []
 
-    def run_gui(**kwargs: object) -> None:
+    def capture_run_gui(**kwargs: object) -> None:
         calls.append(kwargs)
 
-    monkeypatch.setattr(cli, "_run_gui", run_gui)
+    monkeypatch.setattr(cli, "_run_gui", capture_run_gui)
+    return calls
 
+
+def test_root_command_starts_gui(gui_calls) -> None:
     result = runner.invoke(cli.app, [])
 
     assert result.exit_code == 0
-    assert calls == [
+    assert gui_calls == [
         {
             "host": "127.0.0.1",
             "port": 8765,
@@ -116,21 +120,14 @@ def test_root_command_starts_gui(monkeypatch) -> None:
     ]
 
 
-def test_root_command_accepts_gui_options(monkeypatch) -> None:
-    calls: list[dict[str, object]] = []
-
-    def run_gui(**kwargs: object) -> None:
-        calls.append(kwargs)
-
-    monkeypatch.setattr(cli, "_run_gui", run_gui)
-
+def test_root_command_accepts_gui_options(gui_calls) -> None:
     result = runner.invoke(
         cli.app,
         ["--host", "0.0.0.0", "-p", "0", "--no-open", "--reload", "--verbose"],
     )
 
     assert result.exit_code == 0
-    assert calls == [
+    assert gui_calls == [
         {
             "host": "0.0.0.0",
             "port": 0,
@@ -142,18 +139,11 @@ def test_root_command_accepts_gui_options(monkeypatch) -> None:
     ]
 
 
-def test_root_command_treats_explicit_default_port_as_strict(monkeypatch) -> None:
-    calls: list[dict[str, object]] = []
-
-    def run_gui(**kwargs: object) -> None:
-        calls.append(kwargs)
-
-    monkeypatch.setattr(cli, "_run_gui", run_gui)
-
+def test_root_command_treats_explicit_default_port_as_strict(gui_calls) -> None:
     result = runner.invoke(cli.app, ["--port", "8765"])
 
     assert result.exit_code == 0
-    assert calls == [
+    assert gui_calls == [
         {
             "host": "127.0.0.1",
             "port": 8765,
@@ -165,18 +155,11 @@ def test_root_command_treats_explicit_default_port_as_strict(monkeypatch) -> Non
     ]
 
 
-def test_gui_command_remains_compatibility_alias(monkeypatch) -> None:
-    calls: list[dict[str, object]] = []
-
-    def run_gui(**kwargs: object) -> None:
-        calls.append(kwargs)
-
-    monkeypatch.setattr(cli, "_run_gui", run_gui)
-
+def test_gui_command_remains_compatibility_alias(gui_calls) -> None:
     result = runner.invoke(cli.app, ["gui", "--no-open"])
 
     assert result.exit_code == 0
-    assert calls == [
+    assert gui_calls == [
         {
             "host": "127.0.0.1",
             "port": 8765,
@@ -568,15 +551,9 @@ def test_open_browser_when_ready_reports_browser_failure(monkeypatch, capsys) ->
 
 
 def test_pretty_lattice_group_routes_file_and_merges_root_and_gui_options(
-    monkeypatch,
+    gui_calls,
     tmp_path: Path,
 ) -> None:
-    calls: list[dict[str, object]] = []
-
-    def capture_run_gui(**kwargs: object) -> None:
-        calls.append(kwargs)
-
-    monkeypatch.setattr(cli, "_run_gui", capture_run_gui)
     cif = tmp_path / "SrTiO3.cif"
     spec = tmp_path / "fig.json"
 
@@ -589,7 +566,7 @@ def test_pretty_lattice_group_routes_file_and_merges_root_and_gui_options(
 
     assert first.exit_code == 0
     assert second.exit_code == 0
-    assert calls[0] == calls[1] == {
+    assert gui_calls[0] == gui_calls[1] == {
         "host": "127.0.0.1",
         "port": 8765,
         "no_open": True,
@@ -602,12 +579,12 @@ def test_pretty_lattice_group_routes_file_and_merges_root_and_gui_options(
     }
     assert explicit_port_root.exit_code == 0
     assert explicit_port_gui.exit_code == 0
-    assert calls[2]["fallback_to_available_port"] is False
-    assert calls[3]["fallback_to_available_port"] is False
+    assert gui_calls[2]["fallback_to_available_port"] is False
+    assert gui_calls[3]["fallback_to_available_port"] is False
     assert dot_inspect.exit_code == 0
-    assert calls[4]["file"] == Path("./inspect")
+    assert gui_calls[4]["file"] == Path("./inspect")
     assert gui_render.exit_code == 0
-    assert calls[5]["file"] == Path("render")
+    assert gui_calls[5]["file"] == Path("render")
 
 
 def test_cli_rejects_reload_with_file_and_spec_without_file(tmp_path: Path) -> None:
