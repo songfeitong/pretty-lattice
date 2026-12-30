@@ -229,6 +229,32 @@ test("deduplicates shared mesh edges with identical style while preserving disti
     ],
   });
   expect(Array.from(lineSegments(prepareRenderDocument(explicitLinesDoc)))).toHaveLength(9);
+
+  // High-zoom distinct triangles 0.00008 Å apart (4 px at 50000 px/Å) must NOT be merged.
+  const triA = {
+    vertices: [[0, 0, 0], [0.001, 0, 0], [0, 0.001, 0]] as [number, number, number][],
+    triangles: [[0, 1, 2]] as [number, number, number][],
+    color: "#336699" as const,
+    opacity: 1,
+    depthMode: "shell" as const,
+    edges: sharedEdge,
+  };
+  const triB = {
+    ...triA,
+    vertices: [[0, 0, 0.00008], [0.001, 0, 0.00008], [0, 0.001, 0.00008]] as [number, number, number][],
+  };
+  const highZoomFrame = { mode: "fixed" as const, widthPx: 200, heightPx: 200, pixelsPerAngstrom: 50_000 };
+  const segsAB = Array.from(lineSegments(prepareRenderDocument(fixture({ frame: highZoomFrame, spheres: [], meshes: [triA, triB] }))));
+  const segsBA = Array.from(lineSegments(prepareRenderDocument(fixture({ frame: highZoomFrame, spheres: [], meshes: [triB, triA] }))));
+  expect(segsAB).toHaveLength(6);
+  expect(segsBA).toHaveLength(6);
+
+  // Truly shared vertices at 50000 px/Å are still deduplicated (3 + 3 - 1 = 5 edges).
+  const triShared = {
+    ...triA,
+    vertices: [[0, 0, 0], [0.001, 0, 0], [0.001, -0.001, 0]] as [number, number, number][],
+  };
+  expect(Array.from(lineSegments(prepareRenderDocument(fixture({ frame: highZoomFrame, spheres: [], meshes: [triA, triShared] }))))).toHaveLength(5);
 });
 
 const browser = process.env.PRETTY_LATTICE_BROWSER;
@@ -250,11 +276,16 @@ if (browser) test("Chrome SwiftShader preserves mixed shading, per-pixel peeling
     ], { timeout: 25_000 });
     const output = proc.stdout.toString().match(/<pre>(.*?)<\/pre>/)?.[1];
     if (!output || proc.exitCode) throw new Error(proc.stderr.toString());
-    const { left, right, identical, closeLeft, closeRight, mixed, eight, nine, occluded, error } = JSON.parse(output);
+    const {
+      left, right, identical, closeLeft, closeRight, opaqueTiltedLeft, frontEdgeWidthPx,
+      mixed, eight, nine, occluded, error,
+    } = JSON.parse(output);
     if (error) throw new Error(error);
     expect(identical).toBe(true);
     expect(closeLeft).toEqual(right);
     expect(closeRight).toEqual(left);
+    expect(opaqueTiltedLeft).toEqual([255, 0, 0, 255]);
+    expect(frontEdgeWidthPx).toBe(4);
     for (const sample of mixed) {
       expect(sample.left).toEqual([33, 145, 140, 255]);
       expect(sample.right).toEqual(sample.left);

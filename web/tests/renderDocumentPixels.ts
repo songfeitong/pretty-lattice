@@ -56,9 +56,39 @@ try {
   doc.spheres[0]!.center[2] = -1.22;
   doc.spheres[1]!.center[2] = 0.82;
   const close = await pixels(doc);
+
+  // Opaque tilted plane with transparent sphere 0.02 Å behind must stay fully opaque red.
+  const opaqueTilted = tiltedPlane(false);
+  opaqueTilted.meshes[0]!.opacity = 1;
+  opaqueTilted.spheres[0]!.center[2] = -1.22;
+  const opaqueTiltedData = await pixels(opaqueTilted);
+
+  // Front-facing opaque red square with 4 px translucent green edge keeps full 4 px width.
+  const frontEdgeDoc = fixture({
+    frame: { mode: "fixed", widthPx: 321, heightPx: 201, pixelsPerAngstrom: 70 },
+    spheres: [],
+    meshes: [{
+      vertices: [[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]],
+      triangles: [[0, 1, 2], [0, 2, 3]],
+      color: "#ff0000",
+      opacity: 1,
+      shading: "unlit",
+      depthMode: "shell",
+      edges: { color: "#00ff00", widthPx: 4, opacity: 0.5 },
+    }],
+  });
+  const frontEdgeData = await pixels(frontEdgeDoc);
+  let frontEdgeWidthPx = 0;
+  for (let x = 220; x <= 240; x += 1) {
+    const i = 4 * (100 * 321 + x);
+    if (frontEdgeData[i + 1]! > 50) frontEdgeWidthPx += 1;
+  }
+
   result.textContent = JSON.stringify({
     left: center(a, -1), right: center(a, 1), identical: a.every((v, i) => v === b[i]),
     closeLeft: center(close, -1), closeRight: center(close, 1),
+    opaqueTiltedLeft: center(opaqueTiltedData, -1),
+    frontEdgeWidthPx,
     mixed: [await mixedShading(false), await mixedShading(true)],
     eight: await planes(8), nine: await planes(9), occluded: await planes(10, true),
   });

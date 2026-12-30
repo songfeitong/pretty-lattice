@@ -180,7 +180,7 @@ test("opaque polyhedra keep polygonOffset (3, 1) under depth peeling while peele
   if (proc.exitCode !== 0) throw new Error(proc.stderr.toString());
   const offsets = JSON.parse(proc.stdout.toString());
   expect(offsets).toEqual({
-    opaque: { polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 1 },
-    transparent: { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 4 },
+    opaque: { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 16 },
+    transparent: { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 16 },
   });
 });

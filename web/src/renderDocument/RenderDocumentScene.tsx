@@ -64,10 +64,11 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
         <group key={i} ref={pass === opaque ? solid : translucent}>
           {pass.solids.map(({ mesh, target, shading }) => {
             const shell = target === "polyhedron";
-            const peeledShell = shell && pass === transparent && Boolean(peeling);
-            // A slope-scaled offset can move a tilted face several pixels past a nearby sphere.
-            // In depth peels, separate coplanar edges by just more than the depth tolerance;
-            // keep opaque polyhedra on the standard (3, 1) bias regardless of peeling.
+            // Keep all polyhedra on a constant non-slope-scaled offset so tilted
+            // opaque faces never push behind nearby spheres and enabling peeling
+            // never shifts opaque depth. 16 units clears the 2-unit 24-bit peel
+            // tolerance even on Depth32Float (ANGLE Metal) at the front of the
+            // frustum (z >= 0.21, where 1 float32 ULP is 1/4 of a 24-bit step).
             return (
               <primitive key={mesh.uuid} object={mesh}>
                 <StructureMaterial
@@ -79,8 +80,8 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
                   transparent={false}
                   side={shell ? DoubleSide : undefined}
                   polygonOffset={shell}
-                  polygonOffsetFactor={peeledShell ? 0 : 3}
-                  polygonOffsetUnits={peeledShell ? 4 : 1}
+                  polygonOffsetFactor={0}
+                  polygonOffsetUnits={16}
                   onBeforeCompile={enableBatchedInstanceRgba}
                   customProgramCacheKey={batchedInstanceRgbaProgramCacheKey}
                 />
