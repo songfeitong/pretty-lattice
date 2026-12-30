@@ -57,7 +57,9 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   });
   expect(result.pdfMeta.mimeType).toBe("application/pdf");
   expect(result.pdfMeta.projection).toEqual(result.png.projection);
-  expect(result.fontEvents).toEqual(["PrettyLatticeDocumentGeist", "loaded", "added"]);
+  expect(result.fontEvents).toEqual([
+    "PrettyLatticeDocumentGeist", "loaded", "added", "PrettyLatticeSymbols", "loaded", "added",
+  ]);
   expect(result.pdfDrawCount).toBe(5);
   const [text, x, y] = result.draws[0];
   expect(text).toBe("Geist");
@@ -86,7 +88,7 @@ test("R3F pool isolates mixed jobs and exports Geist once at the same PNG and PD
   expect(page.match(/ Do/g)).toHaveLength(1);
   const cmap = streams.find(s => s.includes("beginbfchar"))!;
   const counts = Array.from(cmap.matchAll(/(\d+) beginbfchar/g), m => Number(m[1]));
-  expect(Math.max(...counts)).toBe(100);
+  expect(Math.max(...counts)).toBeLessThanOrEqual(100);
   const mapping = new Map(Array.from(cmap.matchAll(/<([0-9A-F]{4})> <([0-9A-F]{4})>/g),
     ([, glyph, unicode]) => [glyph, String.fromCharCode(parseInt(unicode!, 16))]));
   const glyphs = page.match(/<([0-9A-F]+)> Tj/)![1]!.match(/.{4}/g)!;

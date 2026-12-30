@@ -152,6 +152,12 @@ const documentSchema = object({
       if (typeof value !== "string" || !value.length) invalid(path, "expected non-empty text");
       return value;
     },
+    font: optional((value, path) => {
+      if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
+        invalid(path, "expected a lowercase SHA-256 digest");
+      }
+      return value;
+    }),
     fontSizePx: positive,
     ...paint,
     align: choice("left", "center", "right"),
@@ -183,6 +189,11 @@ export function lineStyleKey({ widthPx, dash, opacity }: Stroke): string {
 export function validateRenderDocument(value: unknown): RenderDocument {
   const doc = documentSchema(value, "");
   cameraBasis(doc.camera.outward, doc.camera.up);
+  const fonts = new Set<string>();
+  doc.labels.forEach(({ font }, index) => {
+    if (font) fonts.add(font);
+    if (fonts.size > 16) invalid(`/labels/${index}/font`, "maximum number of distinct custom fonts is 16");
+  });
 
   const w = doc.frame.widthPx * doc.export.supersampling;
   const h = doc.frame.heightPx * doc.export.supersampling;

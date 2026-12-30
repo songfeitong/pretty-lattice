@@ -1,6 +1,20 @@
 import { expect, test } from "bun:test";
 import { validateRenderDocument } from "../src/renderDocument/schema";
-import { allPrimitives, fixture, line, start } from "./renderDocumentFixture";
+import { allPrimitives, fixture, label, line, start } from "./renderDocumentFixture";
+
+test("label.font is an optional lowercase SHA-256 digest with a 16-font document budget", () => {
+  const digest = "a0123456789bcdef".repeat(4);
+  for (const font of [null, undefined, false, 1, [digest], "", "./font.ttf",
+    digest.toUpperCase(), digest.slice(1), digest + "a", "g".repeat(64)]) {
+    expect(() => validateRenderDocument({ ...fixture(), labels: [{ ...label, font }] }))
+      .toThrow("/labels/0/font");
+  }
+  const labels = Array.from({ length: 16 }, (_, i) => ({ ...label, font: i.toString(16).repeat(64) }));
+  const doc = fixture({ labels: [label, ...labels, ...labels] });
+  expect(validateRenderDocument(doc)).toBe(doc);
+  doc.labels.push({ ...label, font: digest });
+  expect(() => validateRenderDocument(doc)).toThrow("/labels/33/font");
+});
 
 test("accepts the complete wire shape and only the three nullable fields", () => {
   const doc = allPrimitives();

@@ -4,6 +4,7 @@ import {
   buildRenderResultFormData,
   executeRenderJob,
   readErrorDetail,
+  renderFontLoader,
   RENDER_TOKEN_HEADER,
   RenderJobStageError,
   SESSION_TOKEN_HEADER,
@@ -14,7 +15,7 @@ import {
 } from "./executeRenderJob";
 
 export interface RunRenderWorkerLoopDependencies
-  extends Omit<ExecuteRenderJobDependencies, "onStageChange"> {
+  extends Omit<ExecuteRenderJobDependencies, "onStageChange" | "loadFont"> {
   disposeRenderer?: () => Promise<void>;
   eventTarget?: Pick<Window, "addEventListener" | "removeEventListener"> | null;
   fetchFn?: typeof fetch;
@@ -159,10 +160,13 @@ export async function runRenderWorkerLoop(
       }
 
       const { job, jobToken } = envelope;
+      const jobUrl = `/api/render-worker/jobs/${encodeURIComponent(jobToken)}`;
+      const jobHeaders = { [RENDER_TOKEN_HEADER]: jobToken, [SESSION_TOKEN_HEADER]: sessionToken };
       let stage: RenderJobStage = "resolve";
 
       try {
         const { blob, meta } = await executeRenderJob(job, {
+          loadFont: renderFontLoader(fetchFn, jobUrl, jobHeaders),
           createExportFiles: deps.createExportFiles,
           getWebGLRenderer: deps.getWebGLRenderer,
           onStageChange: (nextStage) => {
@@ -174,14 +178,11 @@ export async function runRenderWorkerLoop(
         stage = "upload";
         const formData = buildRenderResultFormData(blob, meta);
         const uploadResponse = await fetchFn(
-          `/api/render-worker/jobs/${encodeURIComponent(jobToken)}/result`,
+          `${jobUrl}/result`,
           {
             body: formData,
             cache: "no-store",
-            headers: {
-              [RENDER_TOKEN_HEADER]: jobToken,
-              [SESSION_TOKEN_HEADER]: sessionToken,
-            },
+            headers: jobHeaders,
             method: "POST",
           },
         );

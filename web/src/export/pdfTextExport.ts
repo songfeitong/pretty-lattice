@@ -1,7 +1,8 @@
 import type { PDFDocument, PDFFont, PDFPage } from "pdf-lib";
 
 import type { ExportBackground } from "../model";
-import type { DocumentLabel } from "../renderDocument/schema";
+import type { DocumentFonts } from "../renderDocument/documentFonts";
+import type { LaidOutLabel } from "../renderDocument/labelRenderer";
 import type { RasterExportImage } from "../scene/exportRenderer";
 import {
   exportTextColor,
@@ -182,38 +183,43 @@ async function fetchFontBytes(url: string): Promise<Uint8Array> {
 
 export async function drawDocumentLabels(
   page: PDFPage,
-  labels: readonly (DocumentLabel & { baselineX: number; baselineY: number })[],
-  { bytes, fontkit }: { bytes: Uint8Array; fontkit: Parameters<PDFDocument["registerFontkit"]>[0] },
+  labels: readonly LaidOutLabel[],
+  fonts: DocumentFonts,
   features: { kern: boolean; liga: boolean },
 ) {
   const pdf = page.doc;
   const height = page.getHeight();
   const { rgb } = await import("pdf-lib");
-  pdf.registerFontkit(fontkit);
-  const font = await pdf.embedFont(bytes, { features });
+  pdf.registerFontkit(fonts.get("geist")!.fontkit);
+  const embedded = new Map<string, PDFFont>();
   for (const label of labels) {
-    page.drawText(label.text, {
-      color: rgb(...hexColorToRgbComponents(label.color)),
-      font,
-      opacity: label.opacity,
-      size: label.fontSizePx,
-      x: label.baselineX,
-      y: height - label.baselineY,
-    });
+    const color = rgb(...hexColorToRgbComponents(label.color));
+    for (const run of label.runs) {
+      let font = embedded.get(run.fontId);
+      if (!font) {
+        const { bytes } = fonts.get(run.fontId)!;
+        font = await pdf.embedFont(bytes, { features, subset: true });
+        embedded.set(run.fontId, font);
+      }
+      page.drawText(run.text, {
+        color, font, opacity: label.opacity, size: label.fontSizePx,
+        x: run.x, y: height - label.baselineY,
+      });
+    }
   }
-  await splitUnicodeMapBlocks(pdf, font);
+  await pdf.flush();
+  for (const font of embedded.values()) await splitUnicodeMapBlocks(pdf, font);
 }
 
 // pdf-lib puts the entire font in one bfchar block. PDF readers including
 // Ghostscript ignore the map when it exceeds the 100-entry CMap limit.
 async function splitUnicodeMapBlocks(pdf: PDFDocument, font: PDFFont) {
   const { PDFDict, PDFName, PDFRawStream, PDFRef, decodePDFRawStream } = await import("pdf-lib");
-  await pdf.flush();
   const dictionary = pdf.context.lookup(font.ref, PDFDict);
   const ref = dictionary.get(PDFName.of("ToUnicode"));
-  if (!(ref instanceof PDFRef)) throw new Error("Missing Geist Unicode map.");
+  if (!(ref instanceof PDFRef)) throw new Error("Missing font Unicode map.");
   const stream = pdf.context.lookup(ref);
-  if (!(stream instanceof PDFRawStream)) throw new Error("Invalid Geist Unicode map.");
+  if (!(stream instanceof PDFRawStream)) throw new Error("Invalid font Unicode map.");
   const map = new TextDecoder().decode(decodePDFRawStream(stream).decode());
   const fixed = map.replace(/\d+ beginbfchar\n([\s\S]*?)endbfchar/g, (_, rows: string) => {
     const entries = rows.trim().split("\n");
@@ -224,5 +230,5 @@ async function splitUnicodeMapBlocks(pdf: PDFDocument, font: PDFFont) {
     }
     return blocks.join("\n");
   });
-  pdf.context.assign(ref, pdf.context.flateStream(fixed));
+  if (fixed !== map) pdf.context.assign(ref, pdf.context.flateStream(fixed));
 }

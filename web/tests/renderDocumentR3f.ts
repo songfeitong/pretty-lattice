@@ -27,7 +27,7 @@ Object.assign(globalThis, {
     constructor(family: string) { fontEvents.push(family); }
     async load() { await Promise.resolve(); fontEvents.push("loaded"); }
   },
-  fetch: async () => new Response(await Bun.file(`${import.meta.dir}/../src/assets/fonts/Geist-Regular.ttf`).arrayBuffer()),
+  fetch: async (url: string) => new Response(await Bun.file(new URL(url)).arrayBuffer()),
 });
 Object.defineProperty(document, "fonts", { value: { add() { fontEvents.push("added"); } } });
 
