@@ -133,8 +133,7 @@ symbols = ["O", "H", "H"]
 scene = pl.Scene.from_arrays(xyz, symbols, edges=[[0, 1], [0, 2]])
 scene.atoms.set(radius=[0.32, 0.22, 0.22], color=["#ec856d", "#b2dcef", "#b2dcef"])
 scene.bonds.set(radius=0.06)
-scene.labels(xyz, symbols, offset_px=(0, 0), align="center", valign="middle",
-             font_size_px=28)
+scene.labels(xyz, symbols, align="center", valign="middle", font_size_px=28)
 R = Rotation.from_euler("xy", [20, -15], degrees=True).as_matrix()
 scene.camera = pl.Camera.from_matrix(R)
 scene.frame = pl.Frame.fit(900, 600, padding_px=60)

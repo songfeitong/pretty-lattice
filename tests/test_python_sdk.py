@@ -459,7 +459,6 @@ def test_shading_and_centered_labels():
     scene.labels(
         scene.atoms.positions,
         scene.atoms.elements,
-        offset_px=(0, 0),
         align="center",
         valign=["middle", "bottom"],
     )

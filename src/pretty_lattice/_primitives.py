@@ -418,7 +418,7 @@ class Primitives:
         texts: str | Sequence[str] | np.ndarray,
         *,
         font: str | Path | None = None,
-        offset_px: ArrayLike = (10, -10),
+        offset_px: ArrayLike = (0, 0),
         font_size_px: Numeric = 22,
         color: Color = "#202020",
         opacity: Numeric = 1.0,
@@ -427,10 +427,11 @@ class Primitives:
     ) -> None:
         """Place text at projected anchors plus offset_px=(right_px, down_px).
 
-        Offset and font size are in final image pixels. Use valign="middle"
-        to center vertically, with align="center" and offset_px=(0, 0) for
-        centered atom symbols. Colors are #RRGGBB or normalized RGB(A),
-        opacity is in 0..1. A custom .ttf or .otf is copied when this is called.
+        Offset and font size are in final image pixels (default offset is (0, 0)).
+        Use align="center" and valign="middle" for centered atom symbols, or pass
+        offset_px=(10, -10) to float a label beside an atom. Colors are #RRGGBB or
+        normalized RGB(A), opacity is in 0..1. A custom .ttf or .otf is copied
+        when this is called.
         """
         points = _points(positions)
         n = len(points)
