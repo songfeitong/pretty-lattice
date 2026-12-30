@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from itertools import product
 from numbers import Integral, Real
 from pathlib import Path
-from types import MappingProxyType
 
 import numpy as np
 
@@ -29,6 +28,28 @@ class _Site:
     occupancy: float
 
 
+class _Composition(Mapping[str, float]):
+    __slots__ = ("_items",)
+
+    def __init__(self, items: Mapping[str, float] | tuple[tuple[str, float], ...]):
+        self._items = dict(items)
+
+    def __getitem__(self, key: str) -> float:
+        return self._items[key]
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __repr__(self) -> str:
+        return repr(self._items)
+
+    def __reduce__(self):
+        return (_Composition, (tuple(self._items.items()),))
+
+
 def _site(composition: Mapping) -> _Site:
     if not isinstance(composition, Mapping) or not composition:
         raise ValueError("Expected a non-empty site occupancy mapping.")
@@ -45,7 +66,7 @@ def _site(composition: Mapping) -> _Site:
     if total > 1 + 1e-6:
         raise ValueError("Total site occupancy exceeds 1.")
     _, symbol, name = min(candidates)
-    return _Site(symbol, name, MappingProxyType(amounts), total)
+    return _Site(symbol, name, _Composition(amounts), total)
 
 
 def _ase_sites(source, symbols):
@@ -105,7 +126,7 @@ class StructureSnapshot:
             symbols = tuple(elements) if elements is not None else ("",) * len(positions)
             if len(symbols) != len(positions) or not all(isinstance(x, str) for x in symbols):
                 raise ValueError("Expected one element symbol per position.")
-            ordered = {s: _Site(s, s, MappingProxyType({s: 1.0}), 1.0) for s in set(symbols)}
+            ordered = {s: _Site(s, s, _Composition({s: 1.0}), 1.0) for s in set(symbols)}
             sites = [ordered[s] for s in symbols]
         if len(sites) != len(positions):
             raise ValueError("Expected one site per position.")

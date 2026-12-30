@@ -1,8 +1,8 @@
 import inspect
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -173,7 +173,7 @@ def test_disordered_site_metadata_repetition_selection_and_oxidation():
     assert_array_equal(selected.species, ["Fe2+", "Fe2+"])
     assert_array_equal(selected.occupancies, [0.8, 0.8])
     a, b = selected.compositions
-    assert a is b and isinstance(a, MappingProxyType)
+    assert a is b and isinstance(a, Mapping)
     assert a == {"Fe3+": 0.4, "Fe2+": 0.4}
     with pytest.raises(TypeError):
         a["Fe2+"] = 1
@@ -549,6 +549,28 @@ def test_compile_isolates_nested_vectors():
     doc.meshes[0].triangles.clear()
     doc.camera.target[2] = 999
     assert scene.compile().model_dump() == original
+
+
+def test_scene_deepcopy_and_pickle_for_ordered_and_disordered_structures():
+    import copy
+    import pickle
+
+    ordered = Structure(Lattice.cubic(4.0), ["Li", "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    disordered = Structure(
+        Lattice.cubic(4.0),
+        [{"Li": 0.56}, {"Fe": 0.5, "Mn": 0.5}],
+        [[0, 0, 0], [0.5, 0.5, 0.5]],
+    )
+    for st, bonding in [(ordered, "auto"), (disordered, None)]:
+        scene = pl.Scene.from_structure(st, repeat=(2, 1, 1), bonding=bonding)
+        for clone in (copy.deepcopy(scene), pickle.loads(pickle.dumps(scene))):
+            assert clone.compile().model_dump() == scene.compile().model_dump()
+            assert_allclose(clone.atoms.occupancies, scene.atoms.occupancies)
+            assert clone.atoms.compositions == scene.atoms.compositions
+            with pytest.raises(TypeError):
+                clone.atoms.compositions[0]["Li"] = 1.0
+            # Periodic images of the same source site share the read-only proxy.
+            assert clone.atoms.compositions[0] is clone.atoms.compositions[2]
 
 
 def test_camera_matrix_and_invalid_directions():

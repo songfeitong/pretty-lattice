@@ -90,9 +90,14 @@ class RenderJob:
 
     @classmethod
     def document(
-        cls, document: bytes | RenderDocument, *, file_name: str, cancelled: Event | None = None
+        cls,
+        document: bytes | RenderDocument,
+        *,
+        file_name: str,
+        cancelled: Event | None = None,
+        raw_document: bytes | None = None,
     ) -> RenderJob:
-        raw, document = _encode_document(document)
+        raw, document = _encode_document(document, raw=raw_document)
         header = json.dumps({"kind": "document", "fileName": file_name}, separators=(",", ":"))
         return cls(
             payload=b"".join((header[:-1].encode(), b',"document":', raw, b"}")),

@@ -34,8 +34,13 @@ OUTPUT_TYPES = {
 }
 
 
-def _encode_document(document: RenderDocument | bytes) -> tuple[bytes, RenderDocument]:
-    raw = document if isinstance(document, bytes) else document.model_dump_json().encode()
+def _encode_document(
+    document: RenderDocument | bytes, *, raw: bytes | None = None
+) -> tuple[bytes, RenderDocument]:
+    if isinstance(document, bytes):
+        raw = document
+    elif raw is None:
+        raw = document.model_dump_json().encode()
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise ValueError("Document exceeds 16 MiB.")
     if isinstance(document, bytes):
@@ -204,16 +209,20 @@ class DocumentWorkerRequest(_WorkerRequest):
     def payload_size(self) -> int:
         return self.documentSize + sum(font.size for font in self.fonts)
 
-    def decode(self, payload: bytes) -> RenderDocument:
+    def decode_raw(self, payload: bytes) -> tuple[bytes, RenderDocument]:
         if len(payload) != self.payload_size:
             raise ValueError("Payload length does not match the document and font manifest.")
         offset = self.documentSize
-        document = RenderDocument.model_validate_json(payload[:offset])
+        raw = payload[:offset]
+        document = RenderDocument.model_validate_json(raw)
         assets = {}
         for font in self.fonts:
             assets[font.sha256] = payload[offset : offset + font.size]
             offset += font.size
-        return document.with_font_assets(assets)
+        return raw, document.with_font_assets(assets)
+
+    def decode(self, payload: bytes) -> RenderDocument:
+        return self.decode_raw(payload)[1]
 
 
 WorkerRequest = Annotated[CrystalWorkerRequest | DocumentWorkerRequest, Field(discriminator="kind")]

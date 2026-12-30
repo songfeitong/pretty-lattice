@@ -450,6 +450,7 @@ class Primitives:
             if n and digest not in assets:
                 assets = {**assets, digest: data}
                 check_font_budget(assets)
+        font_kwargs = {"font": digest} if digest is not None else {}
         self._labels.extend(
             [
                 Label(
@@ -457,7 +458,7 @@ class Primitives:
                     text=strings[i],
                     offsetPx=offsets[i].tolist(),
                     fontSizePx=sizes[i],
-                    font=digest,
+                    **font_kwargs,
                     color=rgb[i],
                     opacity=alpha[i],
                     align=alignments[i],

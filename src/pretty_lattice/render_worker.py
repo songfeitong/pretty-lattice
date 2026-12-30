@@ -208,8 +208,12 @@ class Worker:
 
         def render():
             if options.kind == "document":
+                raw_document, document = options.decode_raw(payload)
                 return self.session.render_document(
-                    options.decode(payload), filename=options.filename, cancelled=cancelled
+                    document,
+                    filename=options.filename,
+                    cancelled=cancelled,
+                    raw_document=raw_document,
                 )
             return self.session.render_bytes(
                 payload, cancelled=cancelled, **options.model_dump(exclude={"timeout", "kind"})

@@ -7,10 +7,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 import pretty_lattice as pl
 from pretty_lattice import _fonts, render_client, render_engine
 from pretty_lattice.render_document import RenderDocument
+from pretty_lattice.render_protocol import DocumentWorkerRequest
 from pretty_lattice.server.app import create_app
 from pretty_lattice.server.render_job import RenderJob
 from pretty_lattice.server.render_session import RenderSession
@@ -208,3 +210,28 @@ async def test_font_route_authorization_and_lifetime(scene, worker, monkeypatch)
         else:
             job.cancel()
             assert (await http.get(root + DIGEST, headers=headers)).status_code == 409
+
+
+def test_label_font_rejects_explicit_null(scene):
+    raw = scene.compile().model_dump()
+    raw["labels"][0]["font"] = None
+    with pytest.raises(ValidationError):
+        pl.RenderDocument.model_validate(raw)
+
+
+def test_worker_decode_raw_preserves_original_bytes_near_limit():
+    base = pl.Scene().compile().model_dump()
+    # Keep raw JSON under 16 MiB even though model_dump_json() expands integers to floats.
+    base["spheres"] = [
+        {"center": [i, 0, 0], "radius": 1, "color": "#112233", "opacity": 1}
+        for i in range(95_000)
+    ]
+    raw = json.dumps(base, separators=(",", ":")).encode()
+    assert len(raw) <= 16 * 1024 * 1024
+    req = DocumentWorkerRequest(
+        kind="document", filename="big.json", timeout=30, documentSize=len(raw), fonts=[]
+    )
+    decoded_raw, doc = req.decode_raw(raw)
+    assert decoded_raw == raw
+    job = RenderJob.document(doc, file_name="big.json", raw_document=decoded_raw)
+    assert decoded_raw in job.payload

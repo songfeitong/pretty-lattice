@@ -94,9 +94,24 @@ def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
             "pretty_lattice/web_static/index.html": index_html,
             "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
             "pretty_lattice/web_static/assets/app.css": b"body{}",
+            "pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular-abc.ttf": b"ttf",
         },
     )
     build_release.verify_wheel_static_assets(valid_wheel)
+
+    missing_symbol_font_wheel = tmp_path / "missing-symbol-font.whl"
+    _write_zip(
+        missing_symbol_font_wheel,
+        {
+            "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
+            **data_entries,
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+        },
+    )
+    with pytest.raises(SystemExit, match="PrettyLatticeSymbols-Regular"):
+        build_release.verify_wheel_static_assets(missing_symbol_font_wheel)
 
     missing_data_wheel = tmp_path / "missing-data.whl"
     _write_zip(
@@ -160,6 +175,10 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/index.js": b"console.log(1)",
             "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",
+            (
+                "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/"
+                "PrettyLatticeSymbols-Regular-abc.ttf"
+            ): b"ttf",
         },
     )
     build_release.verify_sdist_static_assets(valid_sdist)

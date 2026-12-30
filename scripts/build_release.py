@@ -208,6 +208,11 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
         names = set(wheel.namelist())
         index_name = "pretty_lattice/web_static/index.html"
         has_assets = any(name.startswith("pretty_lattice/web_static/assets/") for name in names)
+        has_symbol_font = any(
+            name.startswith("pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular")
+            and name.endswith(".ttf")
+            for name in names
+        )
         missing: list[str] = []
         if WHEEL_SCENE_CONTRACT not in names:
             missing.append(WHEEL_SCENE_CONTRACT)
@@ -219,6 +224,8 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
             missing.append(index_name)
         if not has_assets:
             missing.append("pretty_lattice/web_static/assets/")
+        if not has_symbol_font:
+            missing.append("pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular*.ttf")
         if index_name in names:
             index_html = wheel.read(index_name).decode("utf-8")
             for asset_rel in _extract_local_asset_references(index_html):
@@ -245,6 +252,11 @@ def verify_sdist_static_assets(sdist_path: Path) -> None:
             name for name in names if name.endswith("/src/pretty_lattice/web_static/index.html")
         )
         has_assets = any("/src/pretty_lattice/web_static/assets/" in name for name in names)
+        has_symbol_font = any(
+            "/src/pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular" in name
+            and name.endswith(".ttf")
+            for name in names
+        )
         missing: list[str] = []
         if not has_pyproject:
             missing.append("pyproject.toml")
@@ -258,6 +270,8 @@ def verify_sdist_static_assets(sdist_path: Path) -> None:
             missing.append("src/pretty_lattice/web_static/index.html")
         if not has_assets:
             missing.append("src/pretty_lattice/web_static/assets/")
+        if not has_symbol_font:
+            missing.append("src/pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular*.ttf")
         if index_entries:
             index_entry = index_entries[0]
             extracted = archive.extractfile(members_by_name[index_entry])

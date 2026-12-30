@@ -15,6 +15,7 @@ from pydantic import (
     Field,
     PositiveFloat,
     PrivateAttr,
+    field_validator,
     model_serializer,
     model_validator,
 )
@@ -189,6 +190,13 @@ class Label(_Model):
     opacity: Fraction
     align: HorizontalAlign
     valign: VerticalAlign = "baseline"
+
+    @field_validator("font", mode="before")
+    @classmethod
+    def _reject_null_font(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("font must be omitted or a 64-character lowercase hex SHA-256 string.")
+        return value
 
     @model_serializer(mode="wrap")
     def _serialize(self, handler):

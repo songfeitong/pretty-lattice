@@ -147,10 +147,13 @@ class RenderSession:
         *,
         filename: str = "scene.json",
         cancelled: threading.Event | None = None,
+        raw_document: bytes | None = None,
     ) -> RenderedFigure:
         with self._serial:
             self._check_open()
-            job = RenderJob.document(document, file_name=filename, cancelled=cancelled)
+            job = RenderJob.document(
+                document, file_name=filename, cancelled=cancelled, raw_document=raw_document
+            )
             result, selected = self.render_job(job)
             return RenderedFigure(result, selected, job.output_format, [])
 
