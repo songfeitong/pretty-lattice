@@ -251,7 +251,8 @@
             "color": "#202020",
             "opacity": 1,
             "align": "center",
-            "valign": "middle"
+            "valign": "middle",
+            "font": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
           },
           {
             "anchor": [0, 0, 0],
@@ -283,6 +284,74 @@
     }
   ],
   "invalid": [
+    {
+      "name": "invalid-label-font-uppercase",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [12, -12],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "left",
+            "font": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-label-font-short",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [12, -12],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "left",
+            "font": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-label-font-path",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [12, -12],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "left",
+            "font": "../fonts/name.ttf"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid-label-font-non-hex",
+      "patch": {
+        "labels": [
+          {
+            "anchor": [0, 0, 0],
+            "offsetPx": [12, -12],
+            "text": "SiO₂",
+            "fontSizePx": 22,
+            "color": "#202020",
+            "opacity": 1,
+            "align": "left",
+            "font": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg"
+          }
+        ]
+      }
+    },
     {
       "name": "boolean-version",
       "patch": { "version": true }

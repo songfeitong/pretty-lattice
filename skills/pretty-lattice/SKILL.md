@@ -117,7 +117,7 @@ The GUI and headless CLI share the crystal export pipeline and treat structure f
 ## Python Engine Quickstart
 
 Use Python 3.12+ with `pretty-lattice` installed and a local Chromium-based browser.
-The examples are independent and need no input files. In a source checkout, build
+The cluster and edge examples need no input files. In a source checkout, build
 the matching web bundle first with `(cd web && bun install && bun run build)`.
 Use `scene.compile()` to validate the scene without a browser.
 
@@ -159,6 +159,34 @@ scene.cylinders.between(scene.edges([0, 0], [1, 2]), radius=0.05)
 scene.camera = pl.Camera.cartesian(outward=(1, 0, 0), up=(0, 0, 1))
 scene.render("ase-water.png")
 ```
+
+### Fonts and disordered sites
+
+Built-in fonts cover common chemical labels such as `Li⁺ O²⁻ Fe³⁺ V₀ ΔE σ μ Å ° → ↔ ⇌`.
+For other glyphs, pass a standalone TTF or OTF path to each label batch.
+The SDK snapshots the bytes when you call `scene.labels`. Identical files share
+one asset. Use up to 16 distinct fonts totaling 32 MiB per scene. Export a single
+face from a TTC or OTC collection before loading it.
+
+```python
+import pretty_lattice as pl
+
+cif = "mixed-sites.cif"
+scene = pl.Scene.from_structure(cif, bonding=None)
+atoms = scene.atoms
+print(atoms.species, atoms.occupancies, atoms.compositions)
+partial = atoms.where(mask=atoms.occupancies < 1)
+if len(partial):
+    scene.labels(partial.positions, partial.species, font="MyFont.ttf")
+scene.render("mixed-sites.pdf")
+```
+
+Use `bonding=None` for disordered CIFs, pymatgen structures or molecules, and
+ASE atoms. Each site uses the most abundant species, with ties resolved by
+element symbol then species string. `atoms.species` preserves oxidation states,
+`atoms.occupancies` gives the total per site, and `atoms.compositions` retains
+each species' fraction. These read-only values follow `where()` and `repeat`.
+Inspect compositions to find mixed sites even when the total is 1.
 
 ### Directed periodic edges with quantitative colors
 
@@ -204,10 +232,9 @@ Use `clearance=0` for full segments. Cylinders default to zero clearance.
   Set `shading="unlit"` to keep lighting from changing quantitative colormaps.
   Compositing still changes translucent pixels. Background accepts `"white"`,
   `"black"`, `"transparent"` or `#RRGGBB`.
-- PDF labels are native vector text over raster geometry. PNG and PDF share
-  Geist Regular. Latin atom symbols, Å and ₂ work. Missing glyphs such as
-  α, β and 中 become `?` with a `missing-glyph` warning. For other scripts or
-  math, overlay text using the projected coordinates and a suitable font.
+- PDF labels are native vector text over raster geometry. PNG and PDF use
+  Geist Regular by default. Check for `missing-glyph` warnings and choose a
+  custom font that covers your text.
 - Depth peeling handles eight transparent layers **per pixel**. If you see
   `transparent-depth-peeling-overflow`, reduce overlapping translucent surfaces
   or change the view. Count surface intersections, not just objects.

@@ -8,6 +8,7 @@ from typing import Self
 
 import numpy as np
 
+from ._structure import _frozen
 from .render_document import Shading
 
 type Numeric = float | Sequence[float] | np.ndarray
@@ -182,6 +183,23 @@ class AtomView(_View):
     @property
     def elements(self):
         return self._scene._elements[self._indices]
+
+    @property
+    def species(self):
+        """Highest-occupancy species, including any oxidation state."""
+        species = np.asarray(self._scene._snapshot.species, dtype=str)
+        return _frozen(species[self.source_indices])
+
+    @property
+    def occupancies(self):
+        """Total occupancy of each displayed site."""
+        return _frozen(self._scene._snapshot.occupancies[self.source_indices])
+
+    @property
+    def compositions(self):
+        """Read-only species to occupancy mappings, shared by periodic images."""
+        compositions = self._scene._snapshot.compositions
+        return tuple(compositions[i] for i in self.source_indices)
 
     @property
     def positions(self):

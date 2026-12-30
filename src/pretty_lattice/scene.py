@@ -95,7 +95,11 @@ class Scene(Primitives):
         radius_scale=0.4,
         wrap=False,
     ) -> Self:
-        """Repeat input coordinates in the half-open range of display image indices."""
+        """Repeat input coordinates in the half-open range of display image indices.
+
+        Use bonding=None for disordered sites. Each sphere shows the dominant
+        species. The complete site occupancies are available in atoms.compositions.
+        """
         if boundary != "inside":
             raise ValueError("Only boundary='inside' is supported.")
         snapshot = StructureSnapshot.read(source, wrap)
@@ -218,7 +222,7 @@ class Scene(Primitives):
             lines=deepcopy(self._lines),
             labels=deepcopy(self._labels),
             export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
-        )
+        ).with_font_assets(self._font_assets)
 
     def render(
         self,

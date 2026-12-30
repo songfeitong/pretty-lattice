@@ -77,6 +77,15 @@ def inspect_structure_file(
         ),
     )
 
+    if not structure.is_ordered:
+        for warning in scene.get("warnings", []):
+            if warning["code"] == "bond-analysis-failed":
+                warning["message"] = (
+                    "Automatic bonding is undefined for disordered sites. "
+                    "Use Scene.from_structure(path, bonding=None) in the Python SDK "
+                    "to display all sites."
+                )
+
     return _build_inspection_report(
         scene=scene,
         source_name=structure_path.name,

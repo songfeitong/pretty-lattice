@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -12,8 +14,12 @@ from pydantic import (
     ConfigDict,
     Field,
     PositiveFloat,
+    PrivateAttr,
+    model_serializer,
     model_validator,
 )
+
+from ._fonts import MAX_FONTS, FontId, check_font_budget, font_digest
 
 MAX_CYLINDERS = 250_000
 
@@ -178,10 +184,19 @@ class Label(_Model):
     offsetPx: Vec2
     text: str = Field(min_length=1)
     fontSizePx: PositiveFloat
+    font: FontId | None = None
     color: HexColor
     opacity: Fraction
     align: HorizontalAlign
     valign: VerticalAlign = "baseline"
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        # Other v1 fields require explicit nulls, so exclude_none cannot apply globally.
+        label = handler(self)
+        if self.font is None:
+            label.pop("font", None)
+        return label
 
 
 class Export(_Model):
@@ -191,6 +206,8 @@ class Export(_Model):
 
 
 class RenderDocument(_Model):
+    _font_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
+
     version: Annotated[Literal[1], BeforeValidator(_integer)]
     camera: CameraSpec
     frame: FrameSpec
@@ -206,8 +223,38 @@ class RenderDocument(_Model):
     labels: list[Label] = Field(max_length=10_000)
     export: Export
 
+    @property
+    def font_assets(self) -> Mapping[str, bytes]:
+        """Custom fonts for this document. Only their hashes appear in JSON."""
+        return MappingProxyType(self._font_assets)
+
+    def with_font_assets(self, assets: Mapping[str, bytes]) -> Self:
+        """Attach the exact set of fonts referenced by a JSON-loaded document."""
+        document = self.model_copy()
+        document._font_assets = dict(assets)
+        document.validate_font_assets()
+        return document
+
+    def _font_ids(self) -> set[str]:
+        return {label.font for label in self.labels if label.font is not None}
+
+    def validate_font_assets(self) -> None:
+        required = self._font_ids()
+        if missing := required - self._font_assets.keys():
+            raise ValueError(
+                f"Missing font asset {min(missing)}. Attach bytes with with_font_assets()."
+            )
+        if self._font_assets.keys() - required:
+            raise ValueError("Unreferenced font asset.")
+        for digest, data in self._font_assets.items():
+            if font_digest(data) != digest:
+                raise ValueError(f"Font SHA-256 mismatch for {digest}.")
+        check_font_budget(self._font_assets)
+
     @model_validator(mode="after")
     def _check_budgets(self) -> Self:
+        if len(self._font_ids()) > MAX_FONTS:
+            raise ValueError("A document can reference at most 16 custom fonts.")
         if max(self.frame.widthPx, self.frame.heightPx) * self.export.supersampling > 8192:
             raise ValueError("Supersampled dimensions exceed 8192 pixels.")
         if sum(len(mesh.triangles) for mesh in self.meshes) > 500_000:

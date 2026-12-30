@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
+from pretty_lattice._fonts import MAX_FONT_BYTES, MAX_FONTS, MAX_TOTAL_FONT_BYTES, FontId
 from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
 from pretty_lattice.render_document import ProjectionMetadata, RenderDocument
 
 Backend = Literal["auto", "gpu", "software"]
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_QUEUED_DOCUMENT_BYTES = 64 * 1024 * 1024
 MAX_RENDER_BYTES = 64 * 1024 * 1024
@@ -31,6 +40,7 @@ def _encode_document(document: RenderDocument | bytes) -> tuple[bytes, RenderDoc
         raise ValueError("Document exceeds 16 MiB.")
     if isinstance(document, bytes):
         document = RenderDocument.model_validate_json(raw)
+    document.validate_font_assets()
     return raw, document
 
 
@@ -127,10 +137,10 @@ FRAME_HEADER = 4
 MAX_ENVELOPE_BYTES = 2 * MAX_RENDER_META_BYTES
 
 
-def pack(metadata: bytes, data: bytes) -> bytes:
+def pack(metadata: bytes, data: bytes, *assets: bytes) -> bytes:
     if len(metadata) > MAX_ENVELOPE_BYTES:
         raise ValueError("Render metadata too large.")
-    return len(metadata).to_bytes(FRAME_HEADER) + metadata + data
+    return b"".join((len(metadata).to_bytes(FRAME_HEADER), metadata, data, *assets))
 
 
 def unpack(body: bytes) -> tuple[bytes, bytes]:
@@ -172,8 +182,38 @@ class CrystalWorkerRequest(_WorkerRequest):
         return value
 
 
+class FontEntry(_RenderMessage):
+    sha256: FontId
+    size: PositiveInt = Field(le=MAX_FONT_BYTES)
+
+
 class DocumentWorkerRequest(_WorkerRequest):
     kind: Literal["document"]
+    documentSize: PositiveInt = Field(le=MAX_DOCUMENT_BYTES)
+    fonts: list[FontEntry] = Field(max_length=MAX_FONTS)
+
+    @model_validator(mode="after")
+    def _check_manifest(self) -> Self:
+        if len({font.sha256 for font in self.fonts}) != len(self.fonts):
+            raise ValueError("Duplicate font in manifest.")
+        if sum(font.size for font in self.fonts) > MAX_TOTAL_FONT_BYTES:
+            raise ValueError("Total custom font size exceeds 32 MiB.")
+        return self
+
+    @property
+    def payload_size(self) -> int:
+        return self.documentSize + sum(font.size for font in self.fonts)
+
+    def decode(self, payload: bytes) -> RenderDocument:
+        if len(payload) != self.payload_size:
+            raise ValueError("Payload length does not match the document and font manifest.")
+        offset = self.documentSize
+        document = RenderDocument.model_validate_json(payload[:offset])
+        assets = {}
+        for font in self.fonts:
+            assets[font.sha256] = payload[offset : offset + font.size]
+            offset += font.size
+        return document.with_font_assets(assets)
 
 
 WorkerRequest = Annotated[CrystalWorkerRequest | DocumentWorkerRequest, Field(discriminator="kind")]

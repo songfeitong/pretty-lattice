@@ -19,6 +19,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import ValidationError
 
+from pretty_lattice._fonts import MAX_TOTAL_FONT_BYTES
 from pretty_lattice.render_client import _publish, discover_browser
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
@@ -64,17 +65,19 @@ async def _read_request(
     if length < 0:
         raise ValueError("Invalid content length.")
     minimum_payload = length - FRAME_HEADER - MAX_ENVELOPE_BYTES
-    if minimum_payload > MAX_DOCUMENT_BYTES:
+    max_payload = MAX_DOCUMENT_BYTES + MAX_TOTAL_FONT_BYTES
+    if minimum_payload > max_payload:
         raise HTTPException(413, "Worker request too large.")
     if minimum_payload > max(available, MAX_STRUCTURE_UPLOAD_BYTES):
         raise HTTPException(503, "worker-busy")
     # Hold capacity while waiting for the frame to identify the kind and exact size.
-    reserve(min(length, MAX_DOCUMENT_BYTES, available))
+    reserve(min(length, max_payload, available))
 
     envelope = bytearray()
     payload = bytearray()
     offset = FRAME_HEADER
     options = None
+    expected = None
     async for chunk in request.stream():
         data = memoryview(chunk)
         if options is None:
@@ -93,23 +96,30 @@ async def _read_request(
             if len(envelope) < offset:
                 continue
             options = WORKER_REQUEST.validate_json(envelope[FRAME_HEADER:])
-            if options.kind != "document":
+            if options.kind == "document":
+                if options.documentSize > MAX_DOCUMENT_BYTES:
+                    raise HTTPException(413, "Document too large.")
+                expected = options.payload_size
+                if "content-length" in request.headers and length != offset + expected:
+                    raise ValueError("Content length does not match document and font manifest.")
+                # Charge the full manifest before buffering even a chunked body.
+                reserve(expected)
+            else:
                 reserve(0)
             del envelope
             data = data[take:]
 
-        # Content-Length includes the envelope. For chunked uploads, charge each
-        # new chunk before retaining it, even if the declared length was too small.
-        size = max(length - offset, len(payload) + len(data))
-        if options.kind == "document":
-            if size > MAX_DOCUMENT_BYTES:
-                raise HTTPException(413, "Document too large.")
-            reserve(size)
-        elif size > MAX_STRUCTURE_UPLOAD_BYTES:
+        size = len(payload) + len(data)
+        if expected is not None:
+            if size > expected:
+                raise ValueError("Trailing bytes after document and fonts.")
+        elif max(length - offset, size) > MAX_STRUCTURE_UPLOAD_BYTES:
             raise HTTPException(413, "Structure too large.")
         payload.extend(data)
     if options is None or not payload:
         raise ValueError("Invalid render message length.")
+    if expected is not None and len(payload) != expected:
+        raise ValueError("Truncated document or font data.")
     return options, bytes(payload)
 
 
@@ -196,6 +206,15 @@ class Worker:
         cancelled = threading.Event()
         active = False
 
+        def render():
+            if options.kind == "document":
+                return self.session.render_document(
+                    options.decode(payload), filename=options.filename, cancelled=cancelled
+                )
+            return self.session.render_bytes(
+                payload, cancelled=cancelled, **options.model_dump(exclude={"timeout", "kind"})
+            )
+
         async def run() -> Response:
             nonlocal active
             # asyncio.Lock admits waiters in FIFO order. Keep the slot until the
@@ -204,14 +223,7 @@ class Worker:
                 active = True
                 reserve(0)
                 self.session.timeout = options.timeout
-                figure = await asyncio.to_thread(
-                    self.session.render_document
-                    if options.kind == "document"
-                    else self.session.render_bytes,
-                    payload,
-                    cancelled=cancelled,
-                    **options.model_dump(exclude={"timeout", "kind"}),
-                )
+                figure = await asyncio.to_thread(render)
                 self.served += 1
                 meta = WorkerMeta(
                     **figure.result.meta.model_dump(),

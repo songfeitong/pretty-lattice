@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Mapping
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, field
 from threading import Event
+from types import MappingProxyType
 from typing import Literal
 
 from pretty_lattice.render_document import RenderDocument
@@ -27,6 +29,9 @@ class RenderJob:
     kind: Literal["crystal", "document"] = "crystal"
     expected_width: int | None = None
     expected_height: int | None = None
+    font_assets: Mapping[str, bytes] = field(
+        default_factory=lambda: MappingProxyType({}), repr=False
+    )
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32), init=False, repr=False)
     _completion: Future[RenderResult | RenderError] = field(
         default_factory=Future, init=False, repr=False
@@ -97,6 +102,7 @@ class RenderJob:
             kind="document",
             expected_width=document.frame.widthPx,
             expected_height=document.frame.heightPx,
+            font_assets=MappingProxyType(dict(document.font_assets)),
         )
 
     def validate_result(self, data: bytes, mime_type: str, raw_meta: bytes) -> RenderResult:

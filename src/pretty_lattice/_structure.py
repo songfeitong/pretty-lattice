@@ -7,7 +7,9 @@ import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import product
+from numbers import Integral, Real
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 
@@ -20,20 +22,93 @@ def _frozen(a):
 
 
 @dataclass(frozen=True)
+class _Site:
+    element: str
+    species: str
+    composition: Mapping[str, float]
+    occupancy: float
+
+
+def _site(composition: Mapping) -> _Site:
+    if not isinstance(composition, Mapping) or not composition:
+        raise ValueError("Expected a non-empty site occupancy mapping.")
+    amounts = {}
+    candidates = []
+    for species, value in composition.items():
+        if isinstance(value, bool) or not isinstance(value, Real) or not 0 < value <= 1 + 1e-6:
+            raise ValueError("Site occupancies must be finite positive numbers at most 1.")
+        name = str(species)
+        symbol = species if isinstance(species, str) else species.symbol
+        amounts[name] = float(value)
+        candidates.append((-float(value), symbol, name))
+    total = math.fsum(amounts.values())
+    if total > 1 + 1e-6:
+        raise ValueError("Total site occupancy exceeds 1.")
+    _, symbol, name = min(candidates)
+    return _Site(symbol, name, MappingProxyType(amounts), total)
+
+
+def _ase_sites(source, symbols):
+    info = getattr(source, "info", None) or {}
+    if "occupancy" not in info:
+        return None
+    from pymatgen.core import Element
+
+    occupancy = info["occupancy"]
+    if not isinstance(occupancy, Mapping):
+        raise ValueError("Expected an ASE occupancy mapping.")
+    # Symmetry expansion can repeat a kind, and CIF readers can retain unused kinds.
+    arrays = getattr(source, "arrays", {})
+    if "spacegroup_kinds" in arrays:
+        kinds = _array(
+            arrays["spacegroup_kinds"], (len(symbols),), "spacegroup_kinds", integer=True
+        )
+    else:
+        kinds = range(len(symbols))
+    by_kind = {}
+    for key, composition in occupancy.items():
+        if isinstance(key, str) and key.isdecimal():
+            key = int(key)
+        if isinstance(key, bool) or not isinstance(key, Integral) or key < 0 or key in by_kind:
+            raise ValueError("Invalid or duplicate ASE occupancy kind.")
+        if "spacegroup_kinds" not in arrays and key >= len(symbols):
+            raise ValueError("ASE occupancy site index out of bounds.")
+        if not isinstance(composition, Mapping) or any(
+            not isinstance(s, str) or not Element.is_valid_symbol(s) for s in composition
+        ):
+            raise ValueError("Expected ASE occupancy keyed by element symbol.")
+        by_kind[key] = _site(composition)
+    sites = []
+    for symbol, kind in zip(symbols, kinds, strict=True):
+        site = by_kind.get(kind)
+        if site is None or symbol not in site.composition:
+            raise ValueError(f"Inconsistent ASE occupancy for {symbol} at kind {kind}.")
+        sites.append(site)
+    return sites
+
+
+@dataclass(frozen=True)
 class StructureSnapshot:
     positions: np.ndarray
     elements: tuple[str, ...]
     species: tuple[str, ...]
+    occupancies: np.ndarray
+    compositions: tuple[Mapping[str, float], ...]
     cell: np.ndarray | None
     pbc: tuple[bool, bool, bool]
     source_index: np.ndarray
 
     @classmethod
-    def create(cls, positions, elements, cell, pbc, wrap=False, *, species=None):
+    def create(cls, positions, elements, cell, pbc, wrap=False, *, sites=None):
         positions = _array(positions, (len(positions), 3), "positions")
-        symbols = tuple(elements) if elements is not None else ("",) * len(positions)
-        if len(symbols) != len(positions) or not all(isinstance(x, str) for x in symbols):
-            raise ValueError("Expected one element symbol per position.")
+        if sites is None:
+            symbols = tuple(elements) if elements is not None else ("",) * len(positions)
+            if len(symbols) != len(positions) or not all(isinstance(x, str) for x in symbols):
+                raise ValueError("Expected one element symbol per position.")
+            ordered = {s: _Site(s, s, MappingProxyType({s: 1.0}), 1.0) for s in set(symbols)}
+            sites = [ordered[s] for s in symbols]
+        if len(sites) != len(positions):
+            raise ValueError("Expected one site per position.")
         flags = np.asarray(pbc)
         if flags.shape != (3,) or flags.dtype.kind != "b":
             raise ValueError("pbc must be three booleans.")
@@ -47,8 +122,10 @@ class StructureSnapshot:
                 positions = positions - np.floor(fractional[:, flags] + 1e-12) @ cell[flags]
         return cls(
             _frozen(positions),
-            symbols,
-            symbols if species is None else tuple(species),
+            tuple(s.element for s in sites),
+            tuple(s.species for s in sites),
+            _frozen(np.array([s.occupancy for s in sites], dtype=np.float64)),
+            tuple(s.composition for s in sites),
             cell,
             tuple(flags.tolist()),
             _frozen(np.arange(len(positions), dtype=np.int64)),
@@ -60,18 +137,14 @@ class StructureSnapshot:
             callable(getattr(source, name, None))
             for name in ("get_positions", "get_chemical_symbols", "get_cell", "get_pbc")
         ):
-            occupancy = (getattr(source, "info", None) or {}).get("occupancy", {})
-            if not isinstance(occupancy, Mapping) or any(
-                not isinstance(site, Mapping) or len(site) != 1 or next(iter(site.values())) != 1
-                for site in occupancy.values()
-            ):
-                raise ValueError("Resolve disordered site occupancies before building the scene.")
+            symbols = source.get_chemical_symbols()
             return cls.create(
                 source.get_positions(),
-                source.get_chemical_symbols(),
+                symbols,
                 source.get_cell(),
                 source.get_pbc(),
                 wrap,
+                sites=_ase_sites(source, symbols),
             )
         from pymatgen.core import Molecule, Structure
 
@@ -84,8 +157,6 @@ class StructureSnapshot:
                 source = read_structure(source)
         if not isinstance(source, (Structure, Molecule)):
             raise TypeError("Expected a structure path, pymatgen Structure/Molecule or ASE Atoms.")
-        if not source.is_ordered:
-            raise ValueError("Resolve disordered site occupancies before building the scene.")
         cell, pbc = (
             (source.lattice.matrix, source.pbc)
             if isinstance(source, Structure)
@@ -93,11 +164,11 @@ class StructureSnapshot:
         )
         return cls.create(
             source.cart_coords,
-            [s.specie.symbol for s in source],
+            None,
             cell,
             pbc,
             wrap,
-            species=tuple(str(s.specie) for s in source),
+            sites=[_site(s.species) for s in source],
         )
 
     def tiles(self, repeat):
@@ -110,7 +181,14 @@ class StructureSnapshot:
 
     def bonds(self, tiles, algorithm):
         """Return unique undirected pairs of displayed atom indices."""
-        if algorithm is None or (algorithm == "auto" and not any(self.pbc)):
+        if algorithm is None:
+            return []
+        if np.any(self.occupancies != 1.0) or any(len(c) != 1 for c in self.compositions):
+            raise ValueError(
+                "Automatic bonding is undefined for disordered sites. "
+                "Use bonding=None to display all sites, or supply an ordered structure."
+            )
+        if algorithm == "auto" and not any(self.pbc):
             return []
         from pymatgen.core import Lattice, Structure
 

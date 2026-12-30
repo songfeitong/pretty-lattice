@@ -160,6 +160,10 @@ def test_inspect_large_structure_defers_connectivity_and_marks_symmetry_skipped(
 
 
 def test_inspect_distinguishes_unavailable_symmetry_and_bond_failure(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from pretty_lattice import Scene, cli
+
     disordered = Structure(
         Lattice.cubic(5.6),
         [{"Na": 0.6, "K": 0.4}, "Cl"],
@@ -175,6 +179,16 @@ def test_inspect_distinguishes_unavailable_symmetry_and_bond_failure(tmp_path: P
     assert report["connectivity"]["bondFamilies"] == []
     assert report["polyhedra"]["status"] == "unavailable"
     assert report["warnings"][0]["code"] == "bond-analysis-failed"
+    assert "bonding=None" in report["warnings"][0]["message"]
+    scene = Scene.from_structure(path, bonding=None)
+    assert len(scene.atoms) == 2 and len(scene.bonds) == 0
+    assert {"Na": 0.6, "K": 0.4} in scene.atoms.compositions
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["inspect", str(path), "--json"])
+    assert result.exit_code == 0
+    assert "bonding=None" in json.loads(result.stdout)["warnings"][0]["message"]
+    forced = runner.invoke(cli.app, ["inspect", str(path), "--connectivity"])
+    assert forced.exit_code == 1 and "Connectivity calculation failed" in forced.output
 
 
 def test_inspect_rejects_missing_file_and_invalid_symprec(tmp_path: Path) -> None:

@@ -2,6 +2,7 @@ import inspect
 import subprocess
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -145,8 +146,131 @@ def test_ase_occupancy():
     assert len(pl.Scene.from_structure(atoms, bonding=None).atoms) == 2
     for site in ({"C": 0.6, "O": 0.4}, {"C": 0.6}):
         atoms.info["occupancy"]["0"] = site
+        scene = pl.Scene.from_structure(atoms, bonding=None)
+        assert scene.atoms.compositions[0] == site
+        assert scene.atoms.occupancies[0] == sum(site.values())
         with pytest.raises(ValueError, match="disordered"):
-            pl.Scene.from_structure(atoms, bonding=None)
+            pl.Scene.from_structure(atoms)
+
+
+def test_disordered_site_metadata_repetition_selection_and_oxidation():
+    source = Structure(
+        CELL,
+        [{"Fe3+": 0.4, "Fe2+": 0.4}, {"Na+": 0.5, "K+": 0.5}, "O2-"],
+        [[0, 0, 0], [0.5, 0.5, 0.5], [0.25, 0.25, 0.25]],
+    )
+    scene = pl.Scene.from_structure(source, repeat=(2, 1, 1), bonding=None)
+    source.replace(0, "Li")
+    atoms = scene.atoms
+    assert_array_equal(atoms.elements, ["Fe", "K", "O"] * 2)
+    assert_array_equal(atoms.species, ["Fe2+", "K+", "O2-"] * 2)
+    assert_array_equal(atoms.occupancies, [0.8, 1.0, 1.0] * 2)
+    assert atoms.occupancies.dtype == np.float64
+    assert len(scene.bonds) == 0 and len(scene.compile().spheres) == 6
+    assert scene.compile().spheres[1].color == element_color("K")
+    selected = atoms.where(element="Fe")
+    assert_array_equal(selected.source_indices, [0, 0])
+    assert_array_equal(selected.species, ["Fe2+", "Fe2+"])
+    assert_array_equal(selected.occupancies, [0.8, 0.8])
+    a, b = selected.compositions
+    assert a is b and isinstance(a, MappingProxyType)
+    assert a == {"Fe3+": 0.4, "Fe2+": 0.4}
+    with pytest.raises(TypeError):
+        a["Fe2+"] = 1
+    for data in (atoms.occupancies, atoms.species, selected.occupancies):
+        with pytest.raises(ValueError):
+            data[0] = data[1]
+        with pytest.raises(ValueError):
+            data.flags.writeable = True
+
+
+@pytest.mark.parametrize("algorithm", ["auto", "minimum-distance", "cut-off-dict", "crystal-nn"])
+def test_disordered_molecule_and_structure_require_explicit_no_bonding(algorithm):
+    sites = [{"C": 0.2, "O": 0.6}, {"Si": 0.7}]
+    for source in (
+        Molecule(sites, XYZ, charge_spin_check=False),
+        Structure(CELL, sites, XYZ),
+    ):
+        scene = pl.Scene.from_structure(source, bonding=None)
+        assert_array_equal(scene.atoms.elements, ["O", "Si"])
+        assert_array_equal(scene.atoms.occupancies, [0.8, 0.7])
+        assert len(scene.bonds) == 0
+        with pytest.raises(ValueError, match="disordered sites.*bonding=None"):
+            pl.Scene.from_structure(source, bonding=algorithm)
+
+
+def test_ordered_occupancy_metadata():
+    for scene in (
+        pl.Scene.from_arrays(XYZ, ["C", "Si"]),
+        pl.Scene.from_structure(Molecule(["C", "Si"], XYZ)),
+        pl.Scene.from_structure(Atoms(XYZ, ["C", "Si"], CELL, [False] * 3)),
+    ):
+        assert_array_equal(scene.atoms.species, ["C", "Si"])
+        assert_array_equal(scene.atoms.occupancies, [1, 1])
+        assert scene.atoms.compositions == ({"C": 1.0}, {"Si": 1.0})
+    assert_array_equal(pl.Scene.from_arrays(XYZ).atoms.occupancies, [1, 1])
+
+
+def test_empty_pymatgen_occupancy():
+    source = Structure(CELL, [{}], XYZ[:1])
+    with pytest.raises(ValueError, match="occupancy"):
+        pl.Scene.from_structure(source, bonding=None)
+
+
+def test_ase_occupancy_roundoff_is_not_normalized():
+    atoms = Atoms(XYZ[:1], ["C"], CELL, [False] * 3)
+    values = {"C": 0.7, "O": 0.3000005}
+    atoms.info = {"occupancy": {0: values}}
+    view = pl.Scene.from_structure(atoms, bonding=None).atoms
+    assert view.compositions == (values,)
+    assert view.occupancies[0] == sum(values.values()) > 1
+
+
+def test_ase_symmetry_kinds_and_mixed_keys():
+    atoms = Atoms([*XYZ, [0, 0, 0]], ["Si", "O", "Si"], CELL, [True] * 3)
+    atoms.info = {"occupancy": {"7": {"Si": 0.5, "C": 0.5}, 3: {"O": 0.6}}}
+    atoms.arrays = {"spacegroup_kinds": np.array([7, 3, 7])}
+    scene = pl.Scene.from_structure(atoms, bonding=None, repeat=(1, 2, 1))
+    atoms.info["occupancy"]["7"]["C"] = 0
+    assert_array_equal(scene.atoms.species, ["C", "O", "C"] * 2)
+    assert_array_equal(scene.atoms.occupancies, [1.0, 0.6, 1.0] * 2)
+    selected = scene.atoms.where(mask=[True, False, True])
+    assert selected.compositions == ({"Si": 0.5, "C": 0.5},) * 4
+    assert all(site is selected.compositions[0] for site in selected.compositions)
+
+
+@pytest.mark.parametrize(
+    "occupancy",
+    [
+        None,
+        [],
+        {},
+        {"1": {"C": 1}},
+        {0: {"C": 1}, 1: {"C": 1}},
+        {"0": None},
+        {"0": {}},
+        {"0": {"Xx": 1}},
+        {"0": {"Si": 1}},
+        {0: {"C": 1}, "0": {"C": 1}},
+        {"bad": {"C": 1}},
+        {"0": {"C": 0.6, "O": 0.400002}},
+        *[{"0": {"C": v}} for v in (0, -1, np.nan, np.inf, True, "1", None)],
+    ],
+)
+def test_invalid_ase_occupancy(occupancy):
+    atoms = Atoms(XYZ[:1], ["C"], CELL, [False] * 3)
+    atoms.info = {"occupancy": occupancy}
+    with pytest.raises(ValueError, match="occupanc"):
+        pl.Scene.from_structure(atoms, bonding=None)
+
+
+@pytest.mark.parametrize("kinds", [[5], [0, 0], [0.0], [-1], [False]])
+def test_invalid_ase_kinds_never_fall_back_to_index(kinds):
+    atoms = Atoms(XYZ[:1], ["C"], CELL, [False] * 3)
+    atoms.arrays = {"spacegroup_kinds": kinds}
+    atoms.info = {"occupancy": {"0": {"C": 1.0}}}
+    with pytest.raises(ValueError, match="occupancy|spacegroup_kinds"):
+        pl.Scene.from_structure(atoms, bonding=None)
 
 
 def test_crystal_nn_preserves_oxidation_states_and_element_styles():
@@ -299,7 +423,10 @@ def test_explicit_primitive_signatures():
         (scene.cylinders, cylinder),
         (scene.cylinders.between, cylinder),
         (scene.lines, {"width_px", "color", "opacity", "dash"}),
-        (scene.labels, {"offset_px", "font_size_px", "color", "opacity", "align", "valign"}),
+        (
+            scene.labels,
+            {"font", "offset_px", "font_size_px", "color", "opacity", "align", "valign"},
+        ),
         (scene.spheres, {"color", "opacity", "radius", "shading"}),
         (scene.mesh, {"color", "opacity", "edges", "shading"}),
         (scene.polygon, {"color", "opacity", "edges", "shading"}),

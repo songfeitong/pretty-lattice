@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ._fonts import check_font_budget, read_font
 from ._styles import Color, Numeric, Shadings, colors, shadings, values
 from .geometry import _array, frame_from_edges
 from .render_document import (
@@ -342,6 +344,7 @@ class Primitives:
         self._meshes = []
         self._lines = []
         self._labels = []
+        self._font_assets: dict[str, bytes] = {}
         self.arrows = Arrows(self)
         self.cylinders = Cylinders(self)
 
@@ -414,6 +417,7 @@ class Primitives:
         positions: ArrayLike,
         texts: str | Sequence[str] | np.ndarray,
         *,
+        font: str | Path | None = None,
         offset_px: ArrayLike = (10, -10),
         font_size_px: Numeric = 22,
         color: Color = "#202020",
@@ -426,7 +430,7 @@ class Primitives:
         Offset and font size are in final image pixels. Use valign="middle"
         to center vertically, with align="center" and offset_px=(0, 0) for
         centered atom symbols. Colors are #RRGGBB or normalized RGB(A),
-        opacity is in 0..1.
+        opacity is in 0..1. A custom .ttf or .otf is copied when this is called.
         """
         points = _points(positions)
         n = len(points)
@@ -439,6 +443,13 @@ class Primitives:
         if offsets.shape == (2,):
             offsets = np.broadcast_to(offsets, (n, 2))
         offsets = _array(offsets, (n, 2), "offset_px")
+        digest = None
+        assets = self._font_assets
+        if font is not None:
+            digest, data = read_font(font)
+            if n and digest not in assets:
+                assets = {**assets, digest: data}
+                check_font_budget(assets)
         self._labels.extend(
             [
                 Label(
@@ -446,6 +457,7 @@ class Primitives:
                     text=strings[i],
                     offsetPx=offsets[i].tolist(),
                     fontSizePx=sizes[i],
+                    font=digest,
                     color=rgb[i],
                     opacity=alpha[i],
                     align=alignments[i],
@@ -454,6 +466,7 @@ class Primitives:
                 for i in range(n)
             ]
         )
+        self._font_assets = assets
 
     def mesh(
         self,

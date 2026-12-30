@@ -11,6 +11,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from pretty_lattice._fonts import FONT_PATTERN
 from pretty_lattice.render_protocol import MAX_RENDER_BYTES, MAX_RENDER_META_BYTES
 from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
 from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
@@ -376,6 +377,8 @@ def next_render_job(request: Request) -> Response:
 def _require_worker_job(request: Request, job_token: str) -> RenderJob:
     session = _require_worker(request)
     _check_render_token(request, job_token)
+    if session.closing:
+        raise HTTPException(410, "Render session closed.", headers=_NO_STORE_HEADERS)
     job = session.active_job()
     if job is None or job.token != job_token or job.done():
         raise HTTPException(409, "Render job is not active.", headers=_NO_STORE_HEADERS)
@@ -406,6 +409,24 @@ def _submit(job: RenderJob, outcome: RenderResult | RenderError) -> Response:
 async def get_render_job(request: Request) -> Response:
     job = _require_render_job(request)
     return Response(job.payload, media_type="application/json", headers=_NO_STORE_HEADERS)
+
+
+def _font_response(job: RenderJob, sha256: str) -> Response:
+    if not re.fullmatch(FONT_PATTERN, sha256) or sha256 not in job.font_assets:
+        raise HTTPException(404, "Font not found.", headers=_NO_STORE_HEADERS)
+    return Response(
+        job.font_assets[sha256], media_type="application/octet-stream", headers=_NO_STORE_HEADERS
+    )
+
+
+@render_router.get("/fonts/{sha256}")
+async def get_render_font(request: Request, sha256: str) -> Response:
+    return _font_response(_require_render_job(request), sha256)
+
+
+@worker_router.get("/jobs/{job_token}/fonts/{sha256}")
+async def get_worker_font(request: Request, job_token: str, sha256: str) -> Response:
+    return _font_response(_require_worker_job(request, job_token), sha256)
 
 
 @render_router.post("/error")
