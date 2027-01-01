@@ -556,7 +556,7 @@ async def test_document_queue_limits_lazy_parsing_and_recovery(document, project
     from pretty_lattice.render_document import RenderDocument
     from pretty_lattice.server.render_session import RenderSession
 
-    assert PROTOCOL_VERSION == 5
+    assert PROTOCOL_VERSION == 6
     assert MAX_DOCUMENT_BYTES == 16 * 1024 * 1024
     assert worker.MAX_QUEUED_DOCUMENT_BYTES == 64 * 1024 * 1024
     raw = json.dumps(document).encode()

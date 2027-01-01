@@ -9,11 +9,11 @@ from threading import Event
 from types import MappingProxyType
 from typing import Literal
 
-from pretty_lattice.render_document import RenderDocument
+from pretty_lattice.render_document import LegendDocument, RenderDocument
 from pretty_lattice.render_protocol import OUTPUT_TYPES as OUTPUT_TYPES
 from pretty_lattice.render_protocol import RenderError as RenderError
 from pretty_lattice.render_protocol import RenderMeta as RenderMeta
-from pretty_lattice.render_protocol import RenderResult, _encode_document
+from pretty_lattice.render_protocol import RenderResult, _encode_document, _encode_legend
 from pretty_lattice.render_protocol import RenderWarning as RenderWarning
 from pretty_lattice.server.render_cache import SceneSnapshot
 
@@ -26,9 +26,10 @@ class RenderJob:
     output_format: str
     include_resolved_spec: bool
     cancelled: Event | None = field(default=None, repr=False)
-    kind: Literal["crystal", "document"] = "crystal"
+    kind: Literal["crystal", "document", "legend"] = "crystal"
     expected_width: int | None = None
     expected_height: int | None = None
+    allow_expanded_frame: bool = False
     buffer_assets: Mapping[str, bytes] = field(
         default_factory=lambda: MappingProxyType({}), repr=False
     )
@@ -110,7 +111,28 @@ class RenderJob:
             kind="document",
             expected_width=document.frame.widthPx,
             expected_height=document.frame.heightPx,
+            allow_expanded_frame=document.legend is not None,
             buffer_assets=MappingProxyType(dict(document.buffer_assets)),
+            font_assets=MappingProxyType(dict(document.font_assets)),
+        )
+
+    @classmethod
+    def legend(
+        cls,
+        document: bytes | LegendDocument,
+        *,
+        file_name: str,
+        cancelled: Event | None = None,
+        raw_document: bytes | None = None,
+    ) -> RenderJob:
+        raw, document = _encode_legend(document, raw=raw_document)
+        header = json.dumps({"kind": "legend", "fileName": file_name}, separators=(",", ":"))
+        return cls(
+            payload=b"".join((header[:-1].encode(), b',"document":', raw, b"}")),
+            output_format=document.export.format,
+            include_resolved_spec=False,
+            cancelled=cancelled,
+            kind="legend",
             font_assets=MappingProxyType(dict(document.font_assets)),
         )
 
@@ -124,6 +146,7 @@ class RenderJob:
             kind=self.kind,
             expected_width=self.expected_width,
             expected_height=self.expected_height,
+            allow_expanded_frame=self.allow_expanded_frame,
         )
 
     def done(self) -> bool:

@@ -21,7 +21,7 @@ from pretty_lattice.figure_spec import (
     load_figure_spec,
     merge_cli_overrides_into_spec,
 )
-from pretty_lattice.render_document import RenderDocument
+from pretty_lattice.render_document import LegendDocument, RenderDocument
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
     MAX_ENVELOPE_BYTES,
@@ -31,11 +31,13 @@ from pretty_lattice.render_protocol import (
     CrystalWorkerRequest,
     DocumentWorkerRequest,
     FontEntry,
+    LegendWorkerRequest,
     RenderedFigure,
     RenderResult,
     WorkerMeta,
     WorkerRequest,
     _encode_document,
+    _encode_legend,
     pack,
     unpack,
 )
@@ -261,8 +263,51 @@ def render_document(
         verbose,
         expected_width=document.frame.widthPx,
         expected_height=document.frame.heightPx,
+        allow_expanded_frame=document.legend is not None,
         fonts=tuple(assets.values()),
         buffers=tuple(buffers.values()),
+    )
+
+
+def render_legend(
+    document: LegendDocument | bytes,
+    *,
+    filename: str = "legend.json",
+    browser: Path | None = None,
+    backend: Backend = "auto",
+    timeout: float = 120,
+    verbose: bool = False,
+    no_daemon: bool = False,
+) -> RenderedFigure:
+    if no_daemon:
+        from pretty_lattice import render_engine
+
+        return render_engine.render_legend(
+            document,
+            filename=filename,
+            browser=browser,
+            backend=backend,
+            timeout=timeout,
+            verbose=verbose,
+        )
+    _validate_browser_options(backend, timeout)
+    payload, document = _encode_legend(document)
+    assets = document.font_assets
+    options = LegendWorkerRequest(
+        kind="legend",
+        filename=filename,
+        timeout=timeout,
+        documentSize=len(payload),
+        fonts=[FontEntry(sha256=key, size=len(data)) for key, data in assets.items()],
+    )
+    return _render_via_worker(
+        options,
+        payload,
+        document.export.format,
+        browser,
+        backend,
+        verbose,
+        fonts=tuple(assets.values()),
     )
 
 
@@ -276,6 +321,7 @@ def _render_via_worker(
     *,
     expected_width: int | None = None,
     expected_height: int | None = None,
+    allow_expanded_frame: bool = False,
     fonts: tuple[bytes, ...] = (),
     buffers: tuple[bytes, ...] = (),
 ) -> RenderedFigure:
@@ -316,6 +362,7 @@ def _render_via_worker(
         kind=options.kind,
         expected_width=expected_width,
         expected_height=expected_height,
+        allow_expanded_frame=allow_expanded_frame,
     )
     if backend == "auto" and meta.backend == "software":
         print("WebGL2 initialization failed. Retried with SwiftShader.", file=sys.stderr)

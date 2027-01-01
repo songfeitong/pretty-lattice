@@ -96,7 +96,7 @@ async def _read_request(
             if len(envelope) < offset:
                 continue
             options = WORKER_REQUEST.validate_json(envelope[FRAME_HEADER:])
-            if options.kind == "document":
+            if options.kind in ("document", "legend"):
                 if options.documentSize > MAX_DOCUMENT_BYTES:
                     raise HTTPException(413, "Document too large.")
                 expected = options.payload_size
@@ -210,6 +210,14 @@ class Worker:
             if options.kind == "document":
                 raw_document, document = options.decode_raw(payload)
                 return self.session.render_document(
+                    document,
+                    filename=options.filename,
+                    cancelled=cancelled,
+                    raw_document=raw_document,
+                )
+            if options.kind == "legend":
+                raw_document, document = options.decode_raw(payload)
+                return self.session.render_legend(
                     document,
                     filename=options.filename,
                     cancelled=cancelled,

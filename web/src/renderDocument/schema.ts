@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 
 import { EXPORT_RENDER_DIMENSION_MAX, EXPORT_RENDER_PIXEL_MAX } from "../model/exportSettings";
 import { cameraBasis } from "./basis";
+import { validateDocumentLegend } from "./legendSchema";
 
 export type Vec3 = [number, number, number];
 export type HexColor = `#${string}`;
@@ -208,6 +209,7 @@ const documentSchema = object({
     align: choice("left", "center", "right"),
     valign: optional(choice("baseline", "middle", "top", "bottom")),
   }), 10_000),
+  legend: optional(validateDocumentLegend),
   export: object({
     format: choice("png", "pdf"),
     supersampling: choice(1, 2, 4),
@@ -266,6 +268,10 @@ export function validateRenderDocument(value: unknown): RenderDocument {
     if (font) fonts.add(font);
     if (fonts.size > 16) invalid(`/labels/${index}/font`, "maximum number of distinct custom fonts is 16");
   });
+  if (doc.legend?.font) {
+    fonts.add(doc.legend.font);
+    if (fonts.size > 16) invalid("/legend/font", "maximum number of distinct custom fonts is 16");
+  }
 
   const w = doc.frame.widthPx * doc.export.supersampling;
   const h = doc.frame.heightPx * doc.export.supersampling;

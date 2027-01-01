@@ -35,7 +35,7 @@ from pretty_lattice.render_client import (
     discover_browser,
 )
 from pretty_lattice.render_client import _publish as _publish
-from pretty_lattice.render_document import RenderDocument
+from pretty_lattice.render_document import LegendDocument, RenderDocument
 from pretty_lattice.render_protocol import Backend, RenderWarning
 from pretty_lattice.render_runtime import display_environment
 from pretty_lattice.server.app import create_app, resolve_static_root
@@ -295,6 +295,25 @@ def render_document(
         raise ValueError("Use render_client.render_document for daemon rendering.")
     _validate_browser_options(backend, timeout)
     job = RenderJob.document(document, file_name=filename)
+    result, selected = run_browser(job, discover_browser(browser), backend, timeout, verbose)
+    return RenderedFigure(result, selected, job.output_format, [])
+
+
+def render_legend(
+    document: LegendDocument | bytes,
+    *,
+    filename: str = "legend.json",
+    browser: Path | None = None,
+    backend: Backend = "auto",
+    timeout: float = 120,
+    verbose: bool = False,
+    no_daemon: Literal[True] = True,
+) -> RenderedFigure:
+    """Snapshot and validate a LegendDocument before launching a one-shot browser."""
+    if not no_daemon:
+        raise ValueError("Use render_client.render_legend for daemon rendering.")
+    _validate_browser_options(backend, timeout)
+    job = RenderJob.legend(document, file_name=filename)
     result, selected = run_browser(job, discover_browser(browser), backend, timeout, verbose)
     return RenderedFigure(result, selected, job.output_format, [])
 

@@ -18,10 +18,10 @@ from pydantic import (
 from pretty_lattice._buffers import MAX_BUFFER_BYTES, MAX_BUFFERS, MAX_TOTAL_BUFFER_BYTES, AssetId
 from pretty_lattice._fonts import MAX_FONT_BYTES, MAX_FONTS, MAX_TOTAL_FONT_BYTES, FontId
 from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
-from pretty_lattice.render_document import ProjectionMetadata, RenderDocument
+from pretty_lattice.render_document import LegendDocument, ProjectionMetadata, RenderDocument
 
 Backend = Literal["auto", "gpu", "software"]
-PROTOCOL_VERSION = 5
+PROTOCOL_VERSION = 6
 MAX_DOCUMENT_PAYLOAD_BYTES = 64 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_QUEUED_DOCUMENT_BYTES = 64 * 1024 * 1024
@@ -55,6 +55,24 @@ def _encode_document(
     return raw, document
 
 
+def _encode_legend(
+    document: LegendDocument | bytes, *, raw: bytes | None = None
+) -> tuple[bytes, LegendDocument]:
+    if isinstance(document, bytes):
+        raw = document
+    elif raw is None:
+        raw = document.model_dump_json().encode()
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ValueError("Legend document exceeds 16 MiB.")
+    if isinstance(document, bytes):
+        document = LegendDocument.model_validate_json(raw)
+    document.validate_font_assets()
+    total = len(raw) + sum(map(len, document.font_assets.values()))
+    if total > MAX_DOCUMENT_PAYLOAD_BYTES:
+        raise ValueError("Legend payload exceeds 64 MiB.")
+    return raw, document
+
+
 class _RenderMessage(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
 
@@ -72,7 +90,7 @@ class RenderWarning(_RenderMessage):
 
 
 class RenderMeta(_RenderMessage):
-    kind: Literal["crystal", "document"] = "crystal"
+    kind: Literal["crystal", "document", "legend"] = "crystal"
     projection: ProjectionMetadata | None = None
     fileName: str = Field(min_length=1)
     mimeType: str
@@ -97,9 +115,10 @@ class RenderResult:
         output_format: str,
         include_resolved_spec: bool,
         *,
-        kind: Literal["crystal", "document"] = "crystal",
+        kind: Literal["crystal", "document", "legend"] = "crystal",
         expected_width: int | None = None,
         expected_height: int | None = None,
+        allow_expanded_frame: bool = False,
     ) -> RenderResult:
         meta = (
             raw_meta
@@ -115,11 +134,29 @@ class RenderResult:
             if projection is None:
                 raise ValueError("Missing document projection.")
             size = (expected_width, expected_height)
-            if size != (meta.width, meta.height) or size != (
+            if allow_expanded_frame:
+                if (
+                    meta.width is None
+                    or meta.height is None
+                    or expected_width is None
+                    or expected_height is None
+                    or meta.width < expected_width
+                    or meta.height < expected_height
+                    or (meta.width, meta.height) != (projection.widthPx, projection.heightPx)
+                ):
+                    raise ValueError("Expanded document dimensions do not match frame.")
+            elif size != (meta.width, meta.height) or size != (
                 projection.widthPx,
                 projection.heightPx,
             ):
                 raise ValueError("Document dimensions do not match frame.")
+        elif kind == "legend":
+            if (
+                output_format not in ("png", "pdf")
+                or meta.resolvedSpec is not None
+                or meta.projection is not None
+            ):
+                raise ValueError("Invalid legend result.")
         expected, magic = OUTPUT_TYPES[output_format]
         if mime_type != expected or meta.mimeType != expected or not data.startswith(magic):
             raise ValueError(f"Expected {expected} content type and file signature.")
@@ -247,5 +284,43 @@ class DocumentWorkerRequest(_WorkerRequest):
         return self.decode_raw(payload)[1]
 
 
-WorkerRequest = Annotated[CrystalWorkerRequest | DocumentWorkerRequest, Field(discriminator="kind")]
+class LegendWorkerRequest(_WorkerRequest):
+    kind: Literal["legend"]
+    documentSize: PositiveInt = Field(le=MAX_DOCUMENT_BYTES)
+    fonts: list[FontEntry] = Field(default_factory=list, max_length=MAX_FONTS)
+
+    @model_validator(mode="after")
+    def _check_manifest(self) -> Self:
+        if len({font.sha256 for font in self.fonts}) != len(self.fonts):
+            raise ValueError("Duplicate font in manifest.")
+        if sum(font.size for font in self.fonts) > MAX_TOTAL_FONT_BYTES:
+            raise ValueError("Total custom font size exceeds 32 MiB.")
+        if self.payload_size > MAX_DOCUMENT_PAYLOAD_BYTES:
+            raise ValueError("Legend payload exceeds 64 MiB.")
+        return self
+
+    @property
+    def payload_size(self) -> int:
+        return self.documentSize + sum(entry.size for entry in self.fonts)
+
+    def decode_raw(self, payload: bytes) -> tuple[bytes, LegendDocument]:
+        if len(payload) != self.payload_size:
+            raise ValueError("Payload length does not match the legend and font manifest.")
+        offset = self.documentSize
+        raw = payload[:offset]
+        document = LegendDocument.model_validate_json(raw)
+        assets = {}
+        for font in self.fonts:
+            assets[font.sha256] = payload[offset : offset + font.size]
+            offset += font.size
+        return raw, document.with_font_assets(assets)
+
+    def decode(self, payload: bytes) -> LegendDocument:
+        return self.decode_raw(payload)[1]
+
+
+WorkerRequest = Annotated[
+    CrystalWorkerRequest | DocumentWorkerRequest | LegendWorkerRequest,
+    Field(discriminator="kind"),
+]
 WORKER_REQUEST = TypeAdapter(WorkerRequest)

@@ -36,6 +36,11 @@ MaterialPreset = Literal["modern-matte", "classic-matte", "glossy", "metallic", 
 Shading = Literal["lit", "unlit"]
 VerticalAlign = Literal["baseline", "middle", "top", "bottom"]
 HorizontalAlign = Literal["left", "center", "right"]
+LegendSwatchKind = Literal["sphere", "face", "isosurface", "line", "arrow"]
+LegendLayout = Literal["horizontal", "vertical"]
+LegendPosition = Literal["bottom", "right", "top", "left"]
+LegendSwatchSizing = Literal["uniform", "relative"]
+MAX_LEGEND_ENTRIES = 128
 
 Vec3 = Annotated[list[float], Field(min_length=3, max_length=3)]
 Vec2 = Annotated[list[float], Field(min_length=2, max_length=2)]
@@ -318,6 +323,171 @@ class Export(_Model):
     meshQuality: Literal["low", "medium", "high", "xhigh"]
 
 
+class LegendExport(_Model):
+    format: Literal["png", "pdf"]
+    supersampling: Annotated[Literal[1, 2, 4], BeforeValidator(_integer)]
+
+
+class LegendEntrySpec(_Model):
+    label: str = Field(max_length=256)
+    kind: LegendSwatchKind
+    color: HexColor
+    secondaryColor: HexColor | None = None
+    opacity: Fraction = 1.0
+    material: MaterialPreset = "modern-matte"
+    shading: Shading = "lit"
+    scale: float = Field(default=1.0, ge=0.5, le=1.35)
+    edgeColor: HexColor | None = None
+    edgeOpacity: Fraction | None = None
+    edgeWidthPx: PositiveFloat | None = None
+    dash: Dash | None = None
+    lineWidth: float | None = Field(default=None, ge=0.25, le=4.0)
+
+    @field_validator(
+        "secondaryColor",
+        "edgeColor",
+        "edgeOpacity",
+        "edgeWidthPx",
+        "dash",
+        "lineWidth",
+        mode="before",
+    )
+    @classmethod
+    def _reject_null_optional(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit optional legend entry fields instead of passing null.")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        result = handler(self)
+        for key in (
+            "secondaryColor",
+            "edgeColor",
+            "edgeOpacity",
+            "edgeWidthPx",
+            "dash",
+            "lineWidth",
+        ):
+            if getattr(self, key) is None:
+                result.pop(key, None)
+        return result
+
+
+class DocumentLegend(_Model):
+    entries: list[LegendEntrySpec] = Field(min_length=1, max_length=MAX_LEGEND_ENTRIES)
+    layout: LegendLayout | None = None
+    position: LegendPosition | None = None
+    fontSizePx: float | None = Field(default=None, gt=0, le=512)
+    font: FontId | None = None
+    textColor: HexColor | None = None
+    swatchSizePx: float | None = Field(default=None, gt=0, le=1024)
+    paddingPx: float | None = Field(default=None, ge=0)
+    gapPx: float | None = Field(default=None, ge=0)
+    itemGapPx: float | None = Field(default=None, ge=0)
+    textGapPx: float | None = Field(default=None, ge=0)
+
+    @field_validator(
+        "layout",
+        "position",
+        "fontSizePx",
+        "font",
+        "textColor",
+        "swatchSizePx",
+        "paddingPx",
+        "gapPx",
+        "itemGapPx",
+        "textGapPx",
+        mode="before",
+    )
+    @classmethod
+    def _reject_null_optional(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit optional legend fields instead of passing null.")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        result = handler(self)
+        for key in (
+            "layout",
+            "position",
+            "fontSizePx",
+            "font",
+            "textColor",
+            "swatchSizePx",
+            "paddingPx",
+            "gapPx",
+            "itemGapPx",
+            "textGapPx",
+        ):
+            if getattr(self, key) is None:
+                result.pop(key, None)
+        return result
+
+
+class LegendDocument(_Model):
+    _font_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
+
+    version: Annotated[Literal[1], BeforeValidator(_integer)] = 1
+    entries: list[LegendEntrySpec] = Field(min_length=1, max_length=MAX_LEGEND_ENTRIES)
+    layout: LegendLayout = "horizontal"
+    background: Literal["transparent"] | HexColor = "transparent"
+    fontSizePx: float = Field(default=28, gt=0, le=512)
+    font: FontId | None = None
+    textColor: HexColor | None = None
+    swatchSizePx: float | None = Field(default=None, gt=0, le=1024)
+    paddingPx: float | None = Field(default=None, ge=0)
+    itemGapPx: float | None = Field(default=None, ge=0)
+    textGapPx: float | None = Field(default=None, ge=0)
+    export: LegendExport = Field(
+        default_factory=lambda: LegendExport(format="png", supersampling=2)
+    )
+
+    @field_validator(
+        "font", "textColor", "swatchSizePx", "paddingPx", "itemGapPx", "textGapPx", mode="before"
+    )
+    @classmethod
+    def _reject_null_optional(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit optional legend document fields instead of passing null.")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        result = handler(self)
+        for key in ("font", "textColor", "swatchSizePx", "paddingPx", "itemGapPx", "textGapPx"):
+            if getattr(self, key) is None:
+                result.pop(key, None)
+        return result
+
+    @property
+    def font_assets(self) -> Mapping[str, bytes]:
+        return MappingProxyType(self._font_assets)
+
+    def with_font_assets(self, assets: Mapping[str, bytes]) -> Self:
+        document = self.model_copy()
+        document._font_assets = dict(assets)
+        document.validate_font_assets()
+        return document
+
+    def _font_ids(self) -> set[str]:
+        return {self.font} if self.font is not None else set()
+
+    def validate_font_assets(self) -> None:
+        required = self._font_ids()
+        if missing := required - self._font_assets.keys():
+            raise ValueError(
+                f"Missing font asset {min(missing)}. Attach bytes with with_font_assets()."
+            )
+        if self._font_assets.keys() - required:
+            raise ValueError("Unreferenced font asset.")
+        for digest, data in self._font_assets.items():
+            if font_digest(data) != digest:
+                raise ValueError(f"Font SHA-256 mismatch for {digest}.")
+        check_font_budget(self._font_assets)
+
+
 class RenderDocument(_Model):
     _buffer_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
     _font_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
@@ -335,13 +505,23 @@ class RenderDocument(_Model):
     meshes: list[Mesh]
     lines: list[Line] = Field(max_length=250_000)
     labels: list[Label] = Field(max_length=10_000)
+    legend: DocumentLegend | None = None
     export: Export
     meshBuffers: list[MeshBuffer] = Field(default_factory=list, max_length=MAX_BUFFERS)
     slices: list[SlicePlane] = Field(default_factory=list, max_length=MAX_BUFFERS)
 
+    @field_validator("legend", mode="before")
+    @classmethod
+    def _reject_null_legend(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit legend instead of passing null.")
+        return value
+
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         result = handler(self)
+        if self.legend is None:
+            result.pop("legend", None)
         if not self.meshBuffers:
             result.pop("meshBuffers", None)
         if not self.slices:
@@ -375,7 +555,10 @@ class RenderDocument(_Model):
         return document
 
     def _font_ids(self) -> set[str]:
-        return {label.font for label in self.labels if label.font is not None}
+        ids = {label.font for label in self.labels if label.font is not None}
+        if self.legend is not None and self.legend.font is not None:
+            ids.add(self.legend.font)
+        return ids
 
     def validate_font_assets(self) -> None:
         required = self._font_ids()

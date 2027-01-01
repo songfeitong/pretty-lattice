@@ -1,7 +1,6 @@
 import type { Font } from "@pdf-lib/fontkit";
 
 import { geistRegularBytes } from "../export/pdfTextExport";
-import type { DocumentLabel } from "./schema";
 
 export type FontLoader = (sha256: string) => Promise<Uint8Array>;
 // pdf-lib emits unkerned glyph advances. Match those advances in Canvas.
@@ -70,7 +69,7 @@ export function clearDocumentFontCache() {
 // The worker handles one job at a time. Keep all of its faces registered
 // until drawing finishes, even when a single document exceeds the LRU budget.
 export async function withDocumentFonts<T>(
-  labels: readonly DocumentLabel[],
+  labels: readonly { font?: string }[],
   loadFont: FontLoader | undefined,
   draw: (fonts: DocumentFonts) => T | Promise<T>,
 ) {

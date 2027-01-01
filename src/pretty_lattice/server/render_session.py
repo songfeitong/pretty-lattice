@@ -16,7 +16,7 @@ from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResul
 from pretty_lattice.structures.contract import MAX_STRUCTURE_UPLOAD_BYTES
 
 if TYPE_CHECKING:
-    from pretty_lattice.render_document import RenderDocument
+    from pretty_lattice.render_document import LegendDocument, RenderDocument
     from pretty_lattice.render_engine import _Browser
 
 
@@ -153,6 +153,23 @@ class RenderSession:
         with self._serial:
             self._check_open()
             job = RenderJob.document(
+                document, file_name=filename, cancelled=cancelled, raw_document=raw_document
+            )
+            result, selected = self.render_job(job)
+            return RenderedFigure(result, selected, job.output_format, [])
+
+    def render_legend(
+        self,
+        document: LegendDocument | bytes,
+        *,
+        filename: str = "legend.json",
+        cancelled: threading.Event | None = None,
+        raw_document: bytes | None = None,
+    ) -> RenderedFigure:
+        """Render a standalone LegendDocument in the active browser session."""
+        with self._serial:
+            self._check_open()
+            job = RenderJob.legend(
                 document, file_name=filename, cancelled=cancelled, raw_document=raw_document
             )
             result, selected = self.render_job(job)

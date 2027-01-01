@@ -19,6 +19,8 @@ import {
 import { resolveDocumentBuffers, type BufferLoader } from "../renderDocument/documentBuffers";
 import type { FontLoader } from "../renderDocument/documentFonts";
 import { encodeDocumentCanvas } from "../renderDocument/labelRenderer";
+import { encodeDocumentWithLegend, encodeLegendDocument } from "../renderDocument/legendRenderer";
+import { validateLegendDocument } from "../renderDocument/legendSchema";
 import { prepareRenderDocument, type ProjectionMetadata } from "../renderDocument/projection";
 import { renderDocumentCanvas } from "../renderDocument/RenderDocumentScene";
 import { validateRenderDocument } from "../renderDocument/schema";
@@ -34,7 +36,8 @@ export const SESSION_TOKEN_HEADER = "x-pretty-lattice-session-token";
 
 export type RenderJobPayload =
   | CrystalRenderJobPayload
-  | { kind: "document"; fileName: string; document: unknown };
+  | { kind: "document"; fileName: string; document: unknown }
+  | { kind: "legend"; fileName: string; document: unknown };
 
 export interface CrystalRenderJobPayload {
   kind?: "crystal";
@@ -48,7 +51,7 @@ export interface CrystalRenderJobPayload {
 }
 
 export interface RenderJobResultMeta {
-  kind?: "crystal" | "document";
+  kind?: "crystal" | "document" | "legend";
   projection?: ProjectionMetadata;
   fileName: string;
   mimeType: string;
@@ -163,6 +166,28 @@ export async function executeRenderJob(
     }
     deps.onStageChange?.("render");
     const canvas = await renderDocumentCanvas(prepared, warnings);
+    if (doc.legend) {
+      const composed = await encodeDocumentWithLegend(
+        prepared,
+        canvas,
+        doc.legend,
+        warnings,
+        deps.loadFont,
+      );
+      return {
+        blob: composed.blob,
+        meta: {
+          kind: "document",
+          fileName: `${exportFileStem(job.fileName)}.${doc.export.format}`,
+          mimeType: composed.blob.type,
+          width: composed.width,
+          height: composed.height,
+          projection: composed.projection,
+          warnings,
+          webglRenderer: getWebGLRenderer(),
+        },
+      };
+    }
     const blob = await encodeDocumentCanvas(prepared, canvas, warnings, deps.loadFont);
     return {
       blob,
@@ -175,6 +200,25 @@ export async function executeRenderJob(
         projection: prepared.projection,
         warnings,
         webglRenderer: getWebGLRenderer(),
+      },
+    };
+  }
+  if (job.kind === "legend") {
+    const doc = validateLegendDocument(job.document);
+    const warnings: FigureSpecWarning[] = [];
+    deps.onStageChange?.("prepare");
+    deps.onStageChange?.("render");
+    const encoded = await encodeLegendDocument(doc, warnings, deps.loadFont);
+    return {
+      blob: encoded.blob,
+      meta: {
+        kind: "legend",
+        fileName: `${exportFileStem(job.fileName)}.${doc.export.format}`,
+        mimeType: encoded.blob.type,
+        width: encoded.width,
+        height: encoded.height,
+        warnings,
+        webglRenderer: null,
       },
     };
   }

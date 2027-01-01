@@ -186,7 +186,7 @@ def test_eager_buffer_size_and_conflict_validation(scene):
 
 
 def test_manifest_limits_and_exact_raw_bytes(scene):
-    assert PROTOCOL_VERSION == 5 and MAX_DOCUMENT_PAYLOAD_BYTES == 64 * 1024**2
+    assert PROTOCOL_VERSION == 6 and MAX_DOCUMENT_PAYLOAD_BYTES == 64 * 1024**2
     doc = scene.compile()
     raw = doc.model_dump_json(indent=2).encode() + b"\n"
     entries = [dict(sha256=k, size=len(v)) for k, v in doc.buffer_assets.items()]
