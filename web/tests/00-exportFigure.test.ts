@@ -151,19 +151,25 @@ describe("exportFigure", () => {
       style,
     });
 
-    const drawnSwatchColors: string[] = [];
+    const gradientStops: string[] = [];
     let currentFillStyle: unknown = "";
     const stubContext = {
       arc: () => {},
       beginPath: () => {},
       clearRect: () => {},
-      createLinearGradient: () => ({ addColorStop: () => {} }),
+      closePath: () => {},
+      createLinearGradient: () => ({
+        addColorStop: (_offset: number, color: string) => {
+          gradientStops.push(color);
+        },
+      }),
+      createRadialGradient: () => ({
+        addColorStop: (_offset: number, color: string) => {
+          gradientStops.push(color);
+        },
+      }),
       drawImage: () => {},
-      fill: () => {
-        if (typeof currentFillStyle === "string" && currentFillStyle.startsWith("#")) {
-          drawnSwatchColors.push(currentFillStyle);
-        }
-      },
+      fill: () => {},
       fillRect: () => {},
       get fillStyle() {
         return currentFillStyle;
@@ -175,11 +181,16 @@ describe("exportFigure", () => {
       font: "",
       imageSmoothingEnabled: true,
       imageSmoothingQuality: "high",
+      lineCap: "butt",
       lineWidth: 1,
+      lineTo: () => {},
       measureText: (text: string) => ({ width: text.length * 12 }),
+      moveTo: () => {},
+      quadraticCurveTo: () => {},
       restore: () => {},
       save: () => {},
       scale: () => {},
+      setLineDash: () => {},
       stroke: () => {},
       strokeStyle: "",
       textBaseline: "middle",
@@ -224,7 +235,12 @@ describe("exportFigure", () => {
       expect(files.map((file: FigureExportFile) => file.fileName)).toEqual([
         "LiCl-legend.png",
       ]);
-      expect(drawnSwatchColors).toEqual([structureLi!.color]);
+      const [r, g, b] = [
+        Number.parseInt(structureLi!.color.slice(1, 3), 16),
+        Number.parseInt(structureLi!.color.slice(3, 5), 16),
+        Number.parseInt(structureLi!.color.slice(5, 7), 16),
+      ];
+      expect(gradientStops).toContain(`rgba(${r}, ${g}, ${b}, 1.0000)`);
     } finally {
       getContextSpy.mockRestore();
       toBlobSpy.mockRestore();

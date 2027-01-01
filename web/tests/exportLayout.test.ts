@@ -161,7 +161,9 @@ describe("combined export layout", () => {
       arc: () => {},
       beginPath: () => {},
       clearRect: () => {},
+      closePath: () => {},
       createLinearGradient: () => ({ addColorStop: () => {} }),
+      createRadialGradient: () => ({ addColorStop: () => {} }),
       drawImage: (source: unknown) => {
         drawnSources.push(source);
       },
@@ -174,11 +176,16 @@ describe("combined export layout", () => {
       font: "",
       imageSmoothingEnabled: true,
       imageSmoothingQuality: "high",
+      lineCap: "butt",
       lineWidth: 1,
+      lineTo: () => {},
       measureText: (text: string) => ({ width: text.length * 12 }),
+      moveTo: () => {},
+      quadraticCurveTo: () => {},
       restore: () => {},
       save: () => {},
       scale: () => {},
+      setLineDash: () => {},
       stroke: () => {},
       strokeStyle: "",
       textBaseline: "middle",
@@ -356,20 +363,27 @@ describe("combined export layout", () => {
     ]);
 
     // Verify combined export raster draws the matching swatch color onto the legend canvas.
-    const drawnSwatchColors: string[] = [];
+    const gradientStops: string[] = [];
     const fillStyles: unknown[] = [];
     let currentFillStyle: unknown = "";
     const stubContext = {
       arc: () => {},
       beginPath: () => {},
       clearRect: () => {},
-      createLinearGradient: () => ({ addColorStop: () => {} }),
+      closePath: () => {},
+      createLinearGradient: () => ({
+        addColorStop: (_offset: number, color: string) => {
+          gradientStops.push(color);
+        },
+      }),
+      createRadialGradient: () => ({
+        addColorStop: (_offset: number, color: string) => {
+          gradientStops.push(color);
+        },
+      }),
       drawImage: () => {},
       fill: () => {
         fillStyles.push(currentFillStyle);
-        if (typeof currentFillStyle === "string" && currentFillStyle.startsWith("#")) {
-          drawnSwatchColors.push(currentFillStyle);
-        }
       },
       fillRect: () => {},
       get fillStyle() {
@@ -382,11 +396,16 @@ describe("combined export layout", () => {
       font: "",
       imageSmoothingEnabled: true,
       imageSmoothingQuality: "high",
+      lineCap: "butt",
       lineWidth: 1,
+      lineTo: () => {},
       measureText: (text: string) => ({ width: text.length * 12 }),
+      moveTo: () => {},
+      quadraticCurveTo: () => {},
       restore: () => {},
       save: () => {},
       scale: () => {},
+      setLineDash: () => {},
       stroke: () => {},
       strokeStyle: "",
       textBaseline: "middle",
@@ -448,7 +467,12 @@ describe("combined export layout", () => {
       });
 
       expect(capturedColorSourceAtoms).toBe(fullScene.atoms);
-      expect(drawnSwatchColors).toEqual([renderedLiAtom!.color]);
+      const [r, g, b] = [
+        Number.parseInt(renderedLiAtom!.color.slice(1, 3), 16),
+        Number.parseInt(renderedLiAtom!.color.slice(3, 5), 16),
+        Number.parseInt(renderedLiAtom!.color.slice(5, 7), 16),
+      ];
+      expect(gradientStops).toContain(`rgba(${r}, ${g}, ${b}, 1.0000)`);
     } finally {
       getContextSpy.mockRestore();
       toBlobSpy.mockRestore();

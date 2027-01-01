@@ -38,6 +38,7 @@ import {
   EXPORT_DIMENSION_MIN,
   EXPORT_FORMAT_OPTIONS,
   EXPORT_LEGEND_LAYOUT_OPTIONS,
+  EXPORT_LEGEND_SWATCH_SIZING_OPTIONS,
   EXPORT_MESH_QUALITY_OPTIONS,
   EXPORT_RENDER_DIMENSION_MAX,
   EXPORT_RENDER_PIXEL_MAX,
@@ -46,6 +47,7 @@ import {
   type ExportComponentSelection,
   type ExportFormat,
   type ExportLegendLayout,
+  type ExportLegendSwatchSizing,
   type ExportMeshQuality,
   type ExportSettingsState,
   type ExportSupersampling,
@@ -179,6 +181,7 @@ export interface FigureSpecScene {
 export interface FigureSpecLegend {
   visible?: boolean;
   layout?: ExportLegendLayout;
+  swatchSizing?: ExportLegendSwatchSizing;
 }
 
 export interface FigureSpecAxes {
@@ -349,7 +352,7 @@ const SCENE_FOG_KEYS = new Set([
   "amount",
   "affectUnitCell",
 ]);
-const LEGEND_KEYS = new Set(["visible", "layout"]);
+const LEGEND_KEYS = new Set(["visible", "layout", "swatchSizing"]);
 const AXES_KEYS = new Set(["visible", "labels"]);
 const EXPORT_KEYS = new Set([
   "widthPx",
@@ -650,6 +653,9 @@ export function serializeFigureDocumentToSpec(
     },
     legend: {
       layout: figure.export.legendLayout,
+      ...(figure.export.legendSwatchSizing === "relative"
+        ? { swatchSizing: "relative" as const }
+        : {}),
       visible: figure.export.components.legend,
     },
     axes: {
@@ -1370,6 +1376,23 @@ function validateLegend(raw: unknown, path: string): FigureSpecLegend {
     }
     result.layout = obj.layout as ExportLegendLayout;
   }
+  if (obj.swatchSizing !== undefined) {
+    const sizingPath = joinJsonPointer(path, "swatchSizing");
+    assertNotNull(obj.swatchSizing, sizingPath);
+    if (
+      typeof obj.swatchSizing !== "string" ||
+      !EXPORT_LEGEND_SWATCH_SIZING_OPTIONS.includes(
+        obj.swatchSizing as ExportLegendSwatchSizing,
+      )
+    ) {
+      throw new FigureSpecResolutionError(
+        `Invalid legend.swatchSizing "${String(obj.swatchSizing)}".`,
+        "invalid-export-legend-swatch-sizing",
+        sizingPath,
+      );
+    }
+    result.swatchSizing = obj.swatchSizing as ExportLegendSwatchSizing;
+  }
   return result;
 }
 
@@ -1958,6 +1981,10 @@ function resolveAppearanceDisplayAndExport(
     format,
     height: input?.export?.heightPx ?? baseFigure.export.height,
     legendLayout: input?.legend?.layout ?? baseFigure.export.legendLayout,
+    legendSwatchSizing:
+      input?.legend?.swatchSizing ??
+      baseFigure.export.legendSwatchSizing ??
+      "uniform",
     meshQuality: input?.export?.meshQuality ?? baseFigure.export.meshQuality,
     supersampling:
       input?.export?.supersampling ?? baseFigure.export.supersampling,

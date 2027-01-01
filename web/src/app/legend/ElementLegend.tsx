@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 
 import type { PreviewSafeArea } from "../../model/layout";
+import type { MaterialPresetId } from "../../model/materialPresets";
 import { lambertLegendSwatchBackground } from "../../scene/renderAppearance";
 import { HexColorPicker, normalizeHexColor } from "../controls/HexColorPicker";
 import { legendElementColorPickerId } from "../colorPickerRegistry";
@@ -12,11 +13,13 @@ import { GLASS_SURFACE_CLASS } from "../surface";
 
 export function ElementLegend({
   entries,
+  materialPreset = "modern-matte",
   offsetX = 0,
   onElementColorChange,
   safeArea,
 }: {
   entries: ElementLegendEntry[];
+  materialPreset?: MaterialPresetId;
   offsetX?: number;
   onElementColorChange?: (element: string, color: string) => void;
   safeArea: PreviewSafeArea;
@@ -37,6 +40,7 @@ export function ElementLegend({
             <ElementLegendColorControl
               color={entry.color}
               element={entry.element}
+              materialPreset={materialPreset}
               onElementColorChange={onElementColorChange}
             />
             <span className="font-sans text-[0.95rem] font-normal leading-none text-foreground">
@@ -52,10 +56,12 @@ export function ElementLegend({
 function ElementLegendColorControl({
   color,
   element,
+  materialPreset,
   onElementColorChange,
 }: {
   color: string;
   element: string;
+  materialPreset: MaterialPresetId;
   onElementColorChange?: (element: string, color: string) => void;
 }) {
   const { t } = useTranslation();
@@ -63,7 +69,7 @@ function ElementLegendColorControl({
 
   if (!onElementColorChange) {
     return (
-      <ElementLegendSwatch color={color} />
+      <ElementLegendSwatch color={color} materialPreset={materialPreset} />
     );
   }
 
@@ -77,7 +83,7 @@ function ElementLegendColorControl({
       triggerClassName="pointer-events-auto rounded-full transition-transform duration-150 ease-out hover:scale-[1.08] motion-reduced:transition-none motion-reduced:hover:scale-100"
       value={hexColor}
       swatchClassName="rounded-full"
-      swatchStyle={legendSphereStyle(color)}
+      swatchStyle={legendSphereStyle(color, materialPreset)}
       onValueChange={(nextColor) => {
         if (nextColor !== hexColor) {
           onElementColorChange(element, nextColor);
@@ -87,13 +93,19 @@ function ElementLegendColorControl({
   );
 }
 
-function ElementLegendSwatch({ color }: { color: string }) {
+function ElementLegendSwatch({
+  color,
+  materialPreset,
+}: {
+  color: string;
+  materialPreset: MaterialPresetId;
+}) {
   return (
     <span
       aria-hidden="true"
       data-slot="element-legend-swatch"
       className="size-[18px] shrink-0 rounded-full border border-foreground/10 shadow-sm"
-      style={legendSphereStyle(color)}
+      style={legendSphereStyle(color, materialPreset)}
     />
   );
 }
@@ -105,8 +117,11 @@ function legendContainerStyle(safeArea: PreviewSafeArea, offsetX: number): CSSPr
   };
 }
 
-function legendSphereStyle(color: string): CSSProperties {
+function legendSphereStyle(
+  color: string,
+  materialPreset: MaterialPresetId,
+): CSSProperties {
   return {
-    background: lambertLegendSwatchBackground(color),
+    background: lambertLegendSwatchBackground(color, materialPreset),
   };
 }

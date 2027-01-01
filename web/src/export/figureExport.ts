@@ -11,7 +11,7 @@ import {
 import { exportFileStem } from "./fileNames";
 import {
   createLegendExportFile,
-  deriveExportLegendEntries,
+  deriveExportLegendItems,
   legendExportStyle,
 } from "./legendExport";
 import { exportAccessoryReferenceSize } from "./rasterCanvas";
@@ -95,7 +95,11 @@ export async function createFigureExportFiles(
   if (settings.components.legend) {
     files.push(
       await createLegendExportFile({
-        entries: deriveExportLegendEntries(visibleScene, style, scene.atoms),
+        entries: deriveExportLegendItems(visibleScene, style, {
+          atomOpacity: options.componentOpacity.atoms,
+          colorSourceAtoms: scene.atoms,
+          swatchSizing: settings.legendSwatchSizing,
+        }),
         fileName: `${stem}-legend.${settings.format}`,
         format: settings.format,
         background: settings.background,

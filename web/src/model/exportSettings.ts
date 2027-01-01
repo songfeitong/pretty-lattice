@@ -2,6 +2,7 @@ export type ExportFormat = "png" | "jpg" | "pdf";
 export type ExportBackground = "transparent" | "white" | "black";
 export type ExportComponentId = "legend" | "crystalAxes" | "structure";
 export type ExportLegendLayout = "horizontal" | "vertical";
+export type ExportLegendSwatchSizing = "uniform" | "relative";
 export type MeshQuality = "low" | "medium" | "high" | "xhigh";
 export type ExportMeshQuality = MeshQuality;
 export type ExportSupersampling = 1 | 2 | 4;
@@ -36,6 +37,7 @@ export interface ExportSettingsState {
   format: ExportFormat;
   height: number;
   legendLayout: ExportLegendLayout;
+  legendSwatchSizing?: ExportLegendSwatchSizing;
   meshQuality: ExportMeshQuality;
   supersampling: ExportSupersampling;
   width: number;
@@ -86,6 +88,10 @@ export const EXPORT_LEGEND_LAYOUT_OPTIONS: readonly ExportLegendLayout[] = [
   "horizontal",
   "vertical",
 ];
+export const EXPORT_LEGEND_SWATCH_SIZING_OPTIONS: readonly ExportLegendSwatchSizing[] = [
+  "uniform",
+  "relative",
+];
 export const MESH_QUALITY_OPTIONS: readonly MeshQuality[] = [
   "low",
   "medium",
@@ -106,6 +112,7 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettingsState = {
   format: "png",
   height: 2000,
   legendLayout: "horizontal",
+  legendSwatchSizing: "uniform",
   meshQuality: "high",
   supersampling: 2,
   width: 2000,

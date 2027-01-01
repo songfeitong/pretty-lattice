@@ -151,6 +151,7 @@ describe("settings", () => {
       format: "png",
       height: 2000,
       legendLayout: "horizontal",
+      legendSwatchSizing: "uniform",
       meshQuality: "high",
       supersampling: 2,
       width: 2000,

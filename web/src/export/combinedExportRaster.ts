@@ -24,7 +24,7 @@ import {
   rasterFormatForExportFormat,
 } from "./rasterCanvas";
 import {
-  deriveExportLegendEntries,
+  deriveExportLegendItems,
   legendExportStyle,
   renderLegendCanvas,
 } from "./legendExport";
@@ -131,7 +131,11 @@ export async function renderCombinedExportRaster({
   if (settings.components.legend) {
     const renderedLegend = await renderLegendCanvas({
       background: "transparent",
-      entries: deriveExportLegendEntries(visibleScene, style, scene.atoms),
+      entries: deriveExportLegendItems(visibleScene, style, {
+        atomOpacity: componentOpacity.atoms,
+        colorSourceAtoms: scene.atoms,
+        swatchSizing: settings.legendSwatchSizing,
+      }),
       includeText: settings.format !== "pdf",
       layout: settings.legendLayout,
       style: legendExportStyle(accessoryReferenceSize),

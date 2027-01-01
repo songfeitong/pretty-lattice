@@ -3,12 +3,21 @@ import {
   baseColorSchemeForStyle,
   deriveElementLegendEntries,
   elementColorOverridesForStyle,
+  resolveAtomAppearance,
   type ElementLegendEntry,
   type ExportBackground,
   type ExportFormat,
+  type ExportLegendSwatchSizing,
   type StyleState,
 } from "../model";
 import type { RasterExportTextItem } from "../scene/exportRenderer";
+import {
+  computeRelativeSwatchScales,
+  drawLegendSwatch,
+  swatchSlotWidth,
+  type LegendSwatchSpec,
+} from "./legendSwatch";
+import { encodeRasterTextPdf } from "./pdfTextExport";
 import {
   assertExportCanvasSize,
   canvasToPngBlob,
@@ -20,12 +29,10 @@ import {
   fillCanvasBackground,
   rasterFormatForExportFormat,
 } from "./rasterCanvas";
-import { encodeRasterTextPdf } from "./pdfTextExport";
 import type { FigureExportFile } from "./types";
 
 const LEGEND_FONT_FAMILY = "Geist, Helvetica Neue, Arial, sans-serif";
 const LEGEND_EXPORT_FONT_RATIO = 0.045;
-const LEGEND_SWATCH_STROKE_RATIO = 0.1;
 
 export interface LegendExportStyle {
   fontSize: number;
@@ -36,6 +43,13 @@ export interface LegendExportStyle {
   swatchSize: number;
   textGap: number;
 }
+
+export interface LegendExportItem {
+  label: string;
+  swatch: LegendSwatchSpec;
+}
+
+export type LegendRenderEntry = ElementLegendEntry | LegendExportItem;
 
 export function deriveExportLegendEntries(
   visibleScene: SceneSpec | null,
@@ -58,6 +72,65 @@ export function deriveExportLegendEntries(
   );
 }
 
+export function deriveExportLegendItems(
+  visibleScene: SceneSpec | null,
+  style: StyleState,
+  options: {
+    atomOpacity?: number;
+    colorSourceAtoms?: readonly AtomSpec[];
+    swatchSizing?: ExportLegendSwatchSizing;
+  } = {},
+): LegendExportItem[] {
+  if (!visibleScene) {
+    return [];
+  }
+
+  const colorScheme = baseColorSchemeForStyle(style);
+  const elementColorOverrides = elementColorOverridesForStyle(
+    options.colorSourceAtoms ?? visibleScene.atoms,
+    style,
+  );
+  const atomOpacity = options.atomOpacity ?? 100;
+  const resolved: { color: string; element: string; opacity: number; radius: number }[] = [];
+  const seenElements = new Set<string>();
+
+  for (const atom of visibleScene.atoms) {
+    if (atom.isPeriodicImage || seenElements.has(atom.element)) {
+      continue;
+    }
+    seenElements.add(atom.element);
+    const appearance = resolveAtomAppearance({
+      atom,
+      colorOverrides: elementColorOverrides,
+      colorScheme,
+      style: { ...style, atomOpacity },
+    });
+    resolved.push({
+      color: appearance.color,
+      element: atom.element,
+      opacity: appearance.opacity / 100,
+      radius: appearance.radius,
+    });
+  }
+
+  const scales =
+    options.swatchSizing === "relative"
+      ? computeRelativeSwatchScales(resolved.map((item) => item.radius))
+      : resolved.map(() => 1);
+
+  return resolved.map((item, index) => ({
+    label: item.element,
+    swatch: {
+      color: item.color,
+      kind: "sphere",
+      material: style.materialPreset,
+      opacity: item.opacity,
+      scale: scales[index] ?? 1,
+      shading: "lit",
+    },
+  }));
+}
+
 export async function createLegendExportFile({
   background,
   entries,
@@ -69,7 +142,7 @@ export async function createLegendExportFile({
   supersampling,
 }: {
   background: ExportBackground;
-  entries: ElementLegendEntry[];
+  entries: readonly LegendRenderEntry[];
   fileName: string;
   format: ExportFormat;
   layout: "horizontal" | "vertical";
@@ -127,7 +200,7 @@ export async function renderLegendCanvas({
   textBackground = background,
 }: {
   background: ExportBackground;
-  entries: ElementLegendEntry[];
+  entries: readonly LegendRenderEntry[];
   includeText: boolean;
   layout: "horizontal" | "vertical";
   style: LegendExportStyle;
@@ -136,7 +209,8 @@ export async function renderLegendCanvas({
 }): Promise<{ canvas: HTMLCanvasElement; textItems: RasterExportTextItem[] }> {
   await ensureExportFontsLoaded();
 
-  const metrics = measureLegend(entries, layout, style);
+  const normalized = entries.map(normalizeLegendEntry);
+  const metrics = measureLegend(normalized, layout, style);
   const outputWidth = Math.max(1, metrics.width);
   const outputHeight = Math.max(1, metrics.height);
   const renderWidth = outputWidth * supersampling;
@@ -156,15 +230,25 @@ export async function renderLegendCanvas({
   context.textBaseline = "middle";
   context.fillStyle = exportTextColor(textBackground);
 
+  const swatchBackground = exportBackgroundColor(textBackground);
   const textItems: RasterExportTextItem[] = [];
   for (const item of metrics.items) {
-    drawLegendSwatch(context, item.entry.color, item.x, item.y, style.swatchSize);
-    const textX = item.x + style.swatchSize + style.textGap;
-    const textY = item.y + style.swatchSize / 2;
+    drawLegendSwatch(
+      context,
+      item.entry.swatch,
+      item.x,
+      item.y,
+      item.slotWidth,
+      metrics.itemHeight,
+      style.swatchSize,
+      swatchBackground,
+    );
+    const textX = item.x + item.slotWidth + style.textGap;
+    const textY = item.y + metrics.itemHeight / 2;
     textItems.push({
       fontStyle: "normal",
       fontWeight: 400,
-      label: item.entry.element,
+      label: item.entry.label,
       size: style.fontSize,
       x: textX,
       y: textY,
@@ -172,7 +256,7 @@ export async function renderLegendCanvas({
 
     if (includeText) {
       context.fillStyle = exportTextColor(textBackground);
-      context.fillText(item.entry.element, textX, textY);
+      context.fillText(item.entry.label, textX, textY);
     }
   }
 
@@ -191,16 +275,29 @@ export function legendExportStyle(referenceSize: number): LegendExportStyle {
   return {
     fontSize,
     horizontalGap: Math.round(fontSize * 1.05),
-    paddingX: Math.round(fontSize * 0.15),
-    paddingY: Math.round(fontSize * 0.15),
+    paddingX: Math.round(fontSize * 0.2),
+    paddingY: Math.round(fontSize * 0.2),
     rowGap: Math.round(fontSize * 0.85),
     swatchSize: Math.round(fontSize * 0.95),
     textGap: Math.round(fontSize * 0.45),
   };
 }
 
+function normalizeLegendEntry(entry: LegendRenderEntry): LegendExportItem {
+  if ("swatch" in entry) {
+    return entry;
+  }
+  return {
+    label: entry.element,
+    swatch: {
+      color: entry.color,
+      kind: "sphere",
+    },
+  };
+}
+
 function measureLegend(
-  entries: ElementLegendEntry[],
+  entries: LegendExportItem[],
   layout: "horizontal" | "vertical",
   style: LegendExportStyle,
 ) {
@@ -211,24 +308,36 @@ function measureLegend(
   }
 
   context.font = legendFont(style);
-  const itemSizes = entries.map((entry) => ({
-    entry,
-    width:
-      style.swatchSize +
-      style.textGap +
-      Math.ceil(context.measureText(entry.element).width),
-  }));
-  const itemHeight = Math.max(style.swatchSize, style.fontSize);
+  const maxScale = Math.max(
+    1,
+    ...entries.map((entry) => entry.swatch.scale ?? 1),
+  );
+  const maxSlotWidth = Math.max(
+    Math.ceil(style.swatchSize * maxScale),
+    ...entries.map((entry) => swatchSlotWidth(entry.swatch, style.swatchSize)),
+  );
+  const itemHeight = Math.max(
+    Math.ceil(style.swatchSize * maxScale),
+    style.fontSize,
+  );
 
   if (layout === "vertical") {
-    const maxItemWidth = Math.max(1, ...itemSizes.map((item) => item.width));
+    const itemWidths = entries.map(
+      (entry) =>
+        maxSlotWidth +
+        style.textGap +
+        Math.ceil(context.measureText(entry.label).width),
+    );
+    const maxItemWidth = Math.max(1, ...itemWidths);
     return {
       height:
         style.paddingY * 2 +
-        itemSizes.length * itemHeight +
-        Math.max(0, itemSizes.length - 1) * style.rowGap,
-      items: itemSizes.map(({ entry }, index) => ({
+        entries.length * itemHeight +
+        Math.max(0, entries.length - 1) * style.rowGap,
+      itemHeight,
+      items: entries.map((entry, index) => ({
         entry,
+        slotWidth: maxSlotWidth,
         x: style.paddingX,
         y: style.paddingY + index * (itemHeight + style.rowGap),
       })),
@@ -237,9 +346,18 @@ function measureLegend(
   }
 
   let x = style.paddingX;
-  const items = itemSizes.map(({ entry, width }) => {
+  const items = entries.map((entry) => {
+    const slotWidth = Math.max(
+      Math.ceil(style.swatchSize * (entry.swatch.scale ?? 1)),
+      swatchSlotWidth(entry.swatch, style.swatchSize),
+    );
+    const width =
+      slotWidth +
+      style.textGap +
+      Math.ceil(context.measureText(entry.label).width);
     const item = {
       entry,
+      slotWidth,
       x,
       y: style.paddingY,
     };
@@ -248,6 +366,7 @@ function measureLegend(
   });
   return {
     height: style.paddingY * 2 + itemHeight,
+    itemHeight,
     items,
     width: Math.max(1, x - style.horizontalGap + style.paddingX),
   };
@@ -255,37 +374,4 @@ function measureLegend(
 
 function legendFont(style: LegendExportStyle) {
   return `400 ${style.fontSize}px ${LEGEND_FONT_FAMILY}`;
-}
-
-function drawLegendSwatch(
-  context: CanvasRenderingContext2D,
-  color: string,
-  x: number,
-  y: number,
-  size: number,
-) {
-  const radius = size / 2;
-  const centerX = x + radius;
-  const centerY = y + radius;
-  const highlight = context.createLinearGradient(
-    x + size,
-    y,
-    x,
-    y + size,
-  );
-  highlight.addColorStop(0, "rgba(255, 255, 255, 0.38)");
-  highlight.addColorStop(0.14, "rgba(255, 255, 255, 0.38)");
-  highlight.addColorStop(0.42, "rgba(255, 255, 255, 0)");
-
-  context.save();
-  context.beginPath();
-  context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-  context.fillStyle = color;
-  context.fill();
-  context.fillStyle = highlight;
-  context.fill();
-  context.strokeStyle = "rgba(0, 0, 0, 0.1)";
-  context.lineWidth = size * LEGEND_SWATCH_STROKE_RATIO;
-  context.stroke();
-  context.restore();
 }

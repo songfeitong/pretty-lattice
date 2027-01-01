@@ -1056,7 +1056,7 @@ describe("App", () => {
     );
     expect(sodiumColorToken?.classList.contains("size-4")).toBe(true);
     expect(sodiumColorToken?.classList.contains("rounded-full")).toBe(true);
-    expect(sodiumColorToken?.getAttribute("style")).toContain("linear-gradient");
+    expect(sodiumColorToken?.getAttribute("style")).toContain("radial-gradient");
     expect(
       sodiumColorToken?.parentElement?.classList.contains("hover:scale-[1.08]"),
     ).toBe(true);
@@ -1164,7 +1164,7 @@ describe("App", () => {
       expect(token.classList.contains("size-3.5")).toBe(true);
       expect(token.classList.contains("rounded-full")).toBe(true);
       expect(token.className).not.toContain("transition");
-      expect(token.getAttribute("style")).toContain("linear-gradient");
+      expect(token.getAttribute("style")).toContain("radial-gradient");
     }
     expect(bondFamilyCard?.textContent).not.toContain(" 1 ");
 

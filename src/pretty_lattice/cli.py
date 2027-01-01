@@ -411,6 +411,12 @@ def render(
     mesh_quality: Annotated[str | None, typer.Option(help="low, medium, high or xhigh.")] = None,
     combined: Annotated[bool | None, typer.Option("--combined/--no-combined")] = None,
     legend: Annotated[bool | None, typer.Option("--legend/--no-legend")] = None,
+    legend_layout: Annotated[
+        str | None, typer.Option("--legend-layout", help="horizontal or vertical.")
+    ] = None,
+    legend_sizing: Annotated[
+        str | None, typer.Option("--legend-sizing", help="uniform or relative.")
+    ] = None,
     axes: Annotated[bool | None, typer.Option("--axes/--no-axes")] = None,
     polyhedra: Annotated[bool | None, typer.Option("--polyhedra/--no-polyhedra")] = None,
     bonds: Annotated[bool | None, typer.Option("--bonds/--no-bonds")] = None,
@@ -472,7 +478,9 @@ def render(
                     polyhedra=_explicit(visible=polyhedra),
                     unitCell=_explicit(visible=unit_cell),
                     scene=_explicit(material=material, fog=_explicit(enabled=fog)),
-                    legend=_explicit(visible=legend),
+                    legend=_explicit(
+                        visible=legend, layout=legend_layout, swatchSizing=legend_sizing
+                    ),
                     axes=_explicit(visible=axes),
                     export=_explicit(
                         widthPx=width,

@@ -525,6 +525,7 @@ function AppContent() {
       {legendEntries.length > 0 ? (
         <ElementLegend
           entries={legendEntries}
+          materialPreset={style.materialPreset}
           offsetX={sceneOffsetX}
           onElementColorChange={handleLegendElementColorChange}
           safeArea={previewSafeArea}

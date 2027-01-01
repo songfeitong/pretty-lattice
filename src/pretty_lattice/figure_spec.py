@@ -288,6 +288,9 @@ class FigureSceneSpec(_StrictFigureModel):
 class FigureLegendSpec(_StrictFigureModel):
     visible: bool = Field(False, description="Include the element legend.")
     layout: Literal["horizontal", "vertical"] = Field("horizontal", description="Legend layout.")
+    swatchSizing: Literal["uniform", "relative"] = Field(
+        "uniform", description="Uniform or gently radius-scaled atom swatches."
+    )
 
 
 class FigureAxesSpec(_StrictFigureModel):
