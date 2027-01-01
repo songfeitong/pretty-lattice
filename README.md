@@ -107,8 +107,10 @@ The worker exits after five idle minutes. Use `prl worker status` to list worker
 
 ### Programmable Python API
 
-Use `Scene` with crystal files, ASE objects or NumPy arrays. Set `shading="unlit"`
-for quantitative colors and `valign="middle"` to center labels vertically.
+Use `Scene` with crystal files, ASE objects, or NumPy arrays, `Volume` for VASP
+(`CHGCAR`, `LOCPOT`, `ELFCAR`) and `.cube` isosurfaces/slices, and `Legend` for
+native micro-3D legends and transparent swatch icons. Set `shading="unlit"` for
+quantitative colors and `valign="middle"` to center labels vertically.
 
 ```python
 import pretty_lattice as pl
@@ -117,13 +119,15 @@ scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal
 scene.atoms.where(element="Ti").set(radius=0.55)
 scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))
 scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
-result = scene.render("SrTiO3.png", background="transparent")
+result = scene.render("SrTiO3.png", background="transparent", legend=True)
 xy = result.project(scene.atoms.positions)
 ```
 
 See the [Python quickstart](skills/pretty-lattice/references/python-scene.md)
-for runnable cluster and periodic edge examples. Check `result.warnings` for
-software fallback and export warnings.
+for runnable cluster and periodic edge examples, or point your coding agent at
+the bundled [Pretty Lattice Agent Skill](skills/pretty-lattice/SKILL.md) (CLI,
+Python SDK, legends, volumetric fields, and animations). Check `result.warnings`
+for software fallback and export warnings.
 
 ### Scientific animations
 

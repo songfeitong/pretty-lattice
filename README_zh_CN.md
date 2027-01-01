@@ -109,7 +109,7 @@ prl render --batch figures.json --json
 
 ### 可编程 Python 绘图引擎
 
-用 `Scene` 读取晶体文件、ASE 对象或 NumPy 数组。定量配色可用 `shading="unlit"` 关闭光照，标签可用 `valign="middle"` 垂直居中。
+用 `Scene` 读取晶体文件、ASE 对象或 NumPy 数组，用 `Volume` 渲染 VASP（`CHGCAR`、`LOCPOT`、`ELFCAR`）和 `.cube` 等值面与切片，用 `Legend` 一行开启微立体图例或导出透明单图标 swatch。定量配色可用 `shading="unlit"` 关闭光照，标签可用 `valign="middle"` 垂直居中。
 
 ```python
 import pretty_lattice as pl
@@ -118,11 +118,11 @@ scene = pl.Scene.from_structure("SrTiO3.cif", repeat=(2, 2, 1), bonding="crystal
 scene.atoms.where(element="Ti").set(radius=0.55)
 scene.camera = pl.Camera.cartesian(outward=(1, 1, 1), up=(0, 0, 1))
 scene.frame = pl.Frame.fixed(width_px=1600, height_px=1200, pixels_per_angstrom=80)
-result = scene.render("SrTiO3.png", background="transparent")
+result = scene.render("SrTiO3.png", background="transparent", legend=True)
 xy = result.project(scene.atoms.positions)
 ```
 
-可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/references/python-scene.md)。通过 `result.warnings` 查看软件渲染回退和导出警告。
+可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/references/python-scene.md)；如需让 AI Agent 直接驾驭整套工具链，可加载仓库自带的 [Pretty Lattice Agent Skill](skills/pretty-lattice/SKILL.md)（涵盖 CLI、Python 引擎、图例、体积场与动画）。通过 `result.warnings` 查看软件渲染回退和导出警告。
 
 ### 科研动画
 

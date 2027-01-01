@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from .scene import Scene
     from .volume import Volume
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "AnimationResult",
