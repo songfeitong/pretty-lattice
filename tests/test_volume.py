@@ -115,6 +115,20 @@ def test_cube_signs_and_units(tmp_path):
     assert pl.Volume.from_cube(path, length_unit="bohr").origin[0] == BOHR_TO_ANGSTROM
 
 
+@pytest.mark.parametrize("offset", [0, 300, 3e6])
+def test_open_boundaries_distinguish_origin_roundoff_from_outside_points(offset):
+    cell = [[3, 0, 0], [-1, 1.917, 0], [0.6, 0.3, 4.123]]
+    v = pl.Volume.from_array(
+        np.ones((256, 32, 32)), cell=cell, origin=(offset, -offset, offset), pbc=False
+    )
+    j, k = np.indices((32, 32))
+    for i, sign in [(0, -1), (255, 1)]:
+        centers = np.stack([np.full_like(j, i), j, k], axis=-1)
+        points = v.origin + centers @ v.spacing
+        np.testing.assert_allclose(v.sample(points), 1)
+        assert np.isnan(v.sample(points + sign * 1e-5 * v.spacing[0])).all()
+
+
 def test_grid_arithmetic_and_interpolation():
     i, j, k = np.indices((3, 4, 5))
     grid = 2 * i + 3 * j - 4 * k

@@ -75,11 +75,7 @@ def _colormap(cmap):
     return cmap, colormaps[cmap]
 
 
-def _rectangle(volume, hkl, through, bounds):
-    hkl = _array(hkl, (3,), "hkl", integer=True)
-    if not hkl.any():
-        raise ValueError("Expected non-zero Miller indices.")
-    through = _array(through, (3,), "through")
+def _section(cell, hkl, through, bounds):
     points = []
     for axis in np.flatnonzero(hkl):
         for bits in product((0, 1), repeat=2):
@@ -87,10 +83,25 @@ def _rectangle(volume, hkl, through, bounds):
             point[axis] += (through - point) @ hkl / hkl[axis]
             if bounds[axis, 0] - 1e-12 <= point[axis] <= bounds[axis, 1] + 1e-12:
                 points.append(point)
-    if len(points) < 3:
+    # Round only the duplicate keys. Snapping the actual vertices can move
+    # the last sample plane outside a fine non-periodic grid.
+    _, unique = np.unique(np.round(points, 14), axis=0, return_index=True)
+    if len(unique) < 3:
         raise ValueError("Slice plane does not intersect the box in a polygon.")
-    xyz = np.unique(np.round(points, 14), axis=0) @ volume.cell
+    return np.asarray(points)[unique] @ cell
+
+
+def _rectangle(volume, hkl, through, bounds, extent):
+    hkl = _array(hkl, (3,), "hkl", integer=True)
+    if not hkl.any():
+        raise ValueError("Expected non-zero Miller indices.")
+    through = _array(through, (3,), "through")
     normal = _unit(np.linalg.solve(volume.cell, hkl))
+
+    # Choose axes once from the central section. The longest edge of the
+    # moving polygon can switch abruptly, rotating a face-on slice mid-scan.
+    mid = bounds.mean(axis=1)
+    xyz = _section(volume.cell, hkl, mid, bounds)
     center = xyz.mean(axis=0)
     e = np.eye(3)[np.argmin(abs(normal))]
     e = _unit(e - (e @ normal) * normal)
@@ -103,11 +114,25 @@ def _rectangle(volume, hkl, through, bounds):
     if e1[np.argmax(abs(e1))] < 0:
         e1 = -e1
     basis = np.stack([e1, np.cross(normal, e1)])
+    if extent == "box":
+        widths = bounds[:, 1] - bounds[:, 0]
+        if abs((through - mid) @ hkl) > 0.5 * (widths @ abs(hkl)) + 1e-12:
+            raise ValueError("Slice plane does not intersect the box.")
+        # Project the entire box onto the plane to keep pixel spacing and
+        # in-plane position fixed even as the visible mask changes shape.
+        spans = widths @ abs(volume.cell @ basis.T)
+        vectors = spans[:, None] * basis
+        offset = (through - mid) @ volume.cell @ normal
+        center = mid @ volume.cell + offset * normal
+        return center - vectors.sum(axis=0) / 2, vectors
+    if not np.array_equal(through, mid):
+        xyz = _section(volume.cell, hkl, through, bounds)
+        center = xyz.mean(axis=0)
     xy = (xyz - center) @ basis.T
     spans = np.ptp(xy, axis=0)
     if np.prod(spans) <= 1e-10:
         raise ValueError("Slice plane has no area inside bounds.")
-    return volume.origin + center + xy.min(axis=0) @ basis, spans[:, None] * basis
+    return center + xy.min(axis=0) @ basis, spans[:, None] * basis
 
 
 def _resolution(volume, vectors, resolution):
@@ -133,17 +158,18 @@ def _resolution(volume, vectors, resolution):
     return tuple(map(int, size))
 
 
-def _limits(values, limits, name, quantity, field_scale):
+def _limits(values, limits, name, volume):
     if limits is not None:
         lo, hi = _array(limits, (2,), "limits")
         if lo >= hi:
             raise ValueError("Expected increasing color limits.")
-    elif quantity == "elf":
+    elif volume.quantity == "elf":
         lo, hi = 0, 1
     elif not len(values):
         raise ValueError("Slice contains no finite samples. Specify limits or move the plane.")
     else:
         lo, hi = float(values.min()), float(values.max())
+        field_scale = max(abs(volume.values.min()), abs(volume.values.max()))
         # Scale jitter tolerance by the source field magnitude (no fixed 1.0 floor) so
         # zero-crossing slices suppress rounding noise while tiny gradients keep contrast.
         span = hi - lo
@@ -157,16 +183,21 @@ def _limits(values, limits, name, quantity, field_scale):
 
 
 def rasterize(
-    volume, hkl, through, origin, u, v, bounds, cmap, limits, opacity, resolution, filter
+    volume, *, hkl, through, origin, u, v, bounds, extent, cmap, limits, opacity, resolution, filter
 ):
+    if extent not in ("tight", "box"):
+        raise ValueError("Expected slice extent 'tight' or 'box'.")
     if hkl is not None:
         if any(x is not None for x in (origin, u, v)):
             raise ValueError("Specify either hkl or origin, u and v.")
-        origin, vectors = _rectangle(volume, hkl, through, bounds)
+        local_origin, vectors = _rectangle(volume, hkl, through, bounds, extent)
     else:
+        if extent == "box":
+            raise ValueError("extent='box' requires Miller indices (hkl).")
         if any(x is None for x in (origin, u, v)) or bounds is not None:
             raise ValueError("Specify hkl with bounds, or a Cartesian origin, u and v.")
         origin = _array(origin, (3,), "origin")
+        local_origin = origin - volume.origin
         vectors = _array([u, v], (2, 3), "slice axes")
         if np.linalg.norm(np.cross(*vectors)) <= 1e-10:
             raise ValueError("Slice axes must span a non-zero area.")
@@ -176,27 +207,31 @@ def rasterize(
         lengths = np.linalg.norm(vectors, axis=1)
         pitch = max(lengths / [width, height])
         expanded = vectors * (pitch * np.array([width, height]) / lengths)[:, None]
-        origin = origin + (vectors - expanded).sum(axis=0) / 2
+        local_origin = local_origin + (vectors - expanded).sum(axis=0) / 2
+        origin = volume.origin + local_origin
         vectors = expanded
     u, v = vectors
     name, lookup = _colormap(cmap)
     samples = np.empty((height, width))
     visible = np.empty_like(samples, dtype=bool)
-    inv = np.linalg.inv(volume.cell)
-    columns = origin + ((np.arange(width) + 0.5) / width)[:, None] * u
+    # Stay relative to the grid. Round-tripping per-pixel world coordinates
+    # can push an entire boundary plane just outside a translated open grid.
+    inv = np.linalg.inv(volume.spacing)
+    tolerance = volume._boundary_tolerance(inv, local=hkl is not None)
+    columns = local_origin + ((np.arange(width) + 0.5) / width)[:, None] * u
     for start in range(0, height, 64):
         rows = slice(start, min(height, start + 64))
         points = columns + ((np.arange(rows.start, rows.stop) + 0.5) / height)[:, None, None] * v
-        samples[rows] = volume.sample(points)
+        coords = points @ inv
+        samples[rows] = volume._interpolate(coords, tolerance=tolerance)
         visible[rows] = np.isfinite(samples[rows])
         if bounds is not None:
             # On the plane these six halfspaces are exactly the convex intersection polygon.
-            frac = (points - volume.origin) @ inv
+            frac = coords / volume.shape
             visible[rows] &= ((frac >= bounds[:, 0] - 1e-12) & (frac <= bounds[:, 1] + 1e-12)).all(
                 axis=-1
             )
-    field_scale = float(np.max(np.abs(volume.values)))
-    lo, hi = _limits(samples[visible], limits, name, volume.quantity, field_scale)
+    lo, hi = _limits(samples[visible], limits, name, volume)
     span = hi - lo
     use_half = not math.isfinite(span)
     scale = 0.5 * hi - 0.5 * lo if use_half else span

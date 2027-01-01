@@ -149,17 +149,35 @@ class VolumePrimitives:
         u: ArrayLike | None = None,
         v: ArrayLike | None = None,
         bounds: Bounds | None = None,
+        extent: Literal["tight", "box"] = "tight",
         cmap: str | Callable = "viridis",
         limits: tuple[float, float] | None = None,
         opacity: float = 1.0,
         resolution: int | tuple[int, int] | None = None,
         filter: Literal["linear", "nearest"] = "linear",
     ) -> SliceSummary:
-        """Cut a Miller plane through fractional coordinates or sample a Cartesian patch in Å."""
+        """Cut a Miller plane through fractional coordinates or sample a Cartesian patch in Å.
+
+        Parallel Miller slices share axes. The default fits the intersection.
+        Use extent="box" to keep the entire projected box in view with a
+        constant texture size and scale while changing through.
+        """
         if hkl is not None:
             bounds = self._bounds(volume, bounds)
         summary, plane, data = rasterize(
-            volume, hkl, through, origin, u, v, bounds, cmap, limits, opacity, resolution, filter
+            volume,
+            hkl=hkl,
+            through=through,
+            origin=origin,
+            u=u,
+            v=v,
+            bounds=bounds,
+            extent=extent,
+            cmap=cmap,
+            limits=limits,
+            opacity=opacity,
+            resolution=resolution,
+            filter=filter,
         )
         assets = {**self._buffer_assets, plane.sha256: data}
         check_buffer_budget(assets)

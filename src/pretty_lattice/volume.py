@@ -358,14 +358,24 @@ class Volume:
         if points.shape[-1:] != (3,):
             raise ValueError("Expected points of shape (..., 3).")
         pts = _array(points, points.shape, "points")
-        coords = (pts - self._origin) @ np.linalg.inv(self._spacing)
-        return self._interpolate(coords)
+        inv = np.linalg.inv(self._spacing)
+        coords = (pts - self._origin) @ inv
+        return self._interpolate(coords, tolerance=self._boundary_tolerance(inv))
 
-    def _interpolate(self, coords):
+    def _boundary_tolerance(self, inv, *, local=False):
+        # Roundoff in Cartesian coordinates is amplified by the inverse voxel
+        # matrix. Bound it in voxel units, never including a neighboring sample.
+        magnitude = np.array(self.shape) @ abs(self._spacing)
+        if not local:
+            magnitude += abs(self._origin)
+        return np.clip(4 * np.finfo(float).eps * (magnitude @ abs(inv)), 1e-12, 0.5)
+
+    def _interpolate(self, coords, *, tolerance=1e-12):
         shape = np.array(self.shape)
         periodic = np.array(self.pbc)
-        # Absorb round-off when mapping a Cartesian boundary point back to voxel indices.
-        outside = (~periodic & ((coords < -1e-12) | (coords > shape - 1 + 1e-12))).any(axis=-1)
+        outside = (~periodic & ((coords < -tolerance) | (coords > shape - 1 + tolerance))).any(
+            axis=-1
+        )
         coords = np.where(periodic, coords % shape, np.clip(coords, 0, shape - 1))
         base = np.floor(coords).astype(np.intp)
         weights = coords - base

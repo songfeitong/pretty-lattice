@@ -47,6 +47,94 @@ def gray(x):
     return np.stack([x, x, x], axis=-1)
 
 
+@pytest.mark.parametrize("hkl", [(1, 1, 0), (1, 1, 1), (1, 2, 3)])
+def test_parallel_miller_sections_keep_their_axes(hkl):
+    v = pl.Volume.from_array(np.ones((4, 4, 4)), cell=np.eye(3))
+    axes = []
+    for t in (0.1, 0.32, 0.5, 0.71, 0.9):
+        p = pl.Scene().slice(v, hkl=hkl, through=(t, t, t), resolution=40)
+        axes.append(np.array([p.u, p.v]) / np.linalg.norm([p.u, p.v], axis=1)[:, None])
+    for basis in axes[1:]:
+        np.testing.assert_allclose(basis, axes[0], atol=1e-12)
+
+
+def test_box_extent_preserves_miller_plane_grid_and_physical_mask():
+    cell = np.array([[3, 0, 0], [-1, 2, 0], [0.6, 0.3, 4]])
+    field = pl.Volume.from_array(np.indices((8, 8, 8))[0] / 8, cell=cell, origin=[2, 3, -5])
+    bounds = np.array([[-0.5, 1.5], [0, 1], [0, 0.5]])
+    hkl = (1, -1, 2)
+    grids, counts = [], []
+    for t in (-0.3, 0.5, 1.3):
+        scene = pl.Scene()
+        p = scene.slice(
+            field,
+            hkl=hkl,
+            through=(t, 0.5, 0.25),
+            bounds=bounds,
+            extent="box",
+            resolution=72,
+            limits=(0, 1),
+            cmap=gray,
+        )
+        rows, cols = np.indices((p.height, p.width))
+        grid = (
+            p.origin
+            + ((cols + 0.5) / p.width)[..., None] * p.u
+            + ((rows + 0.5) / p.height)[..., None] * p.v
+        )
+        frac = (grid - field.origin) @ np.linalg.inv(cell)
+        np.testing.assert_allclose(frac @ hkl, t, atol=1e-12)
+        inside = ((frac >= bounds[:, 0] - 1e-12) & (frac <= bounds[:, 1] + 1e-12)).all(-1)
+        rgba = pixels(scene)
+        np.testing.assert_array_equal(rgba[:, :, 3], inside * 255)
+        np.testing.assert_array_equal(rgba[inside, 0], np.rint(field.sample(grid[inside]) * 255))
+        grids.append(grid)
+        counts.append(inside.sum())
+    assert 0 < counts[0] < counts[1] and 0 < counts[2] < counts[1]
+    reciprocal = np.linalg.solve(cell, hkl)
+    for i, delta in [(0, -0.8), (2, 0.8)]:
+        shift = delta * reciprocal / (reciprocal @ reciprocal)
+        np.testing.assert_allclose(grids[i], grids[1] + shift, atol=1e-12)
+
+
+@pytest.mark.parametrize("extent", ["box", "tight"])
+def test_translating_open_grid_preserves_boundary_planes(extent):
+    cell = np.array([[3, 0, 0], [-1, 1.917, 0], [0.6, 0.3, 4.123]])
+    values = np.ones((256, 32, 32))
+
+    def scan(origin):
+        volume = pl.Volume.from_array(values, cell=cell, origin=origin, pbc=False)
+        for x in (0, 0.5, 255 / 256):
+            scene = pl.Scene()
+            p = scene.slice(
+                volume,
+                hkl=(1, 0, 0),
+                through=(x, 0.5, 0.5),
+                extent=extent,
+                limits=(0, 1),
+                resolution=80,
+            )
+            np.testing.assert_allclose(
+                (p.origin - volume.origin) @ np.linalg.inv(cell) @ [1, 0, 0], x, atol=1e-8
+            )
+            rgba = pixels(scene)
+            assert np.count_nonzero(rgba[..., 3]) > 2400
+            yield rgba
+
+    reference = list(scan([0, 0, 0]))
+    for d in (300, 1e6):
+        for actual, expected in zip(scan([d, -d, d]), reference, strict=True):
+            np.testing.assert_array_equal(actual, expected)
+
+
+def test_last_plane_of_fine_open_grid_is_not_rounded_outside():
+    shape = (1216, 5, 8)
+    volume = pl.Volume.from_array(np.ones(shape), cell=np.eye(3), pbc=(False, True, True))
+    scene = pl.Scene()
+    scene.slice(volume, hkl=(1, 0, 0), through=(1215 / 1216, 0, 0), resolution=16)
+    assert (pixels(scene)[..., 3] == 255).all()
+
+
 def test_explicit_texel_centers_bottom_up_and_nan_mask():
     i, j, k = np.indices((4, 5, 2))
     vol = pl.Volume.from_array(i + 10 * j, spacing=[1, 1, 1], pbc=False)
@@ -93,6 +181,9 @@ def test_numpy_fallback_limits(palette, monkeypatch):
         dict(hkl=(0, 0, 0)),
         dict(hkl=(1, 1, 1), u=(1, 0, 0)),
         dict(hkl=(0, 0, 1), through=(0, 0, 2)),
+        dict(hkl=(1, 1, 1), through=(2, 2, 2), extent="box"),
+        dict(hkl=(1, 1, 0), extent="screen"),
+        dict(origin=(0, 0, 0), u=(1, 0, 0), v=(0, 1, 0), extent="box"),
         dict(origin=[0] * 3, u=[1, 0, 0], v=[1, 0, 0]),
         dict(hkl=(1, 0, 0), limits=(2, 1)),
         dict(hkl=(1, 0, 0), resolution=0),
@@ -165,9 +256,7 @@ def test_slice_auto_limits_scale_by_source_field_and_handle_extremes():
     assert len(np.unique(rgba_zero[rgba_zero[..., 3] > 0, :3], axis=0)) == 1
 
     # Genuine tiny-amplitude gradient (1e-14) preserves full colormap contrast.
-    tiny = pl.Volume.from_array(
-        np.indices((6, 6, 6))[0] * 1e-14, cell=np.eye(3), pbc=False
-    )
+    tiny = pl.Volume.from_array(np.indices((6, 6, 6))[0] * 1e-14, cell=np.eye(3), pbc=False)
     s_tiny = pl.Scene()
     sum_tiny = s_tiny.slice(tiny, hkl=(0, 0, 1), through=(0.5, 0.5, 0.5))
     assert sum_tiny.vmax > sum_tiny.vmin
