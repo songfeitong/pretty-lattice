@@ -9,22 +9,27 @@ import {
 } from "../scene/batchedInstanceRgba";
 import { renderOffscreenSceneCanvas } from "../scene/exportRenderer";
 import { MaterialPresetLights } from "../scene/MaterialPresetLights";
-import { resolveStructureMaterialFamiliesForStyle } from "../scene/materialPresetResolver";
+import { resolveStructureMaterialFamilyForTarget } from "../scene/materialPresetResolver";
 import { StructureMaterial } from "../scene/StructureMaterial";
 import { createDepthPeeling, PEEL_LAYERS } from "./depthPeeling";
 import { configureDocumentCamera, type PreparedRenderDocument } from "./projection";
 import { buildSceneBatches } from "./sceneBatches";
-
-const unlit = resolveStructureMaterialFamiliesForStyle({ materialPreset: "2d" });
+import { effectiveMaterial } from "./solidBatches";
 
 export function RenderDocumentScene({ prepared, onOverflowCheck }: {
   prepared: PreparedRenderDocument;
   onOverflowCheck?: (result: Promise<boolean>) => void;
 }) {
   const { document: doc } = prepared;
-  const families = resolveStructureMaterialFamiliesForStyle({ materialPreset: doc.material });
-  const { passes, maxTransparentLayers, dispose } =
+  const { passes, maxTransparentLayers, hasLitObjects, dispose } =
     useMemo(() => buildSceneBatches(prepared), [prepared]);
+  // 2d presets carry zero light; enable standard studio lights when a 2d scene
+  // contains an explicit lit override (Basic materials ignore lights).
+  const lightingPreset = doc.material === "2d" && hasLitObjects ? "modern-matte" : doc.material;
+  const lighting = resolveStructureMaterialFamilyForTarget(
+    { materialPreset: lightingPreset },
+    "atom",
+  ).lighting;
   const solid = useRef<Group>(null);
   const translucent = useRef<Group>(null);
   const peeling = useMemo(() => {
@@ -59,13 +64,14 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
   return (
     <>
       <MaterialPresetLights
-        lighting={families.atom.lighting}
+        lighting={lighting}
         intensityScale={doc.lighting.intensityScale}
       />
       {passes.map(({ solids, lines, direct, peel }, i) => (
         <group key={i} ref={peel ? translucent : solid}>
-          {solids.map(({ mesh, target, shading, side, flatShading }) => {
+          {solids.map(({ mesh, target, material, side, flatShading }) => {
             const shell = target === "polyhedron";
+            const family = resolveStructureMaterialFamilyForTarget({ materialPreset: material }, target);
             // Keep inline polyhedron meshes on a constant non-slope-scaled offset so
             // existing v1 documents keep identical depth ordering, tilted opaque faces
             // never push behind nearby spheres, and enabling peeling never shifts opaque
@@ -73,11 +79,11 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
             return (
               <primitive key={mesh.uuid} object={mesh}>
                 <StructureMaterial
-                  materialFamily={shading === "unlit" ? unlit[target] : families[target]}
+                  materialFamily={family}
                   color="#ffffff"
                   depthWrite
                   opacity={1}
-                  toneMapped={shading === "lit" && doc.material !== "2d"}
+                  toneMapped={family.material.type !== "MeshBasicMaterial"}
                   transparent={false}
                   side={side === "double" ? DoubleSide : side === "front" ? FrontSide : undefined}
                   flatShading={flatShading}
@@ -91,21 +97,21 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
             );
           })}
           {direct.meshes.map(({ mesh, item }) => {
-            const lit = item.shading !== "unlit" && doc.material !== "2d";
-            const matte = lit && doc.material === "modern-matte";
+            const family = resolveStructureMaterialFamilyForTarget(
+              { materialPreset: effectiveMaterial(item, doc.material) },
+              "atom",
+            );
             return (
               <primitive key={mesh.uuid} object={mesh} dispose={null}>
                 <StructureMaterial
-                  materialFamily={lit ? families.atom : unlit.atom}
+                  materialFamily={family}
                   color={item.color}
                   opacity={item.opacity}
                   depthWrite
                   transparent={false}
-                  toneMapped={lit}
+                  toneMapped={family.material.type !== "MeshBasicMaterial"}
                   side={item.side === "double" ? DoubleSide : FrontSide}
                   flatShading={item.flatShading ?? false}
-                  roughness={matte ? 0.68 : undefined}
-                  metalness={matte ? 0.02 : undefined}
                   polygonOffset={false}
                 />
               </primitive>

@@ -795,3 +795,54 @@ def test_optional_pillow(projection, monkeypatch):
     monkeypatch.setitem(sys.modules, "PIL", None)
     with pytest.raises(ImportError, match="Pillow"):
         _ = result.image
+
+
+def test_per_object_material_overrides_and_inheritance():
+    import copy
+    import pickle
+
+    scene = pl.Scene.from_arrays(
+        XYZ, ["Au", "O"], cell=CELL, pbc=(True, True, True), edges=[[0, 1]]
+    )
+    assert scene.atoms.material == (None, None)
+    assert scene.bonds.material == (None,)
+
+    scene.atoms.where(element="Au").set(material="metallic")
+    scene.bonds.set(material="classic-matte")
+    assert scene.atoms.material == ("metallic", None)
+    assert scene.bonds.material == ("classic-matte",)
+
+    edges = scene.edges([0, 1], [1, 0], image=[[0, 0, 0], [1, 0, 0]])
+    scene.spheres([[1, 1, 1], [2, 1, 1]], material=["glossy", None])
+    scene.cylinders.between(edges, material=["2-5d", None])
+    scene.arrows.between(edges, material="glossy")
+    scene.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], material="metallic")
+    scene.polygon([[0, 0, 1], [1, 0, 1], [0, 1, 1]], material="2d")
+
+    doc = scene.compile()
+    assert [s.material for s in doc.spheres] == ["metallic", None, "glossy", None]
+    assert [c.material for c in doc.cylinders] == ["classic-matte", "2-5d", None]
+    assert [a.material for a in doc.arrows] == ["glossy", "glossy"]
+    assert [m.material for m in doc.meshes] == ["metallic", "2d"]
+
+    # Inherited items omit "material" in JSON; overridden items serialize it explicitly.
+    dumped = doc.model_dump()
+    assert dumped["spheres"][0]["material"] == "metallic"
+    assert "material" not in dumped["spheres"][1]
+    assert "material" not in dumped["cylinders"][2]
+
+    # Explicit material=None clears override back to inheriting scene.material.
+    scene.atoms.set(material=None)
+    scene.bonds.set(material=None)
+    assert scene.atoms.material == (None, None)
+    assert scene.bonds.material == (None,)
+
+    # Pickle and deepcopy preserve per-object material overrides.
+    scene.atoms.where(element="Au").set(material="glossy")
+    for clone in (copy.deepcopy(scene), pickle.loads(pickle.dumps(scene))):
+        assert clone.compile().model_dump() == scene.compile().model_dump()
+
+    with pytest.raises(ValueError, match="material"):
+        scene.atoms.set(material="plastic")
+    with pytest.raises(ValueError, match="material"):
+        scene.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], material="glass")

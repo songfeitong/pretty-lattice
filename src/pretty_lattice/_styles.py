@@ -9,11 +9,14 @@ from typing import Self
 import numpy as np
 
 from ._structure import _frozen
-from .render_document import Shading
+from .render_document import MATERIAL_PRESETS, MaterialPreset, Shading
 
 type Numeric = float | Sequence[float] | np.ndarray
 type Color = str | Sequence[str] | Sequence[float] | Sequence[Sequence[float]] | np.ndarray
 type Shadings = Shading | Sequence[Shading] | np.ndarray
+type Materials = MaterialPreset | None | Sequence[MaterialPreset | None] | np.ndarray
+
+_UNSET = object()
 
 
 def values(value, count, name, *, source=None, kind="number"):
@@ -74,6 +77,32 @@ def shadings(value: Shadings, count: int, source=None) -> np.ndarray:
     return modes
 
 
+def materials(value: Materials, count: int, source=None) -> np.ndarray:
+    """Validate optional per-item material presets; empty string denotes scene inheritance."""
+    if value is None:
+        return np.full(count, "", dtype="U13")
+    if isinstance(value, str):
+        if value not in MATERIAL_PRESETS:
+            raise ValueError(f"Expected material in {MATERIAL_PRESETS} or None.")
+        return np.full(count, value, dtype="U13")
+    raw = np.asarray(value, dtype=object)
+    if raw.ndim == 0:
+        return materials(raw.item(), count, source)
+    if source is not None and len(raw) == source[0] and len(raw) != count:
+        raw = raw[source[1]]
+    if raw.shape != (count,):
+        raise ValueError(f"Expected {count} values for material.")
+    out = np.empty(count, dtype="U13")
+    for idx, item in enumerate(raw):
+        if item is None:
+            out[idx] = ""
+        elif isinstance(item, str) and item in MATERIAL_PRESETS:
+            out[idx] = item
+        else:
+            raise ValueError(f"Expected material in {MATERIAL_PRESETS} or None.")
+    return out
+
+
 class _View:
     def __init__(self, scene, indices=None):
         self._scene = scene
@@ -83,6 +112,7 @@ class _View:
             self._colors = np.full(len(self), "", dtype="U7")
             self._opacity = np.ones(len(self))
             self._shading = np.full(len(self), "lit", dtype="U5")
+            self._material = np.full(len(self), "", dtype="U13")
             self._visible = np.ones(len(self), dtype=bool)
 
     def __len__(self):
@@ -103,6 +133,11 @@ class _View:
     @property
     def shading(self):
         return self._root._shading[self._indices]
+
+    @property
+    def material(self) -> tuple[MaterialPreset | None, ...]:
+        """Per-item material override, or None when inheriting scene.material."""
+        return tuple(m or None for m in self._root._material[self._indices])
 
     @property
     def visible(self):
@@ -127,11 +162,13 @@ class _View:
         opacity: Numeric | None = None,
         visible: bool | Sequence[bool] | np.ndarray | None = None,
         shading: Shadings | None = None,
+        material: Materials = _UNSET,
     ) -> Self:
         """Style selected atoms or bonds, leaving omitted properties unchanged.
 
         Radius is in Å. Supply #RRGGBB or normalized RGB(A) colors and opacity
-        in 0..1. Use shading="unlit" for colors independent of lighting.
+        in 0..1. Use material=<preset> to override scene.material (or None to
+        inherit), and shading="unlit" for colors independent of lighting.
         """
         n, source = len(self), self._source()
         updates = {}
@@ -149,6 +186,8 @@ class _View:
             updates["_opacity"] = values(opacity, n, "opacity", source=source)
         if shading is not None:
             updates["_shading"] = shadings(shading, n, source)
+        if material is not _UNSET:
+            updates["_material"] = materials(material, n, source)
         if visible is not None:
             updates["_visible"] = values(visible, n, "visible", kind="bool", source=source)
         for attr, data in updates.items():

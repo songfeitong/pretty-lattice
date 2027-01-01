@@ -30,9 +30,16 @@ if (browser) test("Chrome SwiftShader renders binary surfaces, depth-peeled RGBA
     expect(meshes.explicit[3]).toBe(255);
     expect(meshes.faces[3]).toBe(255);
     expect(meshes.explicit).not.toEqual(meshes.faces);
-    expect(meshes.materials).toContain("Mesh:0.68:0.02:false");
-    expect(meshes.materials).toContain("Mesh:0.68:0.02:true");
+    expect(meshes.materials).toContain("Mesh:0.6:0.1:false");
+    expect(meshes.materials).toContain("Mesh:0.6:0.1:true");
+    expect(meshes.materials).toContain("Mesh:0.2:0:false");
     expect(meshes.materials).toContain("BatchedMesh:0.4:0.05:false");
+    expect(meshes.materials).toContain("BatchedMesh:0.4:0.4:false");
+    expect(meshes.glossyMatteLeft).not.toEqual(meshes.glossyMatteRight);
+    expect(meshes.mixed2dLeft).toEqual([255, 0, 0, 255]);
+    expect(meshes.mixed2dCenter[0]).toBeGreaterThan(100);
+    expect(meshes.mixed2dCenter[3]).toBe(255);
+    expect(meshes.mixed2dRight).toEqual([0, 255, 0, 255]);
     expect(meshes.mixed).toEqual(meshes.reverse);
     expect(meshes.mixed).toEqual([60, 158, 37, 255]);
     const overflow = ["transparent-depth-peeling-overflow"];

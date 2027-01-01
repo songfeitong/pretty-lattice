@@ -31,6 +31,8 @@ from ._fonts import MAX_FONTS, FontId, check_font_budget, font_digest
 
 MAX_CYLINDERS = 250_000
 
+MATERIAL_PRESETS = ("modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d")
+MaterialPreset = Literal["modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"]
 Shading = Literal["lit", "unlit"]
 VerticalAlign = Literal["baseline", "middle", "top", "bottom"]
 HorizontalAlign = Literal["left", "center", "right"]
@@ -55,6 +57,24 @@ def _cross(a, b):
 
 class _Model(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False, frozen=True)
+
+
+class _MaterialModel(_Model):
+    material: MaterialPreset | None = None
+
+    @field_validator("material", mode="before")
+    @classmethod
+    def _reject_null_material(cls, value: object) -> object:
+        if value is None:
+            raise ValueError("Omit material instead of passing null.")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize_material(self, handler):
+        result = handler(self)
+        if self.material is None:
+            result.pop("material", None)
+        return result
 
 
 class CameraSpec(_Model):
@@ -107,7 +127,7 @@ class Fog(_Model):
     amount: Fraction
 
 
-class Sphere(_Model):
+class Sphere(_MaterialModel):
     center: Vec3
     radius: PositiveFloat
     color: HexColor
@@ -115,7 +135,7 @@ class Sphere(_Model):
     shading: Shading = "lit"
 
 
-class _Segment(_Model):
+class _Segment(_MaterialModel):
     start: Vec3
     end: Vec3
     opacity: Fraction
@@ -154,7 +174,7 @@ class MeshEdges(_Model):
     opacity: Fraction
 
 
-class Mesh(_Model):
+class Mesh(_MaterialModel):
     vertices: list[Vec3]
     triangles: list[Triangle] = Field(max_length=500_000)
     color: HexColor
@@ -176,6 +196,8 @@ class Mesh(_Model):
     @model_serializer(mode="wrap")
     def _serialize(self, handler):
         result = handler(self)
+        if self.material is None:
+            result.pop("material", None)
         if self.normals is None:
             result.pop("normals", None)
         if not self.flatShading:
@@ -204,7 +226,7 @@ class Mesh(_Model):
         return self
 
 
-class MeshBuffer(_Model):
+class MeshBuffer(_MaterialModel):
     sha256: AssetId
     layout: Literal["p3f32-n3f32-i3u32-le"]
     meshOrigin: Vec3
@@ -248,10 +270,19 @@ class Dash(_Model):
     gap: PositiveFloat
 
 
-class Line(_Segment):
+class Line(_Model):
+    start: Vec3
+    end: Vec3
+    opacity: Fraction
     widthPx: PositiveFloat
     color: HexColor
     dash: Dash | None
+
+    @model_validator(mode="after")
+    def _check_length(self) -> Self:
+        if math.dist(self.start, self.end) < 1e-10:
+            raise ValueError("Segment length must be at least 1e-10.")
+        return self
 
 
 class Label(_Model):
@@ -295,7 +326,7 @@ class RenderDocument(_Model):
     camera: CameraSpec
     frame: FrameSpec
     background: Literal["transparent"] | HexColor
-    material: Literal["modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"]
+    material: MaterialPreset
     lighting: Lighting
     fog: Fog | None
     spheres: list[Sphere] = Field(max_length=100_000)

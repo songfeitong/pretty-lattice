@@ -115,9 +115,15 @@ function frame(value: unknown, path: string) {
   return result;
 }
 
+export const MATERIAL_PRESETS = [
+  "modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d",
+] as const;
+const materialPreset = choice(...MATERIAL_PRESETS);
+export type MaterialPreset = ReturnType<typeof materialPreset>;
+const material = optional(materialPreset);
 const paint = { color: hex, opacity: fraction };
 const shading = optional(choice("lit", "unlit"));
-const solidPaint = { ...paint, shading };
+const solidPaint = { ...paint, shading, material };
 const segment = { start: vec3, end: vec3 };
 const stroke = { ...paint, widthPx: positive };
 const meshPaint = {
@@ -168,12 +174,12 @@ const documentSchema = object({
   camera: object({ outward: vec3, up: vec3, target: vec3 }),
   frame,
   background: (value, path): "transparent" | HexColor => value === "transparent" ? value : hex(value, path),
-  material: choice("modern-matte", "classic-matte", "glossy", "metallic", "2-5d", "2d"),
+  material: materialPreset,
   lighting: object({ intensityScale: nonnegative }),
   fog: nullable(object({ start: fraction, amount: fraction })),
   spheres: array(object({ center: vec3, radius: positive, ...solidPaint }), 100_000),
   cylinders: array(object({
-    ...segment, radius: positive, startColor: hex, endColor: hex, opacity: fraction, shading,
+    ...segment, radius: positive, startColor: hex, endColor: hex, opacity: fraction, shading, material,
   }), 250_000),
   arrows: array(object({
     ...segment, shaftRadius: positive, headRadius: positive, headLength: positive, ...solidPaint,

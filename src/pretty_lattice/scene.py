@@ -173,6 +173,7 @@ class Scene(Primitives):
                 color=atoms._colors[i],
                 opacity=atoms._opacity[i],
                 shading=atoms._shading[i],
+                **({"material": mat} if (mat := atoms._material[i]) else {}),
             )
             for i in np.flatnonzero(atoms._visible)
         ]
@@ -193,9 +194,18 @@ class Scene(Primitives):
                         endColor=bonds._colors[k] or atoms._colors[j],
                         opacity=bonds._opacity[k],
                         shading=bonds._shading[k],
+                        **({"material": mat} if (mat := bonds._material[k]) else {}),
                     )
                 )
         return result
+
+    def _compiled_mesh_buffers(self):
+        return [
+            mb.model_copy(update={"material": "glossy"})
+            if auto and self.material == "modern-matte"
+            else deepcopy(mb)
+            for mb, auto in zip(self._mesh_buffers, self._isosurface_auto_material, strict=True)
+        ]
 
     def compile(
         self, *, format="png", supersampling=2, mesh_quality="high", frame=None, background=None
@@ -220,7 +230,7 @@ class Scene(Primitives):
                 cylinders=self._bond_cylinders() + deepcopy(self._cylinders),
                 arrows=deepcopy(self._arrows),
                 meshes=deepcopy(self._meshes),
-                meshBuffers=deepcopy(self._mesh_buffers),
+                meshBuffers=self._compiled_mesh_buffers(),
                 slices=deepcopy(self._slices),
                 lines=deepcopy(self._lines),
                 labels=deepcopy(self._labels),

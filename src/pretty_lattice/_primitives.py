@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ._fonts import check_font_budget, read_font
-from ._styles import Color, Numeric, Shadings, colors, shadings, values
+from ._styles import Color, Materials, Numeric, Shadings, colors, materials, shadings, values
 from ._volumetric import VolumePrimitives
 from .geometry import _array, frame_from_edges
 from .render_document import (
@@ -22,6 +22,7 @@ from .render_document import (
     HorizontalAlign,
     Label,
     Line,
+    MaterialPreset,
     Mesh,
     MeshEdges,
     Shading,
@@ -179,6 +180,7 @@ class Cylinders(_Between):
         end_color: Color | None = None,
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
+        material: Materials = None,
         clearance: float = 0.0,
     ) -> None:
         """Draw cylinders with radius and end clearance in Å, opacity in 0..1.
@@ -196,6 +198,7 @@ class Cylinders(_Between):
             end_color,
             opacity,
             shading,
+            material,
         )
 
     def between(
@@ -208,6 +211,7 @@ class Cylinders(_Between):
         end_color: Color | None = None,
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
+        material: Materials = None,
         clearance: Clearance = 0.0,
     ) -> None:
         """Draw edge cylinders with radius in Å and opacity in 0..1.
@@ -223,11 +227,25 @@ class Cylinders(_Between):
             end_color,
             opacity,
             shading,
+            material,
         )
 
-    def _add(self, starts, ends, source, radius, color, start_color, end_color, opacity, shading):
+    def _add(
+        self,
+        starts,
+        ends,
+        source,
+        radius,
+        color,
+        start_color,
+        end_color,
+        opacity,
+        shading,
+        material,
+    ):
         n = len(starts)
         modes = shadings(shading, n, source)
+        mats = materials(material, n, source)
         radii = values(radius, n, "radius", source=source)
         left, alphas = _styles(color if start_color is None else start_color, opacity, n, source)
         right, other = _styles(color if end_color is None else end_color, opacity, n, source)
@@ -243,6 +261,7 @@ class Cylinders(_Between):
                     endColor=right[i],
                     opacity=alphas[i],
                     shading=modes[i],
+                    **({"material": mats[i]} if mats[i] else {}),
                 )
                 for i in range(n)
             ]
@@ -261,6 +280,7 @@ class Arrows(_Between):
         color: Color = "#202020",
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
+        material: Materials = None,
     ) -> None:
         """Draw arrows from starts to tips. Shaft and head dimensions are in Å.
 
@@ -275,6 +295,7 @@ class Arrows(_Between):
             color,
             opacity,
             shading,
+            material,
         )
 
     def between(
@@ -287,6 +308,7 @@ class Arrows(_Between):
         color: Color = "#202020",
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
+        material: Materials = None,
         clearance: Clearance = "atoms",
     ) -> None:
         """Draw arrows along edges, trimmed to visible atom surfaces by default.
@@ -303,11 +325,25 @@ class Arrows(_Between):
             color,
             opacity,
             shading,
+            material,
         )
 
-    def _add(self, starts, ends, source, radius, head_radius, head_length, color, opacity, shading):
+    def _add(
+        self,
+        starts,
+        ends,
+        source,
+        radius,
+        head_radius,
+        head_length,
+        color,
+        opacity,
+        shading,
+        material,
+    ):
         n = len(starts)
         modes = shadings(shading, n, source)
+        mats = materials(material, n, source)
         radii = values(radius, n, "radius", source=source)
         heads = (
             radii * 2
@@ -331,6 +367,7 @@ class Arrows(_Between):
                     color=rgb[i],
                     opacity=alphas[i],
                     shading=modes[i],
+                    **({"material": mats[i]} if mats[i] else {}),
                 )
                 for i in range(n)
             ]
@@ -358,11 +395,13 @@ class Primitives(VolumePrimitives):
         color: Color = "#808080",
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
+        material: Materials = None,
     ) -> None:
         """Draw spheres with radii in Å, #RRGGBB or normalized RGB(A), opacity in 0..1."""
         points = _points(centers)
         n = len(points)
         modes = shadings(shading, n)
+        mats = materials(material, n)
         radii = values(radius, n, "radius")
         rgb, alpha = _styles(color, opacity, n)
         self._spheres.extend(
@@ -373,6 +412,7 @@ class Primitives(VolumePrimitives):
                     color=rgb[i],
                     opacity=alpha[i],
                     shading=modes[i],
+                    **({"material": mats[i]} if mats[i] else {}),
                 )
                 for i in range(n)
             ]
@@ -481,17 +521,24 @@ class Primitives(VolumePrimitives):
         opacity: float = 1.0,
         edges: EdgeStyle | None = None,
         shading: Shading = "lit",
+        material: MaterialPreset | None = None,
         normals: ArrayLike | None = None,
         flat_shading: bool = False,
         side: Literal["front", "double"] = "double",
     ) -> None:
         """Draw indexed triangles. Vertices use Å and edge widths use px."""
         rgb, alpha = _styles(color, opacity, 1)
+        mat = materials(material, 1)[0]
         indices = _array(triangles, (len(triangles), 3), "triangles", integer=True)
         if isinstance(edges, dict):
             edges = {"color": "#202020", "opacity": 1.0, "widthPx": 1.5, **edges}
             if "width_px" in edges:
                 edges["widthPx"] = edges.pop("width_px")
+        extra = {}
+        if normals is not None:
+            extra["normals"] = _points(normals).tolist()
+        if mat:
+            extra["material"] = mat
         self._meshes.append(
             Mesh(
                 vertices=_points(vertices).tolist(),
@@ -503,7 +550,7 @@ class Primitives(VolumePrimitives):
                 edges=edges,
                 flatShading=flat_shading,
                 side=side,
-                **({"normals": _points(normals).tolist()} if normals is not None else {}),
+                **extra,
             )
         )
 
@@ -515,6 +562,7 @@ class Primitives(VolumePrimitives):
         opacity: float = 1.0,
         edges: EdgeStyle | None = None,
         shading: Shading = "lit",
+        material: MaterialPreset | None = None,
         flat_shading: bool = False,
         side: Literal["front", "double"] = "double",
     ) -> None:
@@ -540,6 +588,7 @@ class Primitives(VolumePrimitives):
             opacity=opacity,
             edges=edges,
             shading=shading,
+            material=material,
             flat_shading=flat_shading,
             side=side,
         )

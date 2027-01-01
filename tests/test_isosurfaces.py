@@ -211,3 +211,37 @@ def test_constant_field_fractional_bounds_produce_no_spurious_isosurface(cap):
     assert result.triangle_count == 0
     assert result.warnings
     assert not scene.compile().meshBuffers
+
+
+def test_isosurface_default_glossy_in_modern_matte_and_explicit_override():
+    import copy
+    import pickle
+
+    values = np.broadcast_to([1.0, -1.0], (2, 2, 2))
+    vol = pl.Volume.from_array(values, cell=np.eye(3))
+    scene = pl.Scene()
+    scene.isosurface(vol, level=0.2, bipolar=True)
+    scene.isosurface(vol, level=0.2, material="modern-matte")
+
+    # Under default modern-matte, auto isosurfaces compile as explicit "glossy",
+    # while explicit material="modern-matte" stays "modern-matte".
+    doc_matte = scene.compile()
+    assert [mb.material for mb in doc_matte.meshBuffers] == ["glossy", "glossy", "modern-matte"]
+
+    # Switching scene.material later updates auto isosurfaces (e.g. inherits 2d),
+    # without touching explicit overrides.
+    scene.material = "2d"
+    doc_2d = scene.compile()
+    assert [mb.material for mb in doc_2d.meshBuffers] == [None, None, "modern-matte"]
+    dumped_2d = doc_2d.model_dump()
+    assert "material" not in dumped_2d["meshBuffers"][0]
+    assert dumped_2d["meshBuffers"][2]["material"] == "modern-matte"
+
+    # Deepcopy and pickle retain auto-material tracking.
+    scene.material = "modern-matte"
+    for clone in (copy.deepcopy(scene), pickle.loads(pickle.dumps(scene))):
+        assert [mb.material for mb in clone.compile().meshBuffers] == [
+            "glossy",
+            "glossy",
+            "modern-matte",
+        ]

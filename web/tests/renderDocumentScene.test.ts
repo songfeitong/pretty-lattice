@@ -54,9 +54,10 @@ test("both opacity passes separate unlit solids, including split cylinders and a
   }
   const { opaque, transparent, maxTransparentLayers, dispose } = buildSceneBatches(prepareRenderDocument(doc));
   for (const pass of [opaque, transparent]) {
-    expect(pass.solids.map(b => [b.shading, b.target, b.mesh.instanceCount])).toEqual([
-      ["lit", "atom", 2], ["lit", "bond", 2], ["lit", "bond", 2], ["lit", "polyhedron", 1],
-      ["unlit", "atom", 1], ["unlit", "bond", 2], ["unlit", "bond", 2], ["unlit", "polyhedron", 1],
+    expect(pass.solids.map(b => [b.material, b.target, b.mesh.instanceCount])).toEqual([
+      ["modern-matte", "atom", 2], ["modern-matte", "bond", 2], ["modern-matte", "bond", 2],
+      ["modern-matte", "polyhedron", 1],
+      ["2d", "atom", 1], ["2d", "bond", 2], ["2d", "bond", 2], ["2d", "polyhedron", 1],
     ]);
   }
   expect(maxTransparentLayers).toBe(16);

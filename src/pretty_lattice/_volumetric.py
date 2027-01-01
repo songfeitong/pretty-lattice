@@ -15,9 +15,9 @@ from numpy.typing import ArrayLike
 from ._buffers import check_buffer_budget
 from ._marching_cubes import extract
 from ._slices import SliceSummary, rasterize
-from ._styles import Color, colors, values
+from ._styles import Color, colors, materials, values
 from .geometry import _array
-from .render_document import MeshBuffer, Shading, SlicePlane
+from .render_document import MaterialPreset, MeshBuffer, Shading, SlicePlane
 from .volume import Volume
 
 type Bounds = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
@@ -35,6 +35,7 @@ class IsosurfaceSummary:
 class VolumePrimitives:
     def __init__(self):
         self._mesh_buffers: list[MeshBuffer] = []
+        self._isosurface_auto_material: list[bool] = []
         self._slices: list[SlicePlane] = []
         self._buffer_assets: dict[str, bytes] = {}
 
@@ -68,13 +69,20 @@ class VolumePrimitives:
         bounds: Bounds | None = None,
         side: Literal["auto", "front", "double"] = "auto",
         shading: Shading = "lit",
+        material: MaterialPreset | None = None,
         flat_shading: bool = False,
     ) -> IsosurfaceSummary:
-        """Extract a level in volume.unit. Bounds are fractional and may span many cells."""
+        """Extract a level in volume.unit. Bounds are fractional and may span many cells.
+
+        When material is omitted, modern-matte scenes compile isosurfaces as
+        "glossy" for clearer curved-surface depth; other scene materials are
+        inherited directly.
+        """
         if not isinstance(level, Real) or not math.isfinite(level) or (bipolar and level <= 0):
             raise ValueError("Expected a finite level, positive for bipolar surfaces.")
         if inside not in ("above", "below") or side not in ("auto", "front", "double"):
             raise ValueError("Invalid inside or side.")
+        mat = materials(material, 1)[0]
         if cap is None:
             cap = all(volume.pbc)
         bounds = self._bounds(volume, bounds)
@@ -115,11 +123,13 @@ class VolumePrimitives:
                     shading=shading,
                     side=mode if side == "auto" else side,
                     flatShading=flat_shading,
+                    **({"material": mat} if mat else {}),
                 )
             )
             assets[digest] = data
         check_buffer_budget(assets)
         self._mesh_buffers.extend(meshes)
+        self._isosurface_auto_material.extend([not mat] * len(meshes))
         self._buffer_assets = assets
         return IsosurfaceSummary(
             tuple(item[0] for item in levels),

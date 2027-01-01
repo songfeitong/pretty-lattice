@@ -248,3 +248,42 @@ test("one-shot and worker fetch authenticated buffers and report HTTP errors in 
   expect(errors).toHaveLength(2);
   for (const error of errors) expect(error).toMatchObject({ code: "render-buffer-fetch-failed", stage: "resolve" });
 });
+
+test("per-object material validates presets, rejects null, buckets cleanly, and triggers 2d fallback lights", async () => {
+  const base = allPrimitives();
+  for (const key of ["spheres", "cylinders", "arrows", "meshes"] as const) {
+    for (const bad of [null, "glass", 42]) {
+      const next = structuredClone(base);
+      (next[key][0] as Record<string, unknown>).material = bad;
+      expect(() => validateRenderDocument(next)).toThrow(`/${key}/0/material`);
+    }
+  }
+  for (const bad of [null, "glass"]) {
+    expect(() => validateRenderDocument(fixture({ meshBuffers: [{ ...mesh, material: bad as never }] })))
+      .toThrow("/meshBuffers/0/material");
+  }
+
+  const mixed = fixture({
+    material: "2d",
+    spheres: [
+      { center: [0, 0, 0], radius: 0.4, color: "#ff0000", opacity: 1 },
+      { center: [1, 0, 0], radius: 0.4, color: "#00ff00", opacity: 1, material: "glossy" },
+      { center: [2, 0, 0], radius: 0.4, color: "#0000ff", opacity: 1, material: "glossy", shading: "unlit" },
+    ],
+  });
+  const batches = buildSceneBatches(prepareRenderDocument(validateRenderDocument(mixed)));
+  expect(batches.hasLitObjects).toBe(true);
+  expect(batches.opaque.solids.map(s => [s.material, s.mesh.instanceCount])).toEqual([
+    ["glossy", 1],
+    ["2d", 2],
+  ]);
+  batches.dispose();
+
+  const pure2d = fixture({
+    material: "2d",
+    spheres: [{ center: [0, 0, 0], radius: 0.4, color: "#ff0000", opacity: 1, material: "glossy", shading: "unlit" }],
+  });
+  const pureBatches = buildSceneBatches(prepareRenderDocument(validateRenderDocument(pure2d)));
+  expect(pureBatches.hasLitObjects).toBe(false);
+  pureBatches.dispose();
+});

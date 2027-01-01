@@ -7,10 +7,19 @@ import { setBatchedInstanceRgba } from "../scene/batchedInstanceRgba";
 import type { StructureMaterialTarget } from "../scene/materialPresetResolver";
 import { EXPORT_SCENE_MESH_DETAIL_PRESETS } from "../scene/StructureSceneObjects";
 import { localPoint, type PreparedRenderDocument } from "./projection";
-import { isVisible, type DocumentMesh, type RenderDocument, type Shading, type Vec3 } from "./schema";
+import {
+  isVisible, type DocumentMesh, type MaterialPreset, type RenderDocument, type Shading, type Vec3,
+} from "./schema";
+
+export function effectiveMaterial(
+  item: { shading?: Shading; material?: MaterialPreset },
+  sceneMaterial: MaterialPreset,
+): MaterialPreset {
+  return item.shading === "unlit" ? "2d" : (item.material ?? sceneMaterial);
+}
 
 export interface SolidBatch {
-  shading: Shading;
+  material: MaterialPreset;
   target: StructureMaterialTarget;
   mesh: BatchedMesh;
   side?: DocumentMesh["side"];
@@ -79,7 +88,7 @@ function surfaceBatch(items: DocumentMesh[], origin: Vec3) {
 }
 
 export interface Tube {
-  shading: Shading;
+  material: MaterialPreset;
   kind: "cylinder" | "arrow";
   shape: 0 | 1 | 2 | 3;
   start: Vec3;
@@ -95,24 +104,26 @@ export function* tubeParts({ document: doc, origin }: PreparedRenderDocument): G
     if (!isVisible(c)) continue;
     const start = localPoint(c.start, origin);
     const end = localPoint(c.end, origin);
-    const { radius, opacity, shading = "lit" } = c;
+    const { radius, opacity } = c;
+    const material = effectiveMaterial(c, doc.material);
     if (c.startColor === c.endColor) {
-      yield { kind: "cylinder", shape: 0, start, end, radius, color: c.startColor, opacity, shading };
+      yield { kind: "cylinder", shape: 0, start, end, radius, color: c.startColor, opacity, material };
     } else {
       const middle = mid.set(...start).lerp(new Vector3(...end), 0.5).toArray();
-      yield { kind: "cylinder", shape: 1, start, end: middle, radius, color: c.startColor, opacity, shading };
-      yield { kind: "cylinder", shape: 2, start: middle, end, radius, color: c.endColor, opacity, shading };
+      yield { kind: "cylinder", shape: 1, start, end: middle, radius, color: c.startColor, opacity, material };
+      yield { kind: "cylinder", shape: 2, start: middle, end, radius, color: c.endColor, opacity, material };
     }
   }
   for (const arrow of doc.arrows) {
     if (!isVisible(arrow)) continue;
     const start = localPoint(arrow.start, origin);
     const end = localPoint(arrow.end, origin);
-    const { color, opacity, shading = "lit" } = arrow;
+    const { color, opacity } = arrow;
+    const material = effectiveMaterial(arrow, doc.material);
     const tip = new Vector3(...end);
     const base = mid.set(...start).sub(tip).setLength(arrow.headLength).add(tip).toArray();
-    yield { kind: "arrow", shape: 0, start, end: base, radius: arrow.shaftRadius, color, opacity, shading };
-    yield { kind: "arrow", shape: 3, start: base, end, radius: arrow.headRadius, color, opacity, shading };
+    yield { kind: "arrow", shape: 0, start, end: base, radius: arrow.shaftRadius, color, opacity, material };
+    yield { kind: "arrow", shape: 3, start: base, end, radius: arrow.headRadius, color, opacity, material };
   }
 }
 
@@ -122,7 +133,7 @@ export type SolidGroup =
   | { kind: "mesh"; items: DocumentMesh[] };
 
 export function buildSolidBatch(
-  group: SolidGroup, shading: Shading, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
+  group: SolidGroup, material: MaterialPreset, { document: doc, origin }: PreparedRenderDocument, transparent: boolean,
 ): SolidBatch {
   const detail = EXPORT_SCENE_MESH_DETAIL_PRESETS[doc.export.meshQuality];
   const segments = detail.bondRadialSegments;
@@ -132,7 +143,7 @@ export function buildSolidBatch(
   function batch(mesh: BatchedMesh, target: StructureMaterialTarget) {
     // Peeling selects the nearest fragment independently of instance order.
     mesh.sortObjects = !transparent;
-    return { mesh, target, shading };
+    return { mesh, target, material };
   }
   if (group.kind === "mesh") {
     const { side = "double", flatShading = false } = group.items[0]!;

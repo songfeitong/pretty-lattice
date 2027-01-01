@@ -232,6 +232,7 @@ scene.render("density.png")
 - Cube coordinates use Bohr for positive grid counts and Å for negative counts. Override with `length_unit` if needed. The field defaults to raw values. For known density data use `pl.Volume.from_cube("density.cube", unit="e/bohr^3").to_unit("e/A^3")`.
 - For aligned grids with identical units, `delta = ab - a - b` retains the structure of `ab`. Use `scene.isosurface(delta, level=0.002, bipolar=True)` and a diverging slice palette such as `"RdBu_r"`. For a low-energy region use `inside="below"`.
 - Bounds and Miller-plane `through` are fractional. Periodic grids default to the matching scene repeats and cap only the outer box. To center a corner atom use `bounds=((-0.5, 0.5),) * 3`. For a Cartesian slice pass `origin`, `u` and `v` in Å instead of Miller indices. Resolution pairs are (width, height) and the first row lies along the bottom edge.
+- Per-object `material` overrides (`"modern-matte"`, `"classic-matte"`, `"glossy"`, `"metallic"`, `"2-5d"`, `"2d"`) work on `atoms.set()`, `bonds.set()`, `spheres()`, `cylinders()`, `arrows()`, `mesh()`, `polygon()`, and `isosurface()` (pass `material=None` to restore scene inheritance). Under `scene.material = "modern-matte"`, `isosurface()` defaults to `"glossy"` at compile time so curved lobes read clearly against matte atoms; other scene presets are inherited directly. `shading="unlit"` always takes precedence over `material`.
 
 ### Units and export checks
 

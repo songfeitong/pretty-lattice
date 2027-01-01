@@ -178,3 +178,23 @@ def test_cross_language_render_document_conformance():
         payload = {**base, **case["patch"]}
         with pytest.raises(ValidationError):
             RenderDocument.model_validate(payload)
+
+
+def test_primitive_material_rejects_null_and_unknown(document):
+    import copy
+
+    for collection in ("spheres", "cylinders", "arrows", "meshes"):
+        for bad in (None, "plastic", 123):
+            mutated = copy.deepcopy(document)
+            mutated[collection][0]["material"] = bad
+            with pytest.raises(ValidationError):
+                RenderDocument.model_validate(mutated)
+        valid = copy.deepcopy(document)
+        valid[collection][0]["material"] = "glossy"
+        doc = RenderDocument.model_validate(valid)
+        assert doc.model_dump()[collection][0]["material"] == "glossy"
+    # Lines do not accept material.
+    bad_line = copy.deepcopy(document)
+    bad_line["lines"][0]["material"] = "glossy"
+    with pytest.raises(ValidationError):
+        RenderDocument.model_validate(bad_line)

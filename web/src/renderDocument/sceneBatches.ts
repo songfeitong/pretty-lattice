@@ -1,7 +1,9 @@
 import { buildLineBatch, lineSegments, type Segment } from "./lineBatches";
 import type { PreparedRenderDocument } from "./projection";
-import { isVisible, lineStyleKey, type RenderDocument } from "./schema";
-import { buildSolidBatch, tubeParts, type SolidBatch, type SolidGroup, type Tube } from "./solidBatches";
+import { isVisible, lineStyleKey, MATERIAL_PRESETS, type MaterialPreset, type RenderDocument } from "./schema";
+import {
+  buildSolidBatch, effectiveMaterial, tubeParts, type SolidBatch, type SolidGroup, type Tube,
+} from "./solidBatches";
 import { buildSurfaceMeshes } from "./surfaceMeshes";
 
 function solidBuckets() {
@@ -14,19 +16,21 @@ function solidBuckets() {
 }
 
 function buckets() {
+  const byMaterial = new Map<MaterialPreset, ReturnType<typeof solidBuckets>>(
+    MATERIAL_PRESETS.map(preset => [preset, solidBuckets()]),
+  );
   return {
-    lit: solidBuckets(),
-    unlit: solidBuckets(),
+    byMaterial,
     strokes: new Map<string, Segment[]>(),
   };
 }
 
 function buildPass(items: ReturnType<typeof buckets>, prepared: PreparedRenderDocument, transparent: boolean) {
   const solids: SolidBatch[] = [];
-  for (const shading of ["lit", "unlit"] as const) {
-    const group = items[shading];
+  for (const preset of MATERIAL_PRESETS) {
+    const group = items.byMaterial.get(preset)!;
     function emit(batch: SolidGroup) {
-      if (batch.items.length) solids.push(buildSolidBatch(batch, shading, prepared, transparent));
+      if (batch.items.length) solids.push(buildSolidBatch(batch, preset, prepared, transparent));
     }
     emit({ kind: "sphere", items: group.spheres });
     emit({ kind: "cylinder", items: group.cylinders });
@@ -45,15 +49,15 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
   const pass = ({ opacity }: { opacity: number }) => opacity < 1 ? translucent : solid;
 
   for (const sphere of doc.spheres) {
-    if (isVisible(sphere)) pass(sphere)[sphere.shading ?? "lit"].spheres.push(sphere);
+    if (isVisible(sphere)) pass(sphere).byMaterial.get(effectiveMaterial(sphere, doc.material))!.spheres.push(sphere);
   }
   for (const tube of tubeParts(prepared)) {
-    const group = pass(tube)[tube.shading];
+    const group = pass(tube).byMaterial.get(tube.material)!;
     (tube.kind === "arrow" ? group.arrows : group.cylinders).push(tube);
   }
   for (const mesh of doc.meshes) {
     if (!isVisible(mesh) || !mesh.triangles.length) continue;
-    const { meshes } = pass(mesh)[mesh.shading ?? "lit"];
+    const { meshes } = pass(mesh).byMaterial.get(effectiveMaterial(mesh, doc.material))!;
     const key = [mesh.side ?? "double", mesh.flatShading ?? false].join(":");
     const group = meshes.get(key);
     if (group) group.push(mesh);
@@ -91,5 +95,9 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
     { ...opaque, direct: surfaces.opaque, peel: false },
     { ...transparent, direct: surfaces.transparent, peel: true },
   ];
-  return { opaque, transparent, passes, maxTransparentLayers, dispose };
+  const hasLitObjects = passes.some(p =>
+    p.solids.some(s => s.material !== "2d")
+    || p.direct.meshes.some(({ item }) => effectiveMaterial(item, doc.material) !== "2d"),
+  );
+  return { opaque, transparent, passes, maxTransparentLayers, hasLitObjects, dispose };
 }

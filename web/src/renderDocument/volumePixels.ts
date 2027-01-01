@@ -118,10 +118,32 @@ async function checkMeshes(mesh: MeshBuffer) {
     const result = await executeRenderJob({ kind: "document", fileName: "lobes", document: doc({ meshBuffers }) }, { loadBuffer });
     return { warnings: result.meta.warnings.map(w => w.code), driver: result.meta.webglRenderer };
   }
+  // Per-object material mixing: modern-matte atoms + glossy isosurface + metallic sphere.
+  const glossyMatte = await pixels(doc({
+    material: "modern-matte",
+    meshBuffers: [{ ...mesh, material: "glossy", color: "#ba9240", opacity: 0.62 }],
+    spheres: [
+      { center: [-0.8, 0, 0], radius: 0.35, color: "#808080", opacity: 1, material: "metallic" },
+      { center: [0.8, 0, 0], radius: 0.35, color: "#808080", opacity: 1 },
+    ],
+  }));
+  // 2d scene with explicit lit glossy sphere gets fallback studio lighting (non-black shaded)
+  // while 2d sphere and glossy+unlit sphere render exact flat sRGB colors.
+  const mixed2d = await pixels(doc({
+    material: "2d",
+    background: "#000000",
+    spheres: [
+      { center: [-0.8, 0, 0], radius: 0.35, color: "#ff0000", opacity: 1 },
+      { center: [0, 0, 0], radius: 0.35, color: "#ffffff", opacity: 1, material: "glossy" },
+      { center: [0.8, 0, 0], radius: 0.35, color: "#00ff00", opacity: 1, material: "glossy", shading: "unlit" },
+    ],
+  }));
   return {
     changed, identical, explicit: explicit.at(64), faces: faces.at(64),
     materials: [...materials], mixed: mixed.at(64), reverse: reverse.at(64),
     front: await lobes("front"), double: await lobes("double"),
+    glossyMatteLeft: glossyMatte.at(26), glossyMatteRight: glossyMatte.at(102),
+    mixed2dLeft: mixed2d.at(26), mixed2dCenter: mixed2d.at(64), mixed2dRight: mixed2d.at(102),
   };
 }
 
