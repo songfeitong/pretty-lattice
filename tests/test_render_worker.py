@@ -129,6 +129,15 @@ def test_idle_shutdown_ignores_status_probes(private_runtime, monkeypatch):
     assert not list(private_runtime.glob("*.json"))
 
 
+def test_worker_fingerprint_normalizes_relative_interpreter_paths(monkeypatch):
+    expected = runtime.fingerprint(BROWSER, "auto", 5.0)
+    path = BROWSER.parent / ".." / BROWSER.parent.name / BROWSER.name
+    monkeypatch.setattr(sys, "executable", str(path))
+    assert runtime.fingerprint(BROWSER, "auto", 5.0) == expected
+    monkeypatch.setattr(sys, "prefix", str(BROWSER.parent / "other-environment"))
+    assert runtime.fingerprint(BROWSER, "auto", 5.0) != expected
+
+
 def test_linux_fingerprint_tracks_display(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("DISPLAY", raising=False)

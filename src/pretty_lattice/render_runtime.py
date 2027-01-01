@@ -72,7 +72,10 @@ def fingerprint(browser: Path, backend: Backend, idle: float) -> str:
         info = path.stat()
         add((path, info.st_mtime_ns, info.st_size))
 
-    add((PROTOCOL_VERSION, __version__, package, sys.executable, sys.prefix, backend, idle))
+    # A relative invocation can leave ".." in sys.executable. The child
+    # normalizes it on launch. Keep the venv symlink intact in both processes.
+    executable = os.path.normpath(sys.executable)
+    add((PROTOCOL_VERSION, __version__, package, executable, sys.prefix, backend, idle))
     if sys.platform.startswith("linux"):
         add(display_environment())
     stamp(browser.resolve())
