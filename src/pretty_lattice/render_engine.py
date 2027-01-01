@@ -290,6 +290,7 @@ def render_document(
     verbose: bool = False,
     no_daemon: Literal[True] = True,
 ) -> RenderedFigure:
+    """Snapshot and validate JSON, fonts and buffers before launching a one-shot browser."""
     if not no_daemon:
         raise ValueError("Use render_client.render_document for daemon rendering.")
     _validate_browser_options(backend, timeout)

@@ -207,22 +207,28 @@ class Scene(Primitives):
         if isinstance(fog, (tuple, list)):
             start, amount = fog
             fog = dict(start=start, amount=amount)
-        return RenderDocument(
-            version=1,
-            camera=deepcopy(camera),
-            frame=self.frame if frame is None else frame,
-            background=self.background if background is None else _background(background),
-            material=self.material,
-            lighting=dict(intensityScale=self.lighting_scale),
-            fog=fog,
-            spheres=self._atom_spheres() + deepcopy(self._spheres),
-            cylinders=self._bond_cylinders() + deepcopy(self._cylinders),
-            arrows=deepcopy(self._arrows),
-            meshes=deepcopy(self._meshes),
-            lines=deepcopy(self._lines),
-            labels=deepcopy(self._labels),
-            export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
-        ).with_font_assets(self._font_assets)
+        return (
+            RenderDocument(
+                version=1,
+                camera=deepcopy(camera),
+                frame=self.frame if frame is None else frame,
+                background=self.background if background is None else _background(background),
+                material=self.material,
+                lighting=dict(intensityScale=self.lighting_scale),
+                fog=fog,
+                spheres=self._atom_spheres() + deepcopy(self._spheres),
+                cylinders=self._bond_cylinders() + deepcopy(self._cylinders),
+                arrows=deepcopy(self._arrows),
+                meshes=deepcopy(self._meshes),
+                meshBuffers=deepcopy(self._mesh_buffers),
+                slices=deepcopy(self._slices),
+                lines=deepcopy(self._lines),
+                labels=deepcopy(self._labels),
+                export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
+            )
+            .with_font_assets(self._font_assets)
+            .with_buffer_assets(self._buffer_assets)
+        )
 
     def render(
         self,

@@ -93,6 +93,13 @@ function hex(value: unknown, path: string): HexColor {
   return value as HexColor;
 }
 
+function sha256(value: unknown, path: string) {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
+    invalid(path, "expected a lowercase SHA-256 digest");
+  }
+  return value;
+}
+
 const dimensions = { widthPx: pixels, heightPx: pixels };
 const fit = object({ mode: choice("fit"), ...dimensions, paddingPx: nonnegative });
 const fixed = object({ mode: choice("fixed"), ...dimensions, pixelsPerAngstrom: positive });
@@ -113,12 +120,47 @@ const shading = optional(choice("lit", "unlit"));
 const solidPaint = { ...paint, shading };
 const segment = { start: vec3, end: vec3 };
 const stroke = { ...paint, widthPx: positive };
+const meshPaint = {
+  ...solidPaint,
+  side: optional(choice("front", "double")),
+  flatShading: optional((value, path) => {
+    if (typeof value !== "boolean") invalid(path, "expected a boolean");
+    return value;
+  }),
+};
+const MAX_TRIANGLES = 500_000;
+const MAX_BUFFERS = 64;
+const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const mesh = object({
   vertices: array(vec3),
-  triangles: array(vec3, 500_000),
-  ...solidPaint,
+  triangles: array(vec3, MAX_TRIANGLES),
+  normals: optional(array(vec3)),
+  ...meshPaint,
   depthMode: choice("shell"),
   edges: nullable(object(stroke)),
+});
+
+const meshBuffer = object({
+  sha256,
+  layout: choice("p3f32-n3f32-i3u32-le"),
+  meshOrigin: vec3,
+  vertexCount: numberWhere(n => Number.isSafeInteger(n) && n >= 3, "expected an integer >= 3"),
+  triangleCount: numberWhere(n => Number.isInteger(n) && n >= 1 && n <= MAX_TRIANGLES,
+    "expected an integer in [1, 500000]"),
+  ...meshPaint,
+});
+const sliceDimension = numberWhere(n => Number.isInteger(n) && n >= 1 && n <= 4096,
+  "expected an integer in [1, 4096]");
+const slicePlane = object({
+  sha256,
+  layout: choice("rgba8-srgb"),
+  width: sliceDimension,
+  height: sliceDimension,
+  origin: vec3,
+  u: vec3,
+  v: vec3,
+  opacity: fraction,
+  filter: optional(choice("nearest", "linear")),
 });
 
 const documentSchema = object({
@@ -137,6 +179,8 @@ const documentSchema = object({
     ...segment, shaftRadius: positive, headRadius: positive, headLength: positive, ...solidPaint,
   }), 100_000),
   meshes: array(mesh),
+  meshBuffers: optional(array(meshBuffer, MAX_BUFFERS)),
+  slices: optional(array(slicePlane, MAX_BUFFERS)),
   lines: array(object({
     ...segment, ...stroke, dash: nullable(object({ length: positive, gap: positive })),
   }), 250_000),
@@ -152,12 +196,7 @@ const documentSchema = object({
       if (typeof value !== "string" || !value.length) invalid(path, "expected non-empty text");
       return value;
     },
-    font: optional((value, path) => {
-      if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
-        invalid(path, "expected a lowercase SHA-256 digest");
-      }
-      return value;
-    }),
+    font: optional(sha256),
     fontSizePx: positive,
     ...paint,
     align: choice("left", "center", "right"),
@@ -173,6 +212,8 @@ const documentSchema = object({
 export type RenderDocument = ReturnType<typeof documentSchema>;
 export type Shading = ReturnType<typeof shading>;
 export type DocumentMesh = RenderDocument["meshes"][number];
+export type MeshBuffer = ReturnType<typeof meshBuffer>;
+export type SlicePlane = ReturnType<typeof slicePlane>;
 export type DocumentLine = RenderDocument["lines"][number];
 export type DocumentLabel = RenderDocument["labels"][number];
 export type Stroke = NonNullable<DocumentMesh["edges"]> & { dash?: DocumentLine["dash"] };
@@ -184,6 +225,31 @@ export function isVisible({ opacity }: { opacity: number }): boolean {
 
 export function lineStyleKey({ widthPx, dash, opacity }: Stroke): string {
   return [widthPx, dash?.length, dash?.gap, opacity < 1].join(":");
+}
+
+export function documentBufferSizes(doc: RenderDocument) {
+  const sizes = new Map<string, number>();
+  let total = 0;
+  function add(id: string, size: number, path: string) {
+    if (!Number.isSafeInteger(size) || size > MAX_BUFFER_BYTES) invalid(path, "buffer exceeds 32 MiB");
+    if (sizes.has(id)) {
+      if (sizes.get(id) !== size) invalid(path, "conflicting sizes for the same buffer");
+      return;
+    }
+    sizes.set(id, size);
+    if (sizes.size > MAX_BUFFERS) invalid(path, "maximum number of distinct buffers is 64");
+    total += size;
+    if (total > MAX_BUFFER_BYTES) invalid(path, "total buffer budget exceeds 32 MiB");
+  }
+  doc.meshBuffers?.forEach(({ sha256, vertexCount, triangleCount }, i) => {
+    add(sha256, 24 * vertexCount + 12 * triangleCount, `/meshBuffers/${i}`);
+  });
+  const meshes = new Set(sizes.keys());
+  doc.slices?.forEach(({ sha256, width, height }, i) => {
+    if (meshes.has(sha256)) invalid(`/slices/${i}/sha256`, "a mesh buffer cannot also be a slice");
+    add(sha256, 4 * width * height, `/slices/${i}`);
+  });
+  return sizes;
 }
 
 export function validateRenderDocument(value: unknown): RenderDocument {
@@ -225,10 +291,18 @@ export function validateRenderDocument(value: unknown): RenderDocument {
   const ab = new Vector3();
   const ac = new Vector3();
   let count = 0;
-  doc.meshes.forEach(({ vertices, triangles, edges }, index) => {
+  doc.meshes.forEach(({ vertices, triangles, edges, normals, flatShading }, index) => {
+    if (normals) {
+      const path = `/meshes/${index}`;
+      if (flatShading) invalid(`${path}/flatShading`, "flat shading conflicts with explicit normals");
+      if (normals.length !== vertices.length) invalid(`${path}/normals`, "expected one normal per vertex");
+      normals.forEach((normal, i) => {
+        if (Math.hypot(...normal) <= 1e-12) invalid(`${path}/normals/${i}`, "normal is too short");
+      });
+    }
     if (edges && triangles.length) checkStyle(edges, `/meshes/${index}/edges`);
     count += triangles.length;
-    if (count > 500_000) invalid("/meshes", "total triangle budget exceeded");
+    if (count > MAX_TRIANGLES) invalid("/meshes", "total triangle budget exceeded");
     triangles.forEach(([a, b, c], i) => {
       if (a === b || b === c || a === c ||
           ![a, b, c].every(v => Number.isInteger(v) && v >= 0 && v < vertices.length)) {
@@ -245,5 +319,14 @@ export function validateRenderDocument(value: unknown): RenderDocument {
       }
     });
   });
+  doc.meshBuffers?.forEach(({ triangleCount }, i) => {
+    count += triangleCount;
+    if (count > MAX_TRIANGLES) invalid(`/meshBuffers/${i}/triangleCount`, "total triangle budget exceeded");
+  });
+  doc.slices?.forEach(({ u, v }, i) => {
+    const normal = ab.set(...u).cross(ac.set(...v));
+    if (!(Math.hypot(normal.x, normal.y, normal.z) > 1e-10)) invalid(`/slices/${i}`, "degenerate slice plane");
+  });
+  documentBufferSizes(doc);
   return doc;
 }

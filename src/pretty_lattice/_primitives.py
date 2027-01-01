@@ -12,6 +12,7 @@ from numpy.typing import ArrayLike
 
 from ._fonts import check_font_budget, read_font
 from ._styles import Color, Numeric, Shadings, colors, shadings, values
+from ._volumetric import VolumePrimitives
 from .geometry import _array, frame_from_edges
 from .render_document import (
     MAX_CYLINDERS,
@@ -336,8 +337,9 @@ class Arrows(_Between):
         )
 
 
-class Primitives:
+class Primitives(VolumePrimitives):
     def __init__(self):
+        super().__init__()
         self._spheres = []
         self._cylinders = []
         self._arrows = []
@@ -479,6 +481,9 @@ class Primitives:
         opacity: float = 1.0,
         edges: EdgeStyle | None = None,
         shading: Shading = "lit",
+        normals: ArrayLike | None = None,
+        flat_shading: bool = False,
+        side: Literal["front", "double"] = "double",
     ) -> None:
         """Draw indexed triangles. Vertices use Å and edge widths use px."""
         rgb, alpha = _styles(color, opacity, 1)
@@ -496,6 +501,9 @@ class Primitives:
                 depthMode="shell",
                 shading=shading,
                 edges=edges,
+                flatShading=flat_shading,
+                side=side,
+                **({"normals": _points(normals).tolist()} if normals is not None else {}),
             )
         )
 
@@ -507,6 +515,8 @@ class Primitives:
         opacity: float = 1.0,
         edges: EdgeStyle | None = None,
         shading: Shading = "lit",
+        flat_shading: bool = False,
+        side: Literal["front", "double"] = "double",
     ) -> None:
         """Draw a planar convex polygon in boundary order. Vertices use Å and edge widths use px."""
         points = _points(vertices)
@@ -523,4 +533,13 @@ class Primitives:
         if (turns <= 1e-10).any() or not np.isclose(angles.sum(), 2 * np.pi):
             raise ValueError("Expected a convex polygon in boundary order.")
         triangles = [[0, i, i + 1] for i in range(1, len(points) - 1)]
-        self.mesh(points, triangles, color=color, opacity=opacity, edges=edges, shading=shading)
+        self.mesh(
+            points,
+            triangles,
+            color=color,
+            opacity=opacity,
+            edges=edges,
+            shading=shading,
+            flat_shading=flat_shading,
+            side=side,
+        )

@@ -29,6 +29,9 @@ class RenderJob:
     kind: Literal["crystal", "document"] = "crystal"
     expected_width: int | None = None
     expected_height: int | None = None
+    buffer_assets: Mapping[str, bytes] = field(
+        default_factory=lambda: MappingProxyType({}), repr=False
+    )
     font_assets: Mapping[str, bytes] = field(
         default_factory=lambda: MappingProxyType({}), repr=False
     )
@@ -107,6 +110,7 @@ class RenderJob:
             kind="document",
             expected_width=document.frame.widthPx,
             expected_height=document.frame.heightPx,
+            buffer_assets=MappingProxyType(dict(document.buffer_assets)),
             font_assets=MappingProxyType(dict(document.font_assets)),
         )
 

@@ -15,12 +15,14 @@ from pydantic import (
     model_validator,
 )
 
+from pretty_lattice._buffers import MAX_BUFFER_BYTES, MAX_BUFFERS, MAX_TOTAL_BUFFER_BYTES, AssetId
 from pretty_lattice._fonts import MAX_FONT_BYTES, MAX_FONTS, MAX_TOTAL_FONT_BYTES, FontId
 from pretty_lattice.figure_spec import FigureSpec, dump_figure_spec
 from pretty_lattice.render_document import ProjectionMetadata, RenderDocument
 
 Backend = Literal["auto", "gpu", "software"]
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
+MAX_DOCUMENT_PAYLOAD_BYTES = 64 * 1024 * 1024
 MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_QUEUED_DOCUMENT_BYTES = 64 * 1024 * 1024
 MAX_RENDER_BYTES = 64 * 1024 * 1024
@@ -46,6 +48,10 @@ def _encode_document(
     if isinstance(document, bytes):
         document = RenderDocument.model_validate_json(raw)
     document.validate_font_assets()
+    document.validate_buffer_assets()
+    total = len(raw) + sum(map(len, document.font_assets.values()))
+    if total + sum(map(len, document.buffer_assets.values())) > MAX_DOCUMENT_PAYLOAD_BYTES:
+        raise ValueError("Document payload exceeds 64 MiB.")
     return raw, document
 
 
@@ -192,10 +198,16 @@ class FontEntry(_RenderMessage):
     size: PositiveInt = Field(le=MAX_FONT_BYTES)
 
 
+class BufferEntry(_RenderMessage):
+    sha256: AssetId
+    size: PositiveInt = Field(le=MAX_BUFFER_BYTES)
+
+
 class DocumentWorkerRequest(_WorkerRequest):
     kind: Literal["document"]
     documentSize: PositiveInt = Field(le=MAX_DOCUMENT_BYTES)
     fonts: list[FontEntry] = Field(max_length=MAX_FONTS)
+    buffers: list[BufferEntry] = Field(default_factory=list, max_length=MAX_BUFFERS)
 
     @model_validator(mode="after")
     def _check_manifest(self) -> Self:
@@ -203,15 +215,21 @@ class DocumentWorkerRequest(_WorkerRequest):
             raise ValueError("Duplicate font in manifest.")
         if sum(font.size for font in self.fonts) > MAX_TOTAL_FONT_BYTES:
             raise ValueError("Total custom font size exceeds 32 MiB.")
+        if len({entry.sha256 for entry in self.buffers}) != len(self.buffers):
+            raise ValueError("Duplicate buffer in manifest.")
+        if sum(entry.size for entry in self.buffers) > MAX_TOTAL_BUFFER_BYTES:
+            raise ValueError("Total buffer size exceeds 32 MiB.")
+        if self.payload_size > MAX_DOCUMENT_PAYLOAD_BYTES:
+            raise ValueError("Document payload exceeds 64 MiB.")
         return self
 
     @property
     def payload_size(self) -> int:
-        return self.documentSize + sum(font.size for font in self.fonts)
+        return self.documentSize + sum(entry.size for entry in (*self.fonts, *self.buffers))
 
     def decode_raw(self, payload: bytes) -> tuple[bytes, RenderDocument]:
         if len(payload) != self.payload_size:
-            raise ValueError("Payload length does not match the document and font manifest.")
+            raise ValueError("Payload length does not match the document and asset manifest.")
         offset = self.documentSize
         raw = payload[:offset]
         document = RenderDocument.model_validate_json(raw)
@@ -219,7 +237,11 @@ class DocumentWorkerRequest(_WorkerRequest):
         for font in self.fonts:
             assets[font.sha256] = payload[offset : offset + font.size]
             offset += font.size
-        return raw, document.with_font_assets(assets)
+        buffers = {}
+        for entry in self.buffers:
+            buffers[entry.sha256] = payload[offset : offset + entry.size]
+            offset += entry.size
+        return raw, document.with_font_assets(assets).with_buffer_assets(buffers)
 
     def decode(self, payload: bytes) -> RenderDocument:
         return self.decode_raw(payload)[1]

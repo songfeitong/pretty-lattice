@@ -27,6 +27,7 @@ from pretty_lattice.render_protocol import (
     MAX_ENVELOPE_BYTES,
     MAX_RENDER_BYTES,
     Backend,
+    BufferEntry,
     CrystalWorkerRequest,
     DocumentWorkerRequest,
     FontEntry,
@@ -242,11 +243,13 @@ def render_document(
     _validate_browser_options(backend, timeout)
     payload, document = _encode_document(document)
     assets = document.font_assets
+    buffers = document.buffer_assets
     options = DocumentWorkerRequest(
         kind="document",
         filename=filename,
         timeout=timeout,
         documentSize=len(payload),
+        buffers=[BufferEntry(sha256=key, size=len(data)) for key, data in buffers.items()],
         fonts=[FontEntry(sha256=key, size=len(data)) for key, data in assets.items()],
     )
     return _render_via_worker(
@@ -259,6 +262,7 @@ def render_document(
         expected_width=document.frame.widthPx,
         expected_height=document.frame.heightPx,
         fonts=tuple(assets.values()),
+        buffers=tuple(buffers.values()),
     )
 
 
@@ -273,8 +277,9 @@ def _render_via_worker(
     expected_width: int | None = None,
     expected_height: int | None = None,
     fonts: tuple[bytes, ...] = (),
+    buffers: tuple[bytes, ...] = (),
 ) -> RenderedFigure:
-    body = pack(options.model_dump_json().encode(), payload, *fonts)
+    body = pack(options.model_dump_json().encode(), payload, *fonts, *buffers)
     executable = discover_browser(browser)
 
     def submit() -> bytes:

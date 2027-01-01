@@ -22,6 +22,9 @@ export type StructureMeshMaterial =
 export function StructureMaterial({
   color,
   depthWrite,
+  flatShading,
+  roughness,
+  metalness,
   materialFamily,
   materialRef,
   onBeforeCompile,
@@ -37,6 +40,9 @@ export function StructureMaterial({
 }: {
   color?: string;
   depthWrite: boolean;
+  flatShading?: boolean;
+  roughness?: number;
+  metalness?: number;
   materialFamily: ResolvedStructureMaterialFamily;
   materialRef?: Ref<StructureMeshMaterial>;
   onBeforeCompile?: Material["onBeforeCompile"];
@@ -55,6 +61,9 @@ export function StructureMaterial({
     transparent ? "transparent" : "opaque",
     vertexColors ? "vertex-colors" : "solid",
     side ?? "front",
+    flatShading,
+    roughness,
+    metalness,
   ].join(":");
   const commonProps = {
     color,
@@ -84,23 +93,27 @@ export function StructureMaterial({
     );
   }
 
+  const litProps = omitUndefined({ flatShading });
   if (materialFamily.material.type === "MeshLambertMaterial") {
     return (
       <meshLambertMaterial
         ref={materialRef as Ref<MeshLambertMaterial>}
         key={materialKey}
         {...presetProps}
+        {...litProps}
         {...resolvedCommonProps}
       />
     );
   }
 
+  const pbrProps = omitUndefined({ flatShading, roughness, metalness });
   if (materialFamily.material.type === "MeshPhysicalMaterial") {
     return (
       <meshPhysicalMaterial
         ref={materialRef as Ref<MeshPhysicalMaterial>}
         key={materialKey}
         {...presetProps}
+        {...pbrProps}
         {...resolvedCommonProps}
       />
     );
@@ -111,6 +124,7 @@ export function StructureMaterial({
       ref={materialRef as Ref<MeshStandardMaterial>}
       key={materialKey}
       {...presetProps}
+      {...pbrProps}
       {...resolvedCommonProps}
     />
   );

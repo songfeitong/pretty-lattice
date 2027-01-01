@@ -13,6 +13,8 @@ export interface SolidBatch {
   shading: Shading;
   target: StructureMaterialTarget;
   mesh: BatchedMesh;
+  side?: DocumentMesh["side"];
+  flatShading?: boolean;
 }
 
 // Three r171 indexes the wall, top and bottom separately. Keep only the
@@ -58,7 +60,17 @@ function surfaceBatch(items: DocumentMesh[], origin: Vec3) {
     const geometry = new BufferGeometry();
     geometry.setAttribute("position", new Float32BufferAttribute(meshPositions(item, origin), 3));
     geometry.setIndex(item.triangles.flat());
-    geometry.computeVertexNormals();
+    if (item.normals) {
+      const normals = new Float32BufferAttribute(3 * item.normals.length, 3);
+      item.normals.forEach(([x, y, z], i) => {
+        const scale = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+        const length = Math.hypot(x / scale, y / scale, z / scale);
+        normals.setXYZ(i, x / scale / length, y / scale / length, z / scale / length);
+      });
+      geometry.setAttribute("normal", normals);
+    } else if (!item.flatShading) {
+      geometry.computeVertexNormals();
+    }
     const id = mesh.addInstance(mesh.addGeometry(geometry));
     geometry.dispose();
     setBatchedInstanceRgba(mesh, id, new Color(item.color), item.opacity);
@@ -122,7 +134,13 @@ export function buildSolidBatch(
     mesh.sortObjects = !transparent;
     return { mesh, target, shading };
   }
-  if (group.kind === "mesh") return batch(surfaceBatch(group.items, origin), "polyhedron");
+  if (group.kind === "mesh") {
+    const { side = "double", flatShading = false } = group.items[0]!;
+    return {
+      ...batch(surfaceBatch(group.items, origin), "polyhedron"),
+      side, flatShading,
+    };
+  }
   if (group.kind === "sphere") {
     const mesh = allocateBatch(group.items.length, [
       new SphereGeometry(1, detail.sphereWidthSegments, detail.sphereHeightSegments),

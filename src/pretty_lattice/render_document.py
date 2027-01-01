@@ -20,6 +20,13 @@ from pydantic import (
     model_validator,
 )
 
+from ._buffers import (
+    MAX_BUFFER_BYTES,
+    MAX_BUFFERS,
+    MAX_TOTAL_BUFFER_BYTES,
+    AssetId,
+    validate_assets,
+)
 from ._fonts import MAX_FONTS, FontId, check_font_budget, font_digest
 
 MAX_CYLINDERS = 250_000
@@ -155,9 +162,37 @@ class Mesh(_Model):
     depthMode: Literal["shell"]
     edges: MeshEdges | None
     shading: Shading = "lit"
+    normals: list[Vec3] | None = None
+    flatShading: bool = False
+    side: Literal["front", "double"] = "double"
+
+    @field_validator("normals", mode="before")
+    @classmethod
+    def _reject_null_normals(cls, value):
+        if value is None:
+            raise ValueError("Omit normals instead of passing null.")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        result = handler(self)
+        if self.normals is None:
+            result.pop("normals", None)
+        if not self.flatShading:
+            result.pop("flatShading", None)
+        if self.side == "double":
+            result.pop("side", None)
+        return result
 
     @model_validator(mode="after")
     def _check_triangles(self) -> Self:
+        if self.normals is not None:
+            if self.flatShading:
+                raise ValueError("Cannot combine normals with flatShading.")
+            if len(self.normals) != len(self.vertices) or any(
+                math.hypot(*n) <= 1e-12 for n in self.normals
+            ):
+                raise ValueError("Expected one non-zero normal per vertex.")
         for i, j, k in self.triangles:
             if min(i, j, k) < 0 or max(i, j, k) >= len(self.vertices):
                 raise ValueError("Triangle index out of bounds.")
@@ -166,6 +201,45 @@ class Mesh(_Model):
             ac = [c[d] - a[d] for d in range(3)]
             if not any(_cross(ab, ac)):
                 raise ValueError("Degenerate triangle.")
+        return self
+
+
+class MeshBuffer(_Model):
+    sha256: AssetId
+    layout: Literal["p3f32-n3f32-i3u32-le"]
+    meshOrigin: Vec3
+    vertexCount: Annotated[int, BeforeValidator(_integer), Field(ge=3)]
+    triangleCount: Annotated[int, BeforeValidator(_integer), Field(ge=1, le=500_000)]
+    color: HexColor
+    opacity: Fraction
+    shading: Shading = "lit"
+    side: Literal["front", "double"] = "front"
+    flatShading: bool = False
+
+    @model_validator(mode="after")
+    def _check_size(self) -> Self:
+        if 24 * self.vertexCount + 12 * self.triangleCount > MAX_BUFFER_BYTES:
+            raise ValueError("Mesh buffer exceeds 32 MiB.")
+        return self
+
+
+class SlicePlane(_Model):
+    sha256: AssetId
+    layout: Literal["rgba8-srgb"]
+    width: Annotated[int, BeforeValidator(_integer), Field(ge=1, le=4096)]
+    height: Annotated[int, BeforeValidator(_integer), Field(ge=1, le=4096)]
+    origin: Vec3
+    u: Vec3
+    v: Vec3
+    opacity: Fraction
+    filter: Literal["nearest", "linear"] = "linear"
+
+    @model_validator(mode="after")
+    def _check_area(self) -> Self:
+        if 4 * self.width * self.height > MAX_BUFFER_BYTES:
+            raise ValueError("Slice buffer exceeds 32 MiB.")
+        if not math.hypot(*_cross(self.u, self.v)) > 1e-10:
+            raise ValueError("Slice axes must span a non-zero area.")
         return self
 
 
@@ -214,6 +288,7 @@ class Export(_Model):
 
 
 class RenderDocument(_Model):
+    _buffer_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
     _font_assets: dict[str, bytes] = PrivateAttr(default_factory=dict)
 
     version: Annotated[Literal[1], BeforeValidator(_integer)]
@@ -230,6 +305,31 @@ class RenderDocument(_Model):
     lines: list[Line] = Field(max_length=250_000)
     labels: list[Label] = Field(max_length=10_000)
     export: Export
+    meshBuffers: list[MeshBuffer] = Field(default_factory=list, max_length=MAX_BUFFERS)
+    slices: list[SlicePlane] = Field(default_factory=list, max_length=MAX_BUFFERS)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler):
+        result = handler(self)
+        if not self.meshBuffers:
+            result.pop("meshBuffers", None)
+        if not self.slices:
+            result.pop("slices", None)
+        return result
+
+    @property
+    def buffer_assets(self) -> Mapping[str, bytes]:
+        return MappingProxyType(self._buffer_assets)
+
+    def with_buffer_assets(self, assets: Mapping[str, bytes]) -> Self:
+        """Attach the exact set of mesh and texture bytes referenced by the document."""
+        document = self.model_copy()
+        document._buffer_assets = dict(assets)
+        document.validate_buffer_assets()
+        return document
+
+    def validate_buffer_assets(self) -> None:
+        validate_assets(self.meshBuffers, self.slices, self._buffer_assets)
 
     @property
     def font_assets(self) -> Mapping[str, bytes]:
@@ -265,7 +365,26 @@ class RenderDocument(_Model):
             raise ValueError("A document can reference at most 16 custom fonts.")
         if max(self.frame.widthPx, self.frame.heightPx) * self.export.supersampling > 8192:
             raise ValueError("Supersampled dimensions exceed 8192 pixels.")
-        if sum(len(mesh.triangles) for mesh in self.meshes) > 500_000:
+        sizes: dict[str, int] = {}
+        for mesh in self.meshBuffers:
+            size = 24 * mesh.vertexCount + 12 * mesh.triangleCount
+            if mesh.sha256 in sizes and sizes[mesh.sha256] != size:
+                raise ValueError("Conflicting sizes for the same buffer.")
+            sizes[mesh.sha256] = size
+        mesh_ids = set(sizes)
+        for plane in self.slices:
+            if plane.sha256 in mesh_ids:
+                raise ValueError("Mesh and slice buffer IDs must be disjoint.")
+            size = 4 * plane.width * plane.height
+            if plane.sha256 in sizes and sizes[plane.sha256] != size:
+                raise ValueError("Conflicting sizes for the same buffer.")
+            sizes[plane.sha256] = size
+        if len(sizes) > MAX_BUFFERS:
+            raise ValueError("At most 64 distinct buffers are allowed.")
+        if sum(sizes.values()) > MAX_TOTAL_BUFFER_BYTES:
+            raise ValueError("Total buffer size exceeds 32 MiB.")
+        triangles = sum(len(mesh.triangles) for mesh in self.meshes)
+        if triangles + sum(mesh.triangleCount for mesh in self.meshBuffers) > 500_000:
             raise ValueError("Total triangle count exceeds 500000.")
         return self
 

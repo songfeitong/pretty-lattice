@@ -1,0 +1,158 @@
+"""Volume primitives are compiled eagerly, without retaining the source grid."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from numbers import Real
+from typing import Literal
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from ._buffers import check_buffer_budget
+from ._marching_cubes import extract
+from ._slices import SliceSummary, rasterize
+from ._styles import Color, colors, values
+from .geometry import _array
+from .render_document import MeshBuffer, Shading, SlicePlane
+from .volume import Volume
+
+type Bounds = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+
+
+@dataclass(frozen=True)
+class IsosurfaceSummary:
+    levels: tuple[float, ...]
+    vertex_count: int
+    triangle_count: int
+    touched_boundary: bool
+    warnings: tuple[str, ...]
+
+
+class VolumePrimitives:
+    def __init__(self):
+        self._mesh_buffers: list[MeshBuffer] = []
+        self._slices: list[SlicePlane] = []
+        self._buffer_assets: dict[str, bytes] = {}
+
+    def _bounds(self, volume, bounds):
+        if bounds is None:
+            repeats = np.ones(3)
+            if (
+                all(volume.pbc)
+                and self.cell is not None
+                and np.allclose(volume.cell, self.cell, atol=1e-4)
+                and np.allclose(volume.origin, 0, atol=1e-4)
+            ):
+                repeats = self._tiles[-1] + 1
+            return np.column_stack([np.zeros(3), repeats])
+        bounds = _array(bounds, (3, 2), "bounds")
+        if (bounds[:, 0] >= bounds[:, 1]).any():
+            raise ValueError("Expected increasing fractional bounds.")
+        return bounds
+
+    def isosurface(
+        self,
+        volume: Volume,
+        *,
+        level: float,
+        bipolar: bool = False,
+        inside: Literal["above", "below"] = "above",
+        color: Color | None = None,
+        negative_color: Color | None = None,
+        opacity: float = 0.62,
+        cap: bool | None = None,
+        bounds: Bounds | None = None,
+        side: Literal["auto", "front", "double"] = "auto",
+        shading: Shading = "lit",
+        flat_shading: bool = False,
+    ) -> IsosurfaceSummary:
+        """Extract a level in volume.unit. Bounds are fractional and may span many cells."""
+        if not isinstance(level, Real) or not math.isfinite(level) or (bipolar and level <= 0):
+            raise ValueError("Expected a finite level, positive for bipolar surfaces.")
+        if inside not in ("above", "below") or side not in ("auto", "front", "double"):
+            raise ValueError("Invalid inside or side.")
+        if cap is None:
+            cap = all(volume.pbc)
+        bounds = self._bounds(volume, bounds)
+        if color is None:
+            color = "#ba9240" if bipolar else "#5060a0"
+        levels = [(float(level), bipolar or inside == "above", color)]
+        if bipolar:
+            levels.append(
+                (-float(level), False, "#247184" if negative_color is None else negative_color)
+            )
+        meshes, warnings = [], []
+        assets = dict(self._buffer_assets)
+        touched = False
+        for threshold, above, style in levels:
+            rgb, alpha = colors(style, 1)
+            opacity_value = values(opacity, 1, "opacity")[0]
+            surface = extract(volume, threshold, above, cap, bounds)
+            if surface is None:
+                warnings.append(f"No triangles at level {threshold:g} within the display bounds.")
+                continue
+            touched |= surface.touched_boundary
+            if surface.touched_boundary and not cap and not any(volume.pbc):
+                warnings.append(
+                    f"Isosurface at level {threshold:g} clipped by the data box boundary."
+                )
+            mode = "front" if cap or not surface.touched_boundary else "double"
+            data = surface.pack()
+            digest = hashlib.sha256(data).hexdigest()
+            meshes.append(
+                MeshBuffer(
+                    sha256=digest,
+                    layout="p3f32-n3f32-i3u32-le",
+                    meshOrigin=surface.origin.tolist(),
+                    vertexCount=len(surface.positions),
+                    triangleCount=len(surface.triangles),
+                    color=rgb[0],
+                    opacity=opacity_value * (1 if alpha is None else alpha[0]),
+                    shading=shading,
+                    side=mode if side == "auto" else side,
+                    flatShading=flat_shading,
+                )
+            )
+            assets[digest] = data
+        check_buffer_budget(assets)
+        self._mesh_buffers.extend(meshes)
+        self._buffer_assets = assets
+        return IsosurfaceSummary(
+            tuple(item[0] for item in levels),
+            sum(m.vertexCount for m in meshes),
+            sum(m.triangleCount for m in meshes),
+            touched,
+            tuple(warnings),
+        )
+
+    def slice(
+        self,
+        volume: Volume,
+        *,
+        hkl: tuple[int, int, int] | None = None,
+        through: ArrayLike = (0.5, 0.5, 0.5),
+        origin: ArrayLike | None = None,
+        u: ArrayLike | None = None,
+        v: ArrayLike | None = None,
+        bounds: Bounds | None = None,
+        cmap: str | Callable = "viridis",
+        limits: tuple[float, float] | None = None,
+        opacity: float = 1.0,
+        resolution: int | tuple[int, int] | None = None,
+        filter: Literal["linear", "nearest"] = "linear",
+    ) -> SliceSummary:
+        """Cut a Miller plane through fractional coordinates or sample a Cartesian patch in Å."""
+        if hkl is not None:
+            bounds = self._bounds(volume, bounds)
+        summary, plane, data = rasterize(
+            volume, hkl, through, origin, u, v, bounds, cmap, limits, opacity, resolution, filter
+        )
+        assets = {**self._buffer_assets, plane.sha256: data}
+        check_buffer_budget(assets)
+        self._slices.append(plane)
+        self._buffer_assets = assets
+        return summary

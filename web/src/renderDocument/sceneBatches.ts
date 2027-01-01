@@ -2,13 +2,14 @@ import { buildLineBatch, lineSegments, type Segment } from "./lineBatches";
 import type { PreparedRenderDocument } from "./projection";
 import { isVisible, lineStyleKey, type RenderDocument } from "./schema";
 import { buildSolidBatch, tubeParts, type SolidBatch, type SolidGroup, type Tube } from "./solidBatches";
+import { buildSurfaceMeshes } from "./surfaceMeshes";
 
 function solidBuckets() {
   return {
     spheres: [] as RenderDocument["spheres"],
     cylinders: [] as Tube[],
     arrows: [] as Tube[],
-    meshes: [] as RenderDocument["meshes"],
+    meshes: new Map<string, RenderDocument["meshes"]>(),
   };
 }
 
@@ -30,7 +31,7 @@ function buildPass(items: ReturnType<typeof buckets>, prepared: PreparedRenderDo
     emit({ kind: "sphere", items: group.spheres });
     emit({ kind: "cylinder", items: group.cylinders });
     emit({ kind: "arrow", items: group.arrows });
-    emit({ kind: "mesh", items: group.meshes });
+    for (const meshes of group.meshes.values()) emit({ kind: "mesh", items: meshes });
   }
   const lines = Array.from(items.strokes.values(), segments =>
     buildLineBatch(segments, prepared.document.export.supersampling));
@@ -51,7 +52,12 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
     (tube.kind === "arrow" ? group.arrows : group.cylinders).push(tube);
   }
   for (const mesh of doc.meshes) {
-    if (isVisible(mesh) && mesh.triangles.length) pass(mesh)[mesh.shading ?? "lit"].meshes.push(mesh);
+    if (!isVisible(mesh) || !mesh.triangles.length) continue;
+    const { meshes } = pass(mesh)[mesh.shading ?? "lit"];
+    const key = [mesh.side ?? "double", mesh.flatShading ?? false].join(":");
+    const group = meshes.get(key);
+    if (group) group.push(mesh);
+    else meshes.set(key, [mesh]);
   }
   for (const segment of lineSegments(prepared)) {
     const { strokes } = pass(segment.style);
@@ -65,12 +71,14 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
   const transparent = buildPass(translucent, prepared, true);
   // Convex front faces contribute at most one layer per instance. A single
   // double-sided mesh can fold back over itself once per triangle.
-  let maxTransparentLayers = 0;
+  const surfaces = buildSurfaceMeshes(prepared);
+  let maxTransparentLayers = surfaces.maxTransparentLayers;
   for (const { target, mesh } of transparent.solids) {
     maxTransparentLayers += target === "polyhedron" ? mesh.geometry.index!.count / 3 : mesh.instanceCount;
   }
   for (const line of transparent.lines) maxTransparentLayers += line.geometry.instanceCount;
   function dispose() {
+    surfaces.dispose();
     for (const { solids, lines } of [opaque, transparent]) {
       for (const { mesh } of solids) mesh.dispose();
       for (const line of lines) {
@@ -79,5 +87,9 @@ export function buildSceneBatches(prepared: PreparedRenderDocument) {
       }
     }
   }
-  return { opaque, transparent, maxTransparentLayers, dispose };
+  const passes = [
+    { ...opaque, direct: surfaces.opaque, peel: false },
+    { ...transparent, direct: surfaces.transparent, peel: true },
+  ];
+  return { opaque, transparent, passes, maxTransparentLayers, dispose };
 }

@@ -11,7 +11,7 @@ from urllib.parse import unquote
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from pretty_lattice._fonts import FONT_PATTERN
+from pretty_lattice._buffers import ASSET_PATTERN
 from pretty_lattice.render_protocol import MAX_RENDER_BYTES, MAX_RENDER_META_BYTES
 from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
 from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
@@ -411,22 +411,32 @@ async def get_render_job(request: Request) -> Response:
     return Response(job.payload, media_type="application/json", headers=_NO_STORE_HEADERS)
 
 
-def _font_response(job: RenderJob, sha256: str) -> Response:
-    if not re.fullmatch(FONT_PATTERN, sha256) or sha256 not in job.font_assets:
-        raise HTTPException(404, "Font not found.", headers=_NO_STORE_HEADERS)
+def _asset_response(assets, sha256: str) -> Response:
+    if not re.fullmatch(ASSET_PATTERN, sha256) or sha256 not in assets:
+        raise HTTPException(404, "Asset not found.", headers=_NO_STORE_HEADERS)
     return Response(
-        job.font_assets[sha256], media_type="application/octet-stream", headers=_NO_STORE_HEADERS
+        assets[sha256], media_type="application/octet-stream", headers=_NO_STORE_HEADERS
     )
 
 
 @render_router.get("/fonts/{sha256}")
 async def get_render_font(request: Request, sha256: str) -> Response:
-    return _font_response(_require_render_job(request), sha256)
+    return _asset_response(_require_render_job(request).font_assets, sha256)
 
 
 @worker_router.get("/jobs/{job_token}/fonts/{sha256}")
 async def get_worker_font(request: Request, job_token: str, sha256: str) -> Response:
-    return _font_response(_require_worker_job(request, job_token), sha256)
+    return _asset_response(_require_worker_job(request, job_token).font_assets, sha256)
+
+
+@render_router.get("/buffers/{sha256}")
+async def get_render_buffer(request: Request, sha256: str) -> Response:
+    return _asset_response(_require_render_job(request).buffer_assets, sha256)
+
+
+@worker_router.get("/jobs/{job_token}/buffers/{sha256}")
+async def get_worker_buffer(request: Request, job_token: str, sha256: str) -> Response:
+    return _asset_response(_require_worker_job(request, job_token).buffer_assets, sha256)
 
 
 @render_router.post("/error")

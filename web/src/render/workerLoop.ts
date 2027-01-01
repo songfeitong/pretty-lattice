@@ -4,6 +4,7 @@ import {
   buildRenderResultFormData,
   executeRenderJob,
   readErrorDetail,
+  renderBufferLoader,
   renderFontLoader,
   RENDER_TOKEN_HEADER,
   RenderJobStageError,
@@ -15,7 +16,7 @@ import {
 } from "./executeRenderJob";
 
 export interface RunRenderWorkerLoopDependencies
-  extends Omit<ExecuteRenderJobDependencies, "onStageChange" | "loadFont"> {
+  extends Omit<ExecuteRenderJobDependencies, "onStageChange" | "loadFont" | "loadBuffer"> {
   disposeRenderer?: () => Promise<void>;
   eventTarget?: Pick<Window, "addEventListener" | "removeEventListener"> | null;
   fetchFn?: typeof fetch;
@@ -166,6 +167,7 @@ export async function runRenderWorkerLoop(
 
       try {
         const { blob, meta } = await executeRenderJob(job, {
+          loadBuffer: renderBufferLoader(fetchFn, jobUrl, jobHeaders),
           loadFont: renderFontLoader(fetchFn, jobUrl, jobHeaders),
           createExportFiles: deps.createExportFiles,
           getWebGLRenderer: deps.getWebGLRenderer,

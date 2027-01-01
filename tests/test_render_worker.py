@@ -22,7 +22,7 @@ from pretty_lattice import cli
 from pretty_lattice import render_client as client
 from pretty_lattice import render_runtime as runtime
 from pretty_lattice import render_worker as worker
-from pretty_lattice._fonts import MAX_FONT_BYTES, MAX_TOTAL_FONT_BYTES
+from pretty_lattice._fonts import MAX_FONT_BYTES
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
     MAX_DOCUMENT_BYTES,
@@ -244,7 +244,7 @@ async def test_control_auth_paths_and_size():
         ):
             assert (await post(body)).status_code == 400
         assert (await post(message(b"x" * (MAX_STRUCTURE_UPLOAD_BYTES + 1)))).status_code == 413
-        huge = FRAME_HEADER + MAX_ENVELOPE_BYTES + MAX_DOCUMENT_BYTES + MAX_TOTAL_FONT_BYTES + 1
+        huge = FRAME_HEADER + MAX_ENVELOPE_BYTES + worker.MAX_DOCUMENT_PAYLOAD_BYTES + 1
         result = await http.post(f"{BASE}/render", headers={**AUTH, "Content-Length": str(huge)})
         assert result.status_code == 413
         assert not daemon.draining and daemon.pending == 0
@@ -547,7 +547,7 @@ async def test_document_queue_limits_lazy_parsing_and_recovery(document, project
     from pretty_lattice.render_document import RenderDocument
     from pretty_lattice.server.render_session import RenderSession
 
-    assert PROTOCOL_VERSION == 4
+    assert PROTOCOL_VERSION == 5
     assert MAX_DOCUMENT_BYTES == 16 * 1024 * 1024
     assert worker.MAX_QUEUED_DOCUMENT_BYTES == 64 * 1024 * 1024
     raw = json.dumps(document).encode()
@@ -620,7 +620,12 @@ def test_document_client_and_one_shot(document, projection, monkeypatch):
     def request(state, action, body, **kwargs):
         options, payload = unpack(body)
         assert json.loads(options) == dict(
-            kind="document", filename="scene.json", timeout=120, documentSize=len(raw), fonts=[]
+            kind="document",
+            filename="scene.json",
+            timeout=120,
+            documentSize=len(raw),
+            fonts=[],
+            buffers=[],
         )
         assert payload == raw
         return pack(meta.model_dump_json().encode(), PNG)
@@ -637,20 +642,41 @@ def test_document_client_and_one_shot(document, projection, monkeypatch):
     assert client.render_document(raw, browser=BROWSER, no_daemon=True).result.data == PNG
 
 
-def test_document_font_transport_round_trip(document, projection, monkeypatch):
+@pytest.mark.parametrize("with_buffers", [False, True])
+def test_document_font_transport_round_trip(document, projection, monkeypatch, with_buffers):
     from pretty_lattice.render_document import RenderDocument
     from pretty_lattice.server.render_session import RenderSession
 
     blobs = (b"OTTOsecond", b"truefirst")
     assets = {hashlib.sha256(blob).hexdigest(): blob for blob in blobs}
     document["labels"] = [dict(document["labels"][0], font=key) for key in reversed(assets)]
-    doc = RenderDocument.model_validate(document).with_font_assets(assets)
+    buffers = {}
+    if with_buffers:
+        for data in (b"RGBA", b"bgra"):
+            key = hashlib.sha256(data).hexdigest()
+            buffers[key] = data
+            document.setdefault("slices", []).append(
+                dict(
+                    sha256=key,
+                    layout="rgba8-srgb",
+                    width=1,
+                    height=1,
+                    origin=[0, 0, 0],
+                    u=[1, 0, 0],
+                    v=[0, 1, 0],
+                    opacity=1,
+                )
+            )
+    doc = (
+        RenderDocument.model_validate(document).with_font_assets(assets).with_buffer_assets(buffers)
+    )
     raw = doc.model_dump_json().encode()
     with RenderSession() as session:
         daemon = worker.Worker(session, {"cliToken": "test"})
 
         def render_job(job):
             assert job.font_assets == assets
+            assert job.buffer_assets == buffers
             assert json.loads(job.payload)["document"] == json.loads(raw)
             meta = dict(META, kind="document", projection=projection, resolvedSpec=None)
             return job.validate_result(PNG, "image/png", json.dumps(meta).encode()), "gpu"
@@ -673,7 +699,10 @@ def test_document_font_transport_round_trip(document, projection, monkeypatch):
             assert manifest["fonts"] == [
                 dict(sha256=key, size=len(blob)) for key, blob in assets.items()
             ]
-            assert data == raw + b"".join(blobs)
+            assert manifest["buffers"] == [
+                dict(sha256=key, size=len(blob)) for key, blob in buffers.items()
+            ]
+            assert data == raw + b"".join(blobs) + b"".join(buffers.values())
             result = asyncio.run(post(body))
             assert result.status_code == 200, result.text
             return result.content
@@ -725,14 +754,16 @@ async def test_invalid_font_manifests_and_payloads(document):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("queued", [False, True])
-async def test_chunked_font_budget_and_cancel(document, monkeypatch, queued):
+@pytest.mark.parametrize("buffer", [b"", b"RGBA"])
+async def test_chunked_asset_budget_and_cancel(document, monkeypatch, queued, buffer):
     blob = b"truefont"
     digest = hashlib.sha256(blob).hexdigest()
     document["labels"][0]["font"] = digest
     raw = json.dumps(document).encode()
-    size = len(raw) + len(blob)
+    size = len(raw) + len(blob) + len(buffer)
     monkeypatch.setattr(worker, "MAX_QUEUED_DOCUMENT_BYTES", size)
-    body = document_message(raw, fonts=[dict(sha256=digest, size=len(blob))])
+    entries = [dict(sha256=hashlib.sha256(buffer).hexdigest(), size=len(buffer))] if buffer else []
+    body = document_message(raw, fonts=[dict(sha256=digest, size=len(blob))], buffers=entries)
     daemon = control(pytest.fail)
     events = asyncio.Queue()
     request = Request({"type": "http", "headers": []}, receive=events.get)
@@ -742,7 +773,7 @@ async def test_chunked_font_budget_and_cancel(document, monkeypatch, queued):
             events.put_nowait({"type": "http.request", "body": chunk, "more_body": True})
         await wait_until(lambda: daemon.queued_document_bytes == size)
         if queued:
-            events.put_nowait({"type": "http.request", "body": raw + blob})
+            events.put_nowait({"type": "http.request", "body": raw + blob + buffer})
             await wait_until(lambda: events.empty())
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=daemon.app()), base_url="http://test", headers=AUTH

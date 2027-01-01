@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .render_document import RenderDocument
     from .rendering import RenderProjection, RenderResult, Session
     from .scene import Scene
+    from .volume import Volume
 
 __version__ = "0.2.0"
 
@@ -35,6 +36,7 @@ __all__ = [
     "RenderResult",
     "Scene",
     "Session",
+    "Volume",
     "geometry",
     "palettes",
 ]
@@ -47,6 +49,7 @@ _MODULES = {
     "RenderResult": "rendering",
     "Session": "rendering",
     "Scene": "scene",
+    "Volume": "volume",
 }
 
 

@@ -53,6 +53,8 @@ export function createDepthPeeling(width: number, height: number) {
   function prepare(material: Material, peel: boolean) {
     const compile = material.onBeforeCompile;
     const key = material.customProgramCacheKey();
+    // r171 defines OPAQUE for NormalBlending and forces alpha to 1. NoBlending
+    // keeps material.opacity * map.a intact for straight-alpha layer storage.
     if (peel) material.blending = NoBlending;
     material.customProgramCacheKey = () => `${key}:document:${peel}:${material.toneMapped}`;
     material.onBeforeCompile = (shader, gl) => {

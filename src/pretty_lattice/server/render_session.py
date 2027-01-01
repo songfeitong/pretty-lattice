@@ -149,6 +149,7 @@ class RenderSession:
         cancelled: threading.Event | None = None,
         raw_document: bytes | None = None,
     ) -> RenderedFigure:
+        """Keep raw worker JSON and its verified font and buffer assets on one active job."""
         with self._serial:
             self._check_open()
             job = RenderJob.document(

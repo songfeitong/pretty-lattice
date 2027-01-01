@@ -16,6 +16,7 @@ import {
   type FigureSpecV1,
   type FigureSpecWarning,
 } from "../model/figureSpecResolver";
+import { resolveDocumentBuffers, type BufferLoader } from "../renderDocument/documentBuffers";
 import type { FontLoader } from "../renderDocument/documentFonts";
 import { encodeDocumentCanvas } from "../renderDocument/labelRenderer";
 import { prepareRenderDocument, type ProjectionMetadata } from "../renderDocument/projection";
@@ -73,6 +74,7 @@ export type RenderJobStage =
   | "upload";
 
 export interface ExecuteRenderJobDependencies {
+  loadBuffer?: BufferLoader;
   loadFont?: FontLoader;
   createExportFiles?: (
     options: CreateFigureExportOptions,
@@ -82,21 +84,38 @@ export interface ExecuteRenderJobDependencies {
   resetWebGLRenderer?: () => void;
 }
 
+function renderAssetLoader(
+  fetchFn: typeof fetch,
+  jobUrl: string,
+  headers: Record<string, string>,
+  kind: "font" | "buffer",
+): FontLoader | BufferLoader {
+  return async sha256 => {
+    const response = await fetchFn(`${jobUrl}/${kind}s/${sha256}`, { method: "GET", headers, cache: "no-store" });
+    if (!response.ok) {
+      throw new RenderJobStageError(
+        `Failed to fetch document ${kind} ${sha256} (HTTP ${response.status}).`,
+        `render-${kind}-fetch-failed`,
+      );
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  };
+}
+
 export function renderFontLoader(
   fetchFn: typeof fetch,
   jobUrl: string,
   headers: Record<string, string>,
 ): FontLoader {
-  return async sha256 => {
-    const response = await fetchFn(`${jobUrl}/fonts/${sha256}`, { method: "GET", headers, cache: "no-store" });
-    if (!response.ok) {
-      throw new RenderJobStageError(
-        `Failed to fetch document font ${sha256} (HTTP ${response.status}).`,
-        "render-font-fetch-failed",
-      );
-    }
-    return new Uint8Array(await response.arrayBuffer());
-  };
+  return renderAssetLoader(fetchFn, jobUrl, headers, "font");
+}
+
+export function renderBufferLoader(
+  fetchFn: typeof fetch,
+  jobUrl: string,
+  headers: Record<string, string>,
+): BufferLoader {
+  return renderAssetLoader(fetchFn, jobUrl, headers, "buffer");
 }
 
 export interface ExecutedRenderJob {
@@ -131,8 +150,9 @@ export async function executeRenderJob(
   deps.onStageChange?.("resolve");
   if (job.kind === "document") {
     const doc = validateRenderDocument(job.document);
+    const buffers = await resolveDocumentBuffers(doc, deps.loadBuffer);
     deps.onStageChange?.("prepare");
-    const prepared = prepareRenderDocument(doc);
+    const prepared = prepareRenderDocument(doc, buffers);
     const warnings: FigureSpecWarning[] = [];
     if (doc.fog && doc.background === "transparent") {
       warnings.push({

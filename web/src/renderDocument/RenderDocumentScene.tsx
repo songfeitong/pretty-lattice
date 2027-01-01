@@ -1,6 +1,6 @@
 import { useFrame } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
-import { Color, DoubleSide, Fog, type Group } from "three";
+import { Color, DoubleSide, Fog, FrontSide, type Group } from "three";
 
 import type { FigureSpecWarning } from "../model/figureSpecResolver";
 import {
@@ -23,29 +23,31 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
 }) {
   const { document: doc } = prepared;
   const families = resolveStructureMaterialFamiliesForStyle({ materialPreset: doc.material });
-  const { opaque, transparent, maxTransparentLayers, dispose } =
+  const { passes, maxTransparentLayers, dispose } =
     useMemo(() => buildSceneBatches(prepared), [prepared]);
   const solid = useRef<Group>(null);
   const translucent = useRef<Group>(null);
   const peeling = useMemo(() => {
-    if (!transparent.solids.length && !transparent.lines.length) return null;
+    if (!maxTransparentLayers) return null;
     const k = doc.export.supersampling;
     return createDepthPeeling(doc.frame.widthPx * k, doc.frame.heightPx * k);
-  }, [doc, transparent]);
+  }, [doc, passes, maxTransparentLayers]);
 
   // R3F never disposes externally constructed primitive objects.
   useLayoutEffect(() => {
     if (peeling) {
-      for (const pass of [opaque, transparent]) {
-        for (const { mesh } of pass.solids) peeling.prepare(mesh.material, pass === transparent);
-        for (const line of pass.lines) peeling.prepare(line.material, pass === transparent);
+      for (const { solids, lines, direct, peel } of passes) {
+        for (const { mesh } of solids) peeling.prepare(mesh.material, peel);
+        for (const line of lines) peeling.prepare(line.material, peel);
+        for (const { mesh } of direct.meshes) peeling.prepare(mesh.material, peel);
+        for (const slice of direct.slices) peeling.prepare(slice.material, peel);
       }
     }
     return () => {
       peeling?.dispose();
       dispose();
     };
-  }, [opaque, transparent, peeling, dispose]);
+  }, [passes, peeling, dispose]);
 
   // Positive priority takes over R3F's draw after the camera lights update.
   useFrame(({ gl, scene, camera }) => {
@@ -60,15 +62,14 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
         lighting={families.atom.lighting}
         intensityScale={doc.lighting.intensityScale}
       />
-      {[opaque, transparent].map((pass, i) => (
-        <group key={i} ref={pass === opaque ? solid : translucent}>
-          {pass.solids.map(({ mesh, target, shading }) => {
+      {passes.map(({ solids, lines, direct, peel }, i) => (
+        <group key={i} ref={peel ? translucent : solid}>
+          {solids.map(({ mesh, target, shading, side, flatShading }) => {
             const shell = target === "polyhedron";
-            // Keep all polyhedra on a constant non-slope-scaled offset so tilted
-            // opaque faces never push behind nearby spheres and enabling peeling
-            // never shifts opaque depth. 16 units clears the 2-unit 24-bit peel
-            // tolerance even on Depth32Float (ANGLE Metal) at the front of the
-            // frustum (z >= 0.21, where 1 float32 ULP is 1/4 of a 24-bit step).
+            // Keep inline polyhedron meshes on a constant non-slope-scaled offset so
+            // existing v1 documents keep identical depth ordering, tilted opaque faces
+            // never push behind nearby spheres, and enabling peeling never shifts opaque
+            // depth. Smooth binary isosurfaces (meshBuffers) disable polygonOffset below.
             return (
               <primitive key={mesh.uuid} object={mesh}>
                 <StructureMaterial
@@ -78,7 +79,8 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
                   opacity={1}
                   toneMapped={shading === "lit" && doc.material !== "2d"}
                   transparent={false}
-                  side={shell ? DoubleSide : undefined}
+                  side={side === "double" ? DoubleSide : side === "front" ? FrontSide : undefined}
+                  flatShading={flatShading}
                   polygonOffset={shell}
                   polygonOffsetFactor={0}
                   polygonOffsetUnits={16}
@@ -88,7 +90,29 @@ export function RenderDocumentScene({ prepared, onOverflowCheck }: {
               </primitive>
             );
           })}
-          {pass.lines.map(line => <primitive key={line.uuid} object={line} />)}
+          {direct.meshes.map(({ mesh, item }) => {
+            const lit = item.shading !== "unlit" && doc.material !== "2d";
+            const matte = lit && doc.material === "modern-matte";
+            return (
+              <primitive key={mesh.uuid} object={mesh} dispose={null}>
+                <StructureMaterial
+                  materialFamily={lit ? families.atom : unlit.atom}
+                  color={item.color}
+                  opacity={item.opacity}
+                  depthWrite
+                  transparent={false}
+                  toneMapped={lit}
+                  side={item.side === "double" ? DoubleSide : FrontSide}
+                  flatShading={item.flatShading ?? false}
+                  roughness={matte ? 0.68 : undefined}
+                  metalness={matte ? 0.02 : undefined}
+                  polygonOffset={false}
+                />
+              </primitive>
+            );
+          })}
+          {direct.slices.map(mesh => <primitive key={mesh.uuid} object={mesh} />)}
+          {lines.map(line => <primitive key={line.uuid} object={line} />)}
         </group>
       ))}
     </>

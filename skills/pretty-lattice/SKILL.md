@@ -214,6 +214,25 @@ The second edge reaches an image outside the displayed atoms, so the example
 adds that sphere explicitly. Arrows default to visible atom surface clearance.
 Use `clearance=0` for full segments. Cylinders default to zero clearance.
 
+### Volumes, isosurfaces and slices
+
+```python
+import pretty_lattice as pl
+
+rho = pl.Volume.from_file("CHGCAR")
+scene = pl.Scene.from_structure(rho.structure, bonding=None)
+surface = scene.isosurface(rho, level=0.05, opacity=0.62)
+print(rho.unit, rho.integral(), surface.warnings)
+scene.slice(rho, hkl=(1, 1, 0), through=(0.5, 0.5, 0.5), cmap="viridis")
+scene.render("density.png")
+```
+
+- CHGCAR/CHG and PARCHG values are divided once by cell volume to give e/Å³. LOCPOT uses eV and ELFCAR is dimensionless. For collinear spin density use `channel="diff"`. For non-collinear CHGCAR choose `mx`, `my`, `mz` or `m_norm`.
+- Check the units displayed in VESTA before copying thresholds. For a value in e/bohr³ use `rho.to_unit("e/bohr^3")` with the same level, or multiply the level by about 6.74833 for e/Å³. Geometry stays in Å. The integral uses the field's current units times Å³.
+- Cube coordinates use Bohr for positive grid counts and Å for negative counts. Override with `length_unit` if needed. The field defaults to raw values. For known density data use `pl.Volume.from_cube("density.cube", unit="e/bohr^3").to_unit("e/A^3")`.
+- For aligned grids with identical units, `delta = ab - a - b` retains the structure of `ab`. Use `scene.isosurface(delta, level=0.002, bipolar=True)` and a diverging slice palette such as `"RdBu_r"`. For a low-energy region use `inside="below"`.
+- Bounds and Miller-plane `through` are fractional. Periodic grids default to the matching scene repeats and cap only the outer box. To center a corner atom use `bounds=((-0.5, 0.5),) * 3`. For a Cartesian slice pass `origin`, `u` and `v` in Å instead of Miller indices. Resolution pairs are (width, height) and the first row lies along the bottom edge.
+
 ### Units and export checks
 
 - Each frame dimension multiplied by the supersampling factor must be `<= 8192` pixels.

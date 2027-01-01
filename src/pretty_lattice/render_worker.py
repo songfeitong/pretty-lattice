@@ -19,11 +19,11 @@ import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import ValidationError
 
-from pretty_lattice._fonts import MAX_TOTAL_FONT_BYTES
 from pretty_lattice.render_client import _publish, discover_browser
 from pretty_lattice.render_protocol import (
     FRAME_HEADER,
     MAX_DOCUMENT_BYTES,
+    MAX_DOCUMENT_PAYLOAD_BYTES,
     MAX_ENVELOPE_BYTES,
     MAX_QUEUED_DOCUMENT_BYTES,
     PROTOCOL_VERSION,
@@ -65,7 +65,7 @@ async def _read_request(
     if length < 0:
         raise ValueError("Invalid content length.")
     minimum_payload = length - FRAME_HEADER - MAX_ENVELOPE_BYTES
-    max_payload = MAX_DOCUMENT_BYTES + MAX_TOTAL_FONT_BYTES
+    max_payload = MAX_DOCUMENT_PAYLOAD_BYTES
     if minimum_payload > max_payload:
         raise HTTPException(413, "Worker request too large.")
     if minimum_payload > max(available, MAX_STRUCTURE_UPLOAD_BYTES):
@@ -101,7 +101,7 @@ async def _read_request(
                     raise HTTPException(413, "Document too large.")
                 expected = options.payload_size
                 if "content-length" in request.headers and length != offset + expected:
-                    raise ValueError("Content length does not match document and font manifest.")
+                    raise ValueError("Content length does not match document and asset manifest.")
                 # Charge the full manifest before buffering even a chunked body.
                 reserve(expected)
             else:
@@ -112,14 +112,14 @@ async def _read_request(
         size = len(payload) + len(data)
         if expected is not None:
             if size > expected:
-                raise ValueError("Trailing bytes after document and fonts.")
+                raise ValueError("Trailing bytes after document and assets.")
         elif max(length - offset, size) > MAX_STRUCTURE_UPLOAD_BYTES:
             raise HTTPException(413, "Structure too large.")
         payload.extend(data)
     if options is None or not payload:
         raise ValueError("Invalid render message length.")
     if expected is not None and len(payload) != expected:
-        raise ValueError("Truncated document or font data.")
+        raise ValueError("Truncated document or asset data.")
     return options, bytes(payload)
 
 

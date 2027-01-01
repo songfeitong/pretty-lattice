@@ -7,6 +7,7 @@ import {
   buildRenderResultFormData,
   executeRenderJob,
   readErrorDetail,
+  renderBufferLoader,
   renderFontLoader,
   RENDER_TOKEN_HEADER,
   RenderJobStageError,
@@ -115,6 +116,7 @@ export async function runOneShotRenderJob(
     const job = (await jobResponse.json()) as RenderJobPayload;
 
     const { blob, meta } = await executeRenderJob(job, {
+      loadBuffer: renderBufferLoader(fetchFn, "/api/render-job", { [RENDER_TOKEN_HEADER]: token }),
       loadFont: renderFontLoader(fetchFn, "/api/render-job", { [RENDER_TOKEN_HEADER]: token }),
       createExportFiles: deps.createExportFiles,
       getWebGLRenderer: deps.getWebGLRenderer,

@@ -1,7 +1,8 @@
 import { OrthographicCamera, Vector3 } from "three";
 
 import { cameraBasis } from "./basis";
-import { isVisible, type RenderDocument, type Vec3 } from "./schema";
+import type { ResolvedDocumentBuffers } from "./documentBuffers";
+import { isVisible, type RenderDocument, type SlicePlane, type Vec3 } from "./schema";
 
 export interface ProjectionMetadata {
   widthPx: number;
@@ -17,6 +18,7 @@ export interface ProjectionMetadata {
 
 export interface PreparedRenderDocument {
   document: RenderDocument;
+  buffers: ResolvedDocumentBuffers;
   projection: ProjectionMetadata;
   origin: Vec3;
   depthSpan: number;
@@ -40,7 +42,24 @@ export function projectPoint(projection: ProjectionMetadata, point: Vec3): [numb
   ];
 }
 
-export function prepareRenderDocument(document: RenderDocument): PreparedRenderDocument {
+export function sliceCorners({ origin, u, v }: SlicePlane, reference: Vec3): Vec3[] {
+  const [x, y, z] = localPoint(origin, reference);
+  return [
+    [x, y, z],
+    [x + u[0], y + u[1], z + u[2]],
+    [x + u[0] + v[0], y + u[1] + v[1], z + u[2] + v[2]],
+    [x + v[0], y + v[1], z + v[2]],
+  ];
+}
+
+export function prepareRenderDocument(
+  document: RenderDocument,
+  buffers: ResolvedDocumentBuffers = { meshBuffers: [], slices: [] },
+): PreparedRenderDocument {
+  if (buffers.meshBuffers.length !== (document.meshBuffers?.length ?? 0) ||
+      buffers.slices.length !== (document.slices?.length ?? 0)) {
+    throw new Error("Missing or mismatched resolved document buffers.");
+  }
   const { camera, frame } = document;
   const { widthPx, heightPx } = frame;
   const { target } = camera;
@@ -56,10 +75,12 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
     front = Math.max(front, d + radius);
   }
   function include(point: Vec3, radius = 0, depthRadius = radius) {
-    const relative = localPoint(point, target);
-    const a = dot(relative, right);
-    const b = dot(relative, up);
-    const d = dot(relative, outward);
+    return includeRelative(...localPoint(point, target), radius, depthRadius);
+  }
+  function includeRelative(x: number, y: number, z: number, radius = 0, depthRadius = radius) {
+    const a = x * right[0] + y * right[1] + z * right[2];
+    const b = x * up[0] + y * up[1] + z * up[2];
+    const d = x * outward[0] + y * outward[1] + z * outward[2];
     left = Math.min(left, a - radius);
     rightmost = Math.max(rightmost, a + radius);
     bottom = Math.min(bottom, b - radius);
@@ -103,6 +124,22 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
       for (const index of triangle) include(vertices[index]!);
     }
   }
+  document.meshBuffers?.forEach((item, i) => {
+    if (!isVisible(item)) return;
+    const [dx, dy, dz] = localPoint(item.meshOrigin, target);
+    const { positions, indices } = buffers.meshBuffers[i]!;
+    const seen = new Uint8Array(item.vertexCount);
+    for (let j = 0; j < indices.length; j++) {
+      const index = indices[j]!;
+      if (seen[index]) continue;
+      seen[index] = 1;
+      const base = 3 * index;
+      includeRelative(dx + positions[base]!, dy + positions[base + 1]!, dz + positions[base + 2]!);
+    }
+  });
+  for (const slice of document.slices ?? []) {
+    if (isVisible(slice)) for (const corner of sliceCorners(slice, target)) includeRelative(...corner);
+  }
   for (const line of document.lines) {
     if (!isVisible(line)) continue;
     maxLineWidthPx = Math.max(maxLineWidthPx, line.widthPx);
@@ -143,6 +180,7 @@ export function prepareRenderDocument(document: RenderDocument): PreparedRenderD
   }
   return {
     document,
+    buffers,
     origin,
     depthSpan,
     cameraDistance: Math.max(4, depthSpan),
