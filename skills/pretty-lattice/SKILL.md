@@ -1,6 +1,6 @@
 ---
 name: pretty-lattice
-description: Inspect crystal structures and render publication-ready crystal figures (PNG, JPG, PDF, ZIP) headlessly with Pretty Lattice (`prl`), or launch the interactive GUI preloaded with a structure and FigureSpec recipe. Use the Python engine for molecular clusters, periodic graph edges, data-driven styling and exact Matplotlib projections. Use for structure visualization, multi-angle paper figures and styling iterations.
+description: Inspect crystal structures and render publication-ready crystal figures (PNG, JPG, PDF, ZIP) headlessly with Pretty Lattice (`prl`), or launch the interactive GUI preloaded with a structure and FigureSpec recipe. Use the Python engine for molecular clusters, periodic graph edges, data-driven styling, Matplotlib projections, isosurfaces and scientific animations (MD trajectories, NEB paths, volume scans and camera orbits to MP4).
 ---
 
 # Pretty Lattice (`prl`) — Agent Crystal Figure Workflow
@@ -232,7 +232,93 @@ scene.render("density.png")
 - Cube coordinates use Bohr for positive grid counts and Å for negative counts. Override with `length_unit` if needed. The field defaults to raw values. For known density data use `pl.Volume.from_cube("density.cube", unit="e/bohr^3").to_unit("e/A^3")`.
 - For aligned grids with identical units, `delta = ab - a - b` retains the structure of `ab`. Use `scene.isosurface(delta, level=0.002, bipolar=True)` and a diverging slice palette such as `"RdBu_r"`. For a low-energy region use `inside="below"`.
 - Bounds and Miller-plane `through` are fractional. Periodic grids default to the matching scene repeats and cap only the outer box. To center a corner atom use `bounds=((-0.5, 0.5),) * 3`. For a Cartesian slice pass `origin`, `u` and `v` in Å instead of Miller indices. Resolution pairs are (width, height) and the first row lies along the bottom edge.
-- Per-object `material` overrides (`"modern-matte"`, `"classic-matte"`, `"glossy"`, `"metallic"`, `"2-5d"`, `"2d"`) work on `atoms.set()`, `bonds.set()`, `spheres()`, `cylinders()`, `arrows()`, `mesh()`, `polygon()`, and `isosurface()` (pass `material=None` to restore scene inheritance). Under `scene.material = "modern-matte"`, `isosurface()` defaults to `"glossy"` at compile time so curved lobes read clearly against matte atoms; other scene presets are inherited directly. `shading="unlit"` always takes precedence over `material`.
+- Per-object `material` overrides (`"modern-matte"`, `"classic-matte"`, `"glossy"`, `"metallic"`, `"2-5d"`, `"2d"`) work on `atoms.set()`, `bonds.set()`, `spheres()`, `cylinders()`, `arrows()`, `mesh()`, `polygon()`, and `isosurface()`. Use `material=None` for automatic styling. The default follows the scene except that isosurfaces in a `"modern-matte"` scene default to `"glossy"`. Pass `material="modern-matte"` explicitly for a matte surface. `shading="unlit"` takes precedence.
+
+### Scientific animation
+
+Install `pip install "pretty-lattice[animation]"` for ASE, Pillow and FFmpeg.
+Use a Chromium-based browser. In a checkout, build the web bundle as above
+and run Python with `uv run --extra animation python`.
+
+```python
+from ase.io import iread
+import pretty_lattice as pl
+
+def frames():
+    for atoms in iread("md.traj"):
+        scene = pl.Scene.from_structure(atoms, bonding=None)
+        scene.atoms.where(element="Li").set(radius=0.55, color="#00AC83")
+        yield scene
+
+view = pl.Camera.cartesian((1, 1, 0.4))
+options = dict(size=(1280, 720), camera=view)
+with pl.Session() as session:
+    previews = session.render_frames(frames(), indices=[0], supersampling=1, **options)
+    for result in previews:
+        result.save("preview.png")
+        print(result.warnings)
+
+movie = pl.animate(frames(), "md.mp4", fps=30, **options)
+print(movie.path, movie.frame_count, movie.duration, movie.warnings)
+```
+
+- For plain playback pass `iread("md.traj")` directly. Structures keep their
+  coordinates and the first view, with no bonds inferred. Yield scenes to
+  change geometry, labels and styling. Each call consumes the iterable once.
+- Preview the first, key event and last frames using increasing zero-based
+  `indices`. Check for clipped labels and occlusion. Shared fit scans the full
+  sequence, with temporary storage for selected documents. For a long stream
+  pass `frame=pl.Frame.fixed(...)` instead of `size=` and set a camera target.
+- One sample becomes one video frame. Check IDs, periodic images and sampling
+  before tracking atoms. Read time from the simulation. Use path coordinate
+  for NEB and phase for modes. Mark any interpolated geometry.
+- To orbit a static scene, yield it with `scene.camera = pl.Camera.orbit(start,
+  360 * i / n)` for `i in range(n)`. Center `start.target` on the object.
+- Use `compose(i, result)` to return an opaque Pillow image with synchronized
+  plots. MP4 needs constant even dimensions. Keep PNGs for alpha and inspect
+  the encoded file and warnings before handoff.
+
+### Animate a volume
+
+For a static charge density, extract the surface **once**. Add each plane
+to a fresh copy so planes do not accumulate. Choose levels and fixed color
+limits from the input data and units. For example, with a VASP CHGCAR in e/Å³
+
+```python
+import numpy as np
+import pretty_lattice as pl
+
+rho = pl.Volume.from_file("CHGCAR")
+base = pl.Scene.from_structure(rho.structure, bonding=None)
+surface = base.isosurface(rho, level=0.05)
+print(rho.unit, surface.triangle_count, surface.warnings)
+
+def scan():
+    for t in np.linspace(0.1, 0.9, 61):
+        frame = base.copy()
+        frame.slice(rho, hkl=(1, 1, 0), through=(t, t, 0.5), extent="box",
+                    limits=(0, 0.2), opacity=0.65)
+        yield frame
+
+with pl.Session() as session:
+    indices = [0, 30, 60]
+    for i, r in zip(indices, session.render_frames(scan(), indices=indices), strict=True):
+        r.save(f"scan-{i}.png")
+        r.slice_image().save(f"plane-{i}.png")
+        print(r.warnings)
+print(pl.animate(scan(), "scan.mp4", fps=24).warnings)
+```
+
+- `result.slice_image(index=0)` gives the source RGBA texture in insertion
+  order, with u right and v up, before plane opacity. Use it in `compose`
+  to show the same cut face-on. For Miller cuts, `extent="box"` keeps the
+  texture size and scale fixed across a scan of the same volume and bounds.
+  Composite using its alpha mask. Use `rho.sample(points)` for numerical values.
+- On an open axis the last of N samples lies at fractional `(N-1)/N`.
+  Raw RGBA bytes start at the bottom, while Pillow images start at the top.
+- Label the scan by position. For actual time evolution, read the matching
+  grid and structure each step and verify units, origin and alignment.
+  Use `Frame.fixed` to stream large changing meshes without staging them.
 
 ### Units and export checks
 

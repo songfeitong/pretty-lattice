@@ -842,7 +842,8 @@ def test_per_object_material_overrides_and_inheritance():
     for clone in (copy.deepcopy(scene), pickle.loads(pickle.dumps(scene))):
         assert clone.compile().model_dump() == scene.compile().model_dump()
 
-    with pytest.raises(ValueError, match="material"):
-        scene.atoms.set(material="plastic")
+    for invalid in ["plastic", 3, True, {"type": "glossy"}]:
+        with pytest.raises(ValueError, match="material"):
+            scene.atoms.set(material=invalid)
     with pytest.raises(ValueError, match="material"):
         scene.mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]], material="glass")

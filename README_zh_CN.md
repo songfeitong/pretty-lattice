@@ -124,6 +124,20 @@ xy = result.project(scene.atoms.positions)
 
 可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/SKILL.md#python-engine-quickstart)。通过 `result.warnings` 查看软件渲染回退和导出警告。
 
+### 科研动画
+
+用 `pip install "pretty-lattice[animation]"` 安装动画依赖，并准备一个基于 Chromium 的浏览器。下面几行代码会为整段 ASE 轨迹统一取景，输出 H.264 MP4。
+
+```python
+from ase.io import iread
+import pretty_lattice as pl
+
+movie = pl.animate(iread("md.traj"), "md.mp4", fps=30, size=(1920, 1080))
+print(movie.frame_count, movie.duration, movie.warnings)
+```
+
+用 Python 生成器逐帧返回 `Scene`，可以控制配色、成键和标注，也可以[让切片穿过等值面](docs/animation.md#scan-a-scalar-field)，在三维视图旁同步显示同一张切片的正视图。[完整示例](examples/animation/README.md)包括苯晶体电子密度扫描、液态水氢键切换、锂离子迁移和双层 MoS₂ 环绕。
+
 ## 示例
 
 ### 材质预设

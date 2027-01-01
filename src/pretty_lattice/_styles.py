@@ -79,6 +79,8 @@ def shadings(value: Shadings, count: int, source=None) -> np.ndarray:
 
 def materials(value: Materials, count: int, source=None) -> np.ndarray:
     """Validate optional per-item material presets; empty string denotes scene inheritance."""
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value.item()
     if value is None:
         return np.full(count, "", dtype="U13")
     if isinstance(value, str):
@@ -86,9 +88,7 @@ def materials(value: Materials, count: int, source=None) -> np.ndarray:
             raise ValueError(f"Expected material in {MATERIAL_PRESETS} or None.")
         return np.full(count, value, dtype="U13")
     raw = np.asarray(value, dtype=object)
-    if raw.ndim == 0:
-        return materials(raw.item(), count, source)
-    if source is not None and len(raw) == source[0] and len(raw) != count:
+    if raw.ndim == 1 and source is not None and len(raw) == source[0] and len(raw) != count:
         raw = raw[source[1]]
     if raw.shape != (count,):
         raise ValueError(f"Expected {count} values for material.")

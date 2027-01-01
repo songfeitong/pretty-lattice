@@ -24,6 +24,13 @@ dependencies = [
 [project.scripts]
 prl = "pretty_lattice.entrypoint:main"
 
+[project.optional-dependencies]
+animation = [
+    "ase>=3.23",
+    "imageio-ffmpeg>=0.6",
+    "pillow>=10.1",
+]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.0",

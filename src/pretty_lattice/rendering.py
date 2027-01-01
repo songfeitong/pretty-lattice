@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from collections.abc import Generator
+from contextlib import closing
+from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self
+from weakref import WeakSet
 
 import numpy as np
 
@@ -44,6 +47,7 @@ class RenderResult:
     backend: Backend = "auto"
     elapsed_ms: float = 0
     path: Path | None = None
+    _slices: tuple[tuple[int, int, bytes], ...] = field(default=(), repr=False, compare=False)
 
     def project(self, points_xyz, *, convention="matplotlib") -> np.ndarray:
         """Project Cartesian Å to (right, down) pixels in the exported image.
@@ -72,6 +76,25 @@ class RenderResult:
         image = Image.open(BytesIO(self.data))
         image.load()
         return image
+
+    def slice_image(self, index: int = 0):
+        """Return a face-on Pillow RGBA image of a slice in insertion order.
+
+        Uses the original color map and pixel mask before scene opacity,
+        lighting or occlusion. The plane's u axis points right and v points up.
+        """
+        try:
+            width, height, data = self._slices[index]
+        except IndexError:
+            raise IndexError(
+                f"Slice {index} is out of range for {len(self._slices)} slices."
+            ) from None
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise ImportError("Install Pillow to use RenderResult.slice_image().") from exc
+        # Texture bytes start at the bottom edge. Pillow starts at the top.
+        return Image.frombytes("RGBA", (width, height), data, "raw", "RGBA", 0, -1)
 
 
 def _render(
@@ -107,6 +130,10 @@ def _render(
         supersampling=supersampling,
         mesh_quality=mesh_quality,
     )
+    return _render_compiled(doc, render_document, start, output)
+
+
+def _render_compiled(doc, render_document, start, output=None) -> RenderResult:
     figure = render_document(doc)
     meta = figure.result.meta
     result = RenderResult(
@@ -118,6 +145,7 @@ def _render(
         warnings=meta.warnings,
         webgl_renderer=meta.webglRenderer,
         backend=figure.backend,
+        _slices=tuple((s.width, s.height, doc.buffer_assets[s.sha256]) for s in doc.slices),
     )
     if output is not None:
         result.save(output)
@@ -132,16 +160,70 @@ class Session:
         from .server.render_session import RenderSession
 
         self._session = RenderSession(browser=browser, backend=backend, timeout=timeout)
+        self._previews = WeakSet()
 
     def __enter__(self) -> Self:
         self._session.__enter__()
         return self
 
     def __exit__(self, *args):
-        self._session.__exit__(*args)
+        self.close()
 
     def close(self):
         self._session.close()
+        # A notebook may retain a partially consumed iterator and its fit cache.
+        for preview in list(self._previews):
+            if not preview.gi_running:
+                preview.close()
 
     def render(self, scene: Scene, output=None, **options) -> RenderResult:
         return _render(scene, output, self._session.render_document, **options)
+
+    def render_frames(
+        self,
+        frames,
+        *,
+        camera=None,
+        frame=None,
+        size=None,
+        padding_px=48,
+        background=None,
+        supersampling=2,
+        mesh_quality="high",
+        indices=None,
+    ) -> Generator[RenderResult, None, None]:
+        """Yield PNG results with a shared frame. No video encoder is needed.
+
+        Pass scenes or structures as for animate(). Use increasing zero-based
+        indices to preview selected frames with the full animation's framing.
+        Consume the iterator inside the session.
+        """
+        if self._session.closing:
+            raise RuntimeError("Render session is closed.")
+        preview = self._render_frames(
+            frames,
+            camera=camera,
+            frame=frame,
+            size=size,
+            padding_px=padding_px,
+            background=background,
+            supersampling=supersampling,
+            mesh_quality=mesh_quality,
+            indices=indices,
+        )
+        self._previews.add(preview)
+        return preview
+
+    def _render_frames(self, frames, *, indices=None, **options):
+        from ._animation_frames import prepare_frames
+
+        indices = None if indices is None else tuple(indices)
+        with closing(prepare_frames(frames, indices=indices, **options)) as documents:
+            for i, doc in enumerate(documents):
+                try:
+                    result = _render_compiled(doc, self._session.render_document, time.monotonic())
+                except Exception as exc:
+                    i = i if indices is None else indices[i]
+                    exc.add_note(f"While rendering animation frame {i} (zero-based).")
+                    raise
+                yield result

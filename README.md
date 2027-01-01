@@ -125,6 +125,24 @@ See the [Python quickstart](skills/pretty-lattice/SKILL.md#python-engine-quickst
 for runnable cluster and periodic edge examples. Check `result.warnings` for
 software fallback and export warnings.
 
+### Scientific animations
+
+Install `pip install "pretty-lattice[animation]"` and a Chromium-based browser.
+Turn an ASE trajectory into an H.264 MP4 with a single view and scale.
+
+```python
+from ase.io import iread
+import pretty_lattice as pl
+
+movie = pl.animate(iread("md.traj"), "md.mp4", fps=30, size=(1920, 1080))
+print(movie.frame_count, movie.duration, movie.warnings)
+```
+
+For full control, yield one `Scene` per frame. You can also [move a slice
+through an isosurface](docs/animation.md#scan-a-scalar-field) and show the same
+slice face-on beside the 3D view. The [examples](examples/animation/README.md)
+cover benzene electron density, liquid water, lithium migration and MoS₂.
+
 ## Examples
 
 ### Material presets

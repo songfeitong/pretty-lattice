@@ -15,6 +15,20 @@ Pretty Lattice renders publication figures from crystal structures and Cartesian
 - For **crystal figures** (`kind: "crystal"`), Python reads a structure file and builds a `SceneSpec` with cell, symmetry, periodic images, bonds and coordination polyhedra. The web model resolves a sparse `FigureSpec v1` against that scene. The GUI and `prl render` use the crystallographic camera and `prepareFigureExport()` for PNG, JPEG, PDF and ZIP output, including optional legends and axes.
 - For **Cartesian scenes** (`kind: "document"`), the Python SDK compiles `Scene`, `Camera` and `Frame` into a `RenderDocument v1` with optional in-memory font and binary buffer assets. The web renderer in `renderDocument/` validates the document, projects primitives at double precision, renders geometry and labels to PNG or PDF, and returns projection metadata for `RenderResult.project()`. This path bypasses the crystal spec resolver.
 
+[Scientific animations](animation.md) reuse the Cartesian path and one local
+`Session`. A fixed frame streams directly. With fit sizing, Python unions
+projected bounds across the sequence, including indexed mesh vertices and
+all four corners of each slice. It stages only the requested documents and
+their assets in private temporary storage, once per digest. Replay reuses
+shared bytes from the previous frame. Each job still validates its manifest
+and hashes. Python reuses mesh geometry checks only for matching digests and
+layouts from the last successful validation on that thread. Keep the bounds
+and visibility rules in `_animation_frames.py` aligned with
+`renderDocument/projection.ts` when adding primitives. The browser renders
+stills. `RenderResult.slice_image()` reads the corresponding texture directly
+from the document, without a second render. Python pipes the PNGs to a local
+FFmpeg process and publishes the MP4 after encoding succeeds.
+
 For disordered sites, `Scene.from_structure(source, bonding=None)` displays one sphere per site using the highest occupancy, breaking ties by element symbol then full species string. The snapshot retains all species and occupancies for selection and repetition. Automatic bonding requires an ordered source.
 
 Custom label fonts are identified by lowercase SHA-256 hashes. JSON contains only the references. To restore a serialized document, call `document.with_font_assets({digest: font_bytes, ...})` with exactly the referenced assets. The browser fetches each asset from the authenticated job's in-memory map. One-shot jobs require the render token, and session jobs also require the session token and an active job.

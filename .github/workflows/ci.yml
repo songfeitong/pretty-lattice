@@ -56,6 +56,11 @@ jobs:
         working-directory: web
         run: bun install --frozen-lockfile
 
+      - name: Locate Chrome for WebGL and animation tests
+        run: |
+          chrome="$(command -v google-chrome)"
+          echo "PRETTY_LATTICE_BROWSER=$chrome" >> "$GITHUB_ENV"
+
       - name: Run tests
         working-directory: web
         run: bun run test
@@ -67,3 +72,11 @@ jobs:
       - name: Build
         working-directory: web
         run: bun run build
+
+      - name: Set up uv for the Python to browser integration test
+        uses: astral-sh/setup-uv@v8.2.0
+
+      - name: Check trajectory input, volume rendering and decoded MP4 frames
+        run: |
+          uv run --frozen --python 3.12 --extra animation \
+            pytest tests/test_animation.py tests/test_volume_animation.py

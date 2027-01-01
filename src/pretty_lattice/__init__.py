@@ -2,7 +2,9 @@
 
 Scene holds atoms, bonds, geometry and labels. Camera sets the view, Frame
 controls output size and scale, and Session reuses a browser across renders.
-The geometry module provides periodic image, path and local frame helpers.
+Volume supplies scalar fields for isosurfaces and slices. animate() renders
+structures or scenes to MP4. The geometry module provides periodic image,
+path and local frame helpers.
 
     import pretty_lattice as pl
 
@@ -20,6 +22,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from . import geometry, palettes
+    from .animation import AnimationResult, animate
     from .camera import Camera, Frame
     from .render_document import RenderDocument
     from .rendering import RenderProjection, RenderResult, Session
@@ -29,6 +32,7 @@ if TYPE_CHECKING:
 __version__ = "0.2.0"
 
 __all__ = [
+    "AnimationResult",
     "Camera",
     "Frame",
     "RenderDocument",
@@ -37,11 +41,14 @@ __all__ = [
     "Scene",
     "Session",
     "Volume",
+    "animate",
     "geometry",
     "palettes",
 ]
 
 _MODULES = {
+    "AnimationResult": "animation",
+    "animate": "animation",
     "Camera": "camera",
     "Frame": "camera",
     "RenderDocument": "render_document",

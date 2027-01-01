@@ -22,7 +22,15 @@ Run checks:
 ```bash
 uv run ruff check .
 uv run pytest
+uv run --extra animation pytest tests/test_animation.py tests/test_volume_animation.py
 ```
+
+The last command exercises ASE input and a real FFmpeg encode/decode.
+After building the web bundle, set `PRETTY_LATTICE_BROWSER` to the absolute
+path of a Chromium executable and repeat it to also check the full path
+from scene and volume through SwiftShader to decoded H.264 frames. The same
+variable enables WebGL pixel tests in `cd web && bun run test`. See the
+[animation examples](../examples/animation/README.md) for visual checks.
 
 ## Headless rendering
 

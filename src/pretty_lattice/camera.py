@@ -9,6 +9,18 @@ from .geometry import _array, _unit, frame_from_edges
 from .render_document import CameraSpec, FitFrame, FixedFrame
 
 
+def _camera_axes(camera: CameraSpec) -> np.ndarray:
+    """World-to-camera rows, with the same normalization as cameraBasis in the renderer."""
+    if not isinstance(camera, CameraSpec):
+        raise TypeError("Expected a resolved camera. Pass the cell to Camera.crystal().")
+    outward, up = np.array([camera.outward, camera.up])
+    outward /= np.abs(outward).max()
+    up /= np.abs(up).max()
+    right = _unit(np.cross(up, outward))
+    outward = _unit(outward)
+    return np.array([right, np.cross(outward, right), outward])
+
+
 class Frame:
     """Fit geometry with pixel padding or fix the scale in pixels per Å."""
 
@@ -93,6 +105,27 @@ class Camera:
         ):
             raise ValueError("R must be orthonormal with determinant +1.")
         return cls.cartesian(matrix[2], matrix[1], target)
+
+    @classmethod
+    def orbit(cls, camera: CameraSpec, degrees: float, *, axis=(0, 0, 1)) -> CameraSpec:
+        """Rotate a view about its target and a world-space axis (right-hand rule)."""
+        from scipy.spatial.transform import Rotation
+
+        direction = _unit(_array(axis, (3,), "axis"))
+        angle = math.radians(math.remainder(degrees, 360))
+        rotation = Rotation.from_rotvec(angle * direction)
+        return cls.from_matrix(rotation.apply(_camera_axes(camera)), target=camera.target)
+
+    @classmethod
+    def interpolate(cls, start: CameraSpec, end: CameraSpec, t: float) -> CameraSpec:
+        """Blend views along the shortest rotation and linearly move the target, 0 ≤ t ≤ 1."""
+        from scipy.spatial.transform import Rotation, Slerp
+
+        if not 0 <= t <= 1:
+            raise ValueError("Expected a fraction between 0 and 1.")
+        rotations = Rotation.from_matrix([_camera_axes(start), _camera_axes(end)])
+        target = (1 - t) * np.array(start.target) + t * np.array(end.target)
+        return cls.from_matrix(Slerp([0, 1], rotations)(t).as_matrix(), target=target)
 
     @staticmethod
     def crystal(cell=None, *, view=None, plane=None, up=None, roll_degrees=0.0, target=None):

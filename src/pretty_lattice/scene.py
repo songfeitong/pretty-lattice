@@ -65,6 +65,14 @@ class Scene(Primitives):
         self._pairs = np.array(pairs, dtype=int, copy=True).reshape(-1, 2)
         self.bonds = BondView(self)
 
+    def copy(self) -> Self:
+        """Copy the scene for independent edits, sharing immutable structure and asset bytes.
+
+        For a moving slice, build the static geometry once and add one slice
+        to a fresh copy per frame.
+        """
+        return deepcopy(self, {id(self._snapshot): self._snapshot})
+
     @property
     def background(self) -> str:
         """Canvas background as white, black, transparent or #RRGGBB."""
@@ -201,7 +209,7 @@ class Scene(Primitives):
 
     def _compiled_mesh_buffers(self):
         return [
-            mb.model_copy(update={"material": "glossy"})
+            mb.model_copy(deep=True, update={"material": "glossy"})
             if auto and self.material == "modern-matte"
             else deepcopy(mb)
             for mb, auto in zip(self._mesh_buffers, self._isosurface_auto_material, strict=True)

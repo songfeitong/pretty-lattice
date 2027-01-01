@@ -2,6 +2,7 @@
 
 import hashlib
 from collections.abc import Mapping
+from threading import local
 from typing import Annotated
 
 from pydantic import Field
@@ -11,6 +12,7 @@ MAX_BUFFER_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BUFFER_BYTES = 32 * 1024 * 1024
 ASSET_PATTERN = r"^[0-9a-f]{64}$"
 AssetId = Annotated[str, Field(pattern=ASSET_PATTERN)]
+_last_validation = local()
 
 
 def check_buffer_budget(assets: Mapping[str, bytes]) -> None:
@@ -24,8 +26,12 @@ def check_buffer_budget(assets: Mapping[str, bytes]) -> None:
         raise ValueError("Total buffer size exceeds 32 MiB.")
 
 
+def buffer_ids(meshes, slices) -> set[str]:
+    return {item.sha256 for item in (*meshes, *slices)}
+
+
 def validate_assets(meshes, slices, assets: Mapping[str, bytes]) -> None:
-    required = {item.sha256 for item in (*meshes, *slices)}
+    required = buffer_ids(meshes, slices)
     if missing := required - assets.keys():
         raise ValueError(f"Missing buffer asset {min(missing)}. Attach with with_buffer_assets().")
     if assets.keys() - required:
@@ -37,8 +43,21 @@ def validate_assets(meshes, slices, assets: Mapping[str, bytes]) -> None:
     for plane in slices:
         if len(assets[plane.sha256]) != 4 * plane.width * plane.height:
             raise ValueError("Invalid RGBA buffer length.")
-    for digest, vertices, triangles in {(m.sha256, m.vertexCount, m.triangleCount) for m in meshes}:
+    # Always rehash the bytes. Only reuse the expensive triangle checks for
+    # identical content AND layout from the last valid document on this thread.
+    layouts = {(m.sha256, m.vertexCount, m.triangleCount) for m in meshes}
+    for digest, vertices, triangles in layouts.difference(getattr(_last_validation, "layouts", ())):
         _validate_mesh(assets[digest], vertices, triangles)
+    _last_validation.layouts = layouts
+
+
+def mesh_arrays(data: bytes, vertices: int):
+    """Read-only views of p3f32-n3f32-i3u32-le, relative to meshOrigin."""
+    import numpy as np
+
+    positions, normals = np.frombuffer(data, "<f4", 6 * vertices).reshape(2, vertices, 3)
+    indices = np.frombuffer(data, "<u4", offset=24 * vertices).reshape(-1, 3)
+    return positions, normals, indices
 
 
 def _validate_mesh(data, vertices, triangles):
@@ -46,8 +65,7 @@ def _validate_mesh(data, vertices, triangles):
 
     if len(data) != 24 * vertices + 12 * triangles:
         raise ValueError("Invalid mesh buffer length.")
-    positions, normals = np.frombuffer(data, "<f4", 6 * vertices).reshape(2, vertices, 3)
-    indices = np.frombuffer(data, "<u4", offset=24 * vertices).reshape(-1, 3)
+    positions, normals, indices = mesh_arrays(data, vertices)
     if not np.isfinite(positions).all():
         raise ValueError("Mesh positions must be finite.")
     if (
