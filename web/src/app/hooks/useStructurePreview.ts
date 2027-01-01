@@ -44,6 +44,7 @@ import { LatestRequestRunner } from "./latestRequest";
 import {
   clearLaunchHash,
   fetchLaunchSession,
+  fetchLaunchSessionFile,
   launchUploadOptionsForSpec,
   readLaunchTokenFromHash,
 } from "./useLaunchSession";
@@ -84,6 +85,7 @@ interface LoadedPreviewSession {
   defaultBondAlgorithm: BondAlgorithm;
   file: File | null;
   fileName: string;
+  launchToken: string | null;
   scene: SceneSpec;
   sessionId: number;
 }
@@ -106,6 +108,7 @@ export function useStructurePreview({
   );
   const startsLoadingOnMount = isStaticScenePreview || initialLaunchToken !== null;
   const [session, setSession] = useState<LoadedPreviewSession | null>(null);
+  const [pendingFileName, setPendingFileName] = useState<string | null>(null);
   const [previewStatus, setPreviewStatus] = useState<PreviewStatus>(() =>
     startsLoadingOnMount ? "loading" : "idle",
   );
@@ -134,7 +137,7 @@ export function useStructurePreview({
     onResetForNewScene,
   };
   const scene = session?.scene ?? null;
-  const selectedFileName = session?.fileName ?? null;
+  const selectedFileName = session?.fileName ?? pendingFileName;
   const bondingMode = session?.bondingMode ?? DEFAULT_BOND_ALGORITHM;
   const customBondingProfile = session?.customBondingProfile ?? null;
 
@@ -174,6 +177,7 @@ export function useStructurePreview({
           defaultBondAlgorithm,
           file: null,
           fileName: STATIC_SCENE_PREVIEW_NAME,
+          launchToken: null,
           scene: nextScene,
           sessionId: loadSessionId,
         });
@@ -210,27 +214,46 @@ export function useStructurePreview({
       setConnectivityRetryable(false);
 
       const outcome = await requestRunner.run(async (signal) => {
-        const { file, session: launchSession } = await fetchLaunchSession(
-          token,
-          signal,
-        );
-        if (file.size > MAX_STRUCTURE_UPLOAD_BYTES) {
+        const {
+          file,
+          scene: precomputedScene,
+          session: launchSession,
+        } = await fetchLaunchSession(token, signal, {
+          onSessionMetadata: (meta) => {
+            if (loadSessionId === structureSessionIdRef.current) {
+              setPendingFileName(meta.fileName);
+            }
+          },
+        });
+        if (file && file.size > MAX_STRUCTURE_UPLOAD_BYTES) {
           throw new StructurePreviewError(
             STRUCTURE_FILE_TOO_LARGE_MESSAGE,
             "preview-failed",
           );
         }
         const uploadOptions = launchUploadOptionsForSpec(launchSession.spec);
-        const nextScene = await uploadStructurePreview(file, {
-          ...uploadOptions,
-          signal,
-        });
+        let nextScene: SceneSpec;
+        if (precomputedScene) {
+          nextScene = precomputedScene;
+        } else if (file) {
+          nextScene = await uploadStructurePreview(file, {
+            ...uploadOptions,
+            signal,
+          });
+        } else {
+          throw new StructurePreviewError(
+            STRUCTURE_PARSE_ERROR_MESSAGE,
+            "preview-failed",
+          );
+        }
         const resolved = resolveFigureSpec(nextScene, launchSession.spec, {
           sourceSha256: launchSession.sourceSha256,
           strict: launchSession.strict,
         });
         return {
           file,
+          fileName: file?.name ?? launchSession.fileName,
+          launchToken: file ? null : token,
           nextScene,
           resolved,
           uploadOptions,
@@ -241,9 +264,17 @@ export function useStructurePreview({
         return;
       }
       isLoadingStructureRef.current = false;
+      setPendingFileName(null);
 
       if (outcome.status === "success") {
-        const { file, nextScene, resolved, uploadOptions } = outcome.value;
+        const {
+          file,
+          fileName,
+          launchToken: deferredLaunchToken,
+          nextScene,
+          resolved,
+          uploadOptions,
+        } = outcome.value;
         const defaultBondAlgorithm =
           uploadOptions.bondAlgorithm !== undefined
             ? nextScene.summary.atomCount >= MEDIUM_STRUCTURE_ATOM_COUNT
@@ -260,7 +291,7 @@ export function useStructurePreview({
           );
           const prepared = prepareFigureExport({
             cameraPose: createCameraPoseSnapshot(pose.quaternion),
-            fileName: file.name,
+            fileName,
             figure: resolved.figure,
             fitToAspect: true,
             projection: {
@@ -283,7 +314,8 @@ export function useStructurePreview({
           customBondingProfile: initialFigure.bonding.customProfile,
           defaultBondAlgorithm,
           file,
-          fileName: file.name,
+          fileName,
+          launchToken: deferredLaunchToken,
           scene: nextScene,
           sessionId: loadSessionId,
         });
@@ -333,14 +365,8 @@ export function useStructurePreview({
     setPreviewError,
   ]);
 
-  const handleFileChange = useCallback(
-    async (event: ChangeEvent<HTMLInputElement>) => {
-      const file = event.target.files?.[0];
-      event.target.value = "";
-      if (!file) {
-        return;
-      }
-
+  const handleOpenFile = useCallback(
+    async (file: File) => {
       clearLaunchHash();
 
       if (isStaticScenePreview) {
@@ -351,6 +377,7 @@ export function useStructurePreview({
       if (file.size > MAX_STRUCTURE_UPLOAD_BYTES) {
         requestRunner.cancel();
         isLoadingStructureRef.current = false;
+        setPendingFileName(null);
         const activeSession = sessionRef.current;
         if (activeSession) {
           structureSessionIdRef.current = activeSession.sessionId;
@@ -363,6 +390,7 @@ export function useStructurePreview({
 
       const loadSessionId = ++structureSessionIdRef.current;
       isLoadingStructureRef.current = true;
+      setPendingFileName(file.name);
       setPreviewStatus("loading");
       setErrorMessage(null);
       setConnectivityRetryable(false);
@@ -374,6 +402,7 @@ export function useStructurePreview({
         return;
       }
       isLoadingStructureRef.current = false;
+      setPendingFileName(null);
       if (outcome.status === "success") {
         const nextScene = outcome.value;
         const defaultBondAlgorithm = defaultBondAlgorithmForScene(nextScene);
@@ -383,6 +412,7 @@ export function useStructurePreview({
           defaultBondAlgorithm,
           file,
           fileName: file.name,
+          launchToken: null,
           scene: nextScene,
           sessionId: loadSessionId,
         });
@@ -409,6 +439,18 @@ export function useStructurePreview({
       }
     },
     [isStaticScenePreview, onResetForNewScene, requestRunner, setErrorMessage, setPreviewError],
+  );
+
+  const handleFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) {
+        return;
+      }
+      await handleOpenFile(file);
+    },
+    [handleOpenFile],
   );
 
   const handleConnectivityFailure = useCallback((
@@ -468,18 +510,52 @@ export function useStructurePreview({
     return null;
   }, [handleConnectivityFailure, requestRunner, setErrorMessage]);
 
+  const resolveSessionFile = useCallback(
+    async (
+      activeSession: LoadedPreviewSession,
+      signal: AbortSignal,
+    ): Promise<File> => {
+      if (activeSession.file) {
+        return activeSession.file;
+      }
+      if (!activeSession.launchToken) {
+        throw new StructurePreviewError(
+          BACKEND_UNAVAILABLE_MESSAGE,
+          "backend-unavailable",
+        );
+      }
+      const fetched = await fetchLaunchSessionFile(
+        activeSession.launchToken,
+        activeSession.fileName,
+        signal,
+      );
+      if (fetched.size > MAX_STRUCTURE_UPLOAD_BYTES) {
+        throw new StructurePreviewError(
+          STRUCTURE_FILE_TOO_LARGE_MESSAGE,
+          "preview-failed",
+        );
+      }
+      setSession((current) =>
+        current && current.sessionId === activeSession.sessionId
+          ? { ...current, file: fetched, launchToken: null }
+          : current,
+      );
+      return fetched;
+    },
+    [],
+  );
+
   const requestConnectivity = useCallback(async (intent: ConnectivityIntent = "preserve") => {
     if (
       isLoadingStructureRef.current ||
       previewStatus === "loading" ||
-      !session?.file ||
+      (!session?.file && !session?.launchToken) ||
       session.sessionId !== structureSessionIdRef.current ||
       connectivityStatus === "loading"
     ) {
       return false;
     }
     if (session.scene.connectivity === "ready") return true;
-    const file = session.file;
     setConnectivityIntent(intent);
 
     const profile = session.bondingMode === CUSTOM_BONDING_MODE
@@ -487,12 +563,15 @@ export function useStructurePreview({
       : null;
     const nextScene = await runSceneUpdate(
       session.sessionId,
-      (signal) => uploadStructurePreview(file, {
-        bondAlgorithm: profile?.baseAlgorithm ?? (session.bondingMode as BondAlgorithm),
-        cutoffOverrides: profile?.cutoffOverrides,
-        includeConnectivity: true,
-        signal,
-      }),
+      async (signal) => {
+        const file = await resolveSessionFile(session, signal);
+        return uploadStructurePreview(file, {
+          bondAlgorithm: profile?.baseAlgorithm ?? (session.bondingMode as BondAlgorithm),
+          cutoffOverrides: profile?.cutoffOverrides,
+          includeConnectivity: true,
+          signal,
+        });
+      },
       (current, scene) => ({ ...current, scene }),
       { allowRetry: true },
     );
@@ -504,14 +583,21 @@ export function useStructurePreview({
       return true;
     }
     return false;
-  }, [connectivityStatus, onBondAlgorithmSceneLoaded, previewStatus, runSceneUpdate, session]);
+  }, [
+    connectivityStatus,
+    onBondAlgorithmSceneLoaded,
+    previewStatus,
+    resolveSessionFile,
+    runSceneUpdate,
+    session,
+  ]);
 
   const handleBondAlgorithmChange = useCallback(
     async (nextBondingMode: BondingMode) => {
       if (isLoadingStructureRef.current || previewStatus === "loading") {
         return;
       }
-      if (!session?.file) {
+      if (!session?.file && !session?.launchToken) {
         if (scene) {
           setPreviewError("backend-unavailable", BACKEND_UNAVAILABLE_MESSAGE);
         }
@@ -526,18 +612,20 @@ export function useStructurePreview({
           ? session.customBondingProfile
           : null;
       if (nextBondingMode === CUSTOM_BONDING_MODE && !nextProfile) return;
-      const file = session.file;
 
       setConnectivityIntent("preserve");
       const nextScene = await runSceneUpdate(
         session.sessionId,
-        (signal) => uploadStructurePreview(file, {
-          bondAlgorithm:
-            nextProfile?.baseAlgorithm ?? (nextBondingMode as BondAlgorithm),
-          cutoffOverrides: nextProfile?.cutoffOverrides,
-          includeConnectivity: true,
-          signal,
-        }),
+        async (signal) => {
+          const file = await resolveSessionFile(session, signal);
+          return uploadStructurePreview(file, {
+            bondAlgorithm:
+              nextProfile?.baseAlgorithm ?? (nextBondingMode as BondAlgorithm),
+            cutoffOverrides: nextProfile?.cutoffOverrides,
+            includeConnectivity: true,
+            signal,
+          });
+        },
         (current, nextScene) => ({
           ...current,
           bondingMode: nextBondingMode,
@@ -558,6 +646,7 @@ export function useStructurePreview({
     [
       onBondAlgorithmSceneLoaded,
       previewStatus,
+      resolveSessionFile,
       runSceneUpdate,
       scene,
       session,
@@ -570,7 +659,7 @@ export function useStructurePreview({
       if (isLoadingStructureRef.current || previewStatus === "loading") {
         return false;
       }
-      if (!session?.file) {
+      if (!session?.file && !session?.launchToken) {
         if (scene) {
           setPreviewError("backend-unavailable", BACKEND_UNAVAILABLE_MESSAGE);
         }
@@ -589,17 +678,19 @@ export function useStructurePreview({
         ? { baseAlgorithm, cutoffOverrides }
         : null;
       const nextMode: BondingMode = hasOverrides ? CUSTOM_BONDING_MODE : baseAlgorithm;
-      const file = session.file;
 
       setConnectivityIntent("preserve");
       const nextScene = await runSceneUpdate(
         session.sessionId,
-        (signal) => uploadStructurePreview(file, {
-          bondAlgorithm: baseAlgorithm,
-          cutoffOverrides: nextProfile?.cutoffOverrides,
-          includeConnectivity: true,
-          signal,
-        }),
+        async (signal) => {
+          const file = await resolveSessionFile(session, signal);
+          return uploadStructurePreview(file, {
+            bondAlgorithm: baseAlgorithm,
+            cutoffOverrides: nextProfile?.cutoffOverrides,
+            includeConnectivity: true,
+            signal,
+          });
+        },
         (current, nextScene) => ({
           ...current,
           bondingMode: nextMode,
@@ -620,6 +711,7 @@ export function useStructurePreview({
     [
       onBondAlgorithmSceneLoaded,
       previewStatus,
+      resolveSessionFile,
       runSceneUpdate,
       scene,
       session,
@@ -643,7 +735,7 @@ export function useStructurePreview({
 
     if (
       (bondingMode === defaultBondAlgorithm && customBondingProfile === null) ||
-      !session.file
+      (!session.file && !session.launchToken)
     ) {
       setSession((current) =>
         current && current.sessionId === session.sessionId
@@ -660,16 +752,17 @@ export function useStructurePreview({
     }
 
     setConnectivityIntent("preserve");
-    const file = session.file;
 
     const nextScene = await runSceneUpdate(
       session.sessionId,
-      (signal) =>
-        uploadStructurePreview(file, {
+      async (signal) => {
+        const file = await resolveSessionFile(session, signal);
+        return uploadStructurePreview(file, {
           bondAlgorithm: defaultBondAlgorithm,
           includeConnectivity: true,
           signal,
-        }),
+        });
+      },
       (current, nextScene) => ({
         ...current,
         bondingMode: current.defaultBondAlgorithm,
@@ -687,6 +780,7 @@ export function useStructurePreview({
     customBondingProfile,
     onResetAll,
     previewStatus,
+    resolveSessionFile,
     runSceneUpdate,
     scene,
     session,
@@ -712,6 +806,7 @@ export function useStructurePreview({
     handleBondAlgorithmChange,
     handleBondCutoffOverridesChange,
     handleFileChange,
+    handleOpenFile,
     handleResetAllSettings,
     requestConnectivity,
     previewStatus,

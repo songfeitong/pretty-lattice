@@ -1,87 +1,15 @@
 @import "@fontsource/geist/latin-400.css";
 @import "@fontsource/geist/latin-500.css";
 @import "@fontsource/geist/latin-600.css";
-@import "@fontsource/geist/latin-600-italic.css";
-@import "@fontsource/geist/latin-500-italic.css";
 @import "@fontsource/geist/latin-700.css";
+@import "@fontsource/geist/latin-500-italic.css";
+@import "@fontsource/geist/latin-600-italic.css";
 @import "@fontsource/geist/latin-700-italic.css";
 @import "@fontsource/geist-mono/latin-400.css";
 @import "@fontsource/geist-mono/latin-500.css";
 @import "@fontsource/geist-mono/latin-600.css";
 @import "tailwindcss";
 @import "tw-animate-css";
-
-@font-face {
-  font-family: "Noto Sans SC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400;
-  src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-400-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans TC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 400;
-  src: url("@fontsource/noto-sans-tc/files/noto-sans-tc-chinese-traditional-400-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans TC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 500;
-  src: url("@fontsource/noto-sans-tc/files/noto-sans-tc-chinese-traditional-500-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans TC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url("@fontsource/noto-sans-tc/files/noto-sans-tc-chinese-traditional-600-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans TC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 700;
-  src: url("@fontsource/noto-sans-tc/files/noto-sans-tc-chinese-traditional-700-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans SC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 500;
-  src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-500-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans SC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-600-normal.woff2")
-    format("woff2");
-}
-
-@font-face {
-  font-family: "Noto Sans SC";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 700;
-  src: url("@fontsource/noto-sans-sc/files/noto-sans-sc-chinese-simplified-700-normal.woff2")
-    format("woff2");
-}
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant motion-enabled (&:where([data-motion="full"], [data-motion="full"] *));
@@ -123,19 +51,25 @@ html[data-motion="reduce"] *::after {
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
+  --font-sans: var(--app-font-sans);
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root {
+  --app-font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif;
+}
+
 html[lang="zh-CN"] {
-  --font-sans: "Noto Sans SC", "Geist", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-font-sans: "Geist", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
 }
 
 html[lang="zh-TW"] {
-  --font-sans: "Noto Sans TC", "Geist", "PingFang TC", "Microsoft JhengHei", ui-sans-serif,
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --app-font-sans: "Geist", "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei",
+    "Noto Sans CJK TC", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
 }
 
 :root {

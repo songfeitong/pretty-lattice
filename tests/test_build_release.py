@@ -82,6 +82,11 @@ def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
         b'<script type="module" src="./assets/index.js"></script>'
         b"</head></html>"
     )
+    render_html = (
+        b'<!doctype html><html><head>'
+        b'<script type="module" src="/assets/render.js"></script>'
+        b"</head></html>"
+    )
     data_entries = {
         f"pretty_lattice/{rel}": b"{}" for rel in build_release.REQUIRED_PACKAGE_DATA_FILES
     }
@@ -92,12 +97,29 @@ def test_verify_wheel_static_assets_checks_contract_and_html_referenced_bundles(
             "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
             **data_entries,
             "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/render.html": render_html,
             "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/render.js": b"console.log(2)",
             "pretty_lattice/web_static/assets/app.css": b"body{}",
             "pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular-abc.ttf": b"ttf",
         },
     )
     build_release.verify_wheel_static_assets(valid_wheel)
+
+    missing_render_wheel = tmp_path / "missing-render.whl"
+    _write_zip(
+        missing_render_wheel,
+        {
+            "pretty_lattice/structures/scene_contract.json": b'{"version": 2}',
+            **data_entries,
+            "pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice/web_static/assets/app.css": b"body{}",
+            "pretty_lattice/web_static/assets/PrettyLatticeSymbols-Regular-abc.ttf": b"ttf",
+        },
+    )
+    with pytest.raises(SystemExit, match="pretty_lattice/web_static/render.html"):
+        build_release.verify_wheel_static_assets(missing_render_wheel)
 
     missing_symbol_font_wheel = tmp_path / "missing-symbol-font.whl"
     _write_zip(
@@ -159,6 +181,11 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
         b'<script type="module" src="/assets/index.js"></script>'
         b"</head></html>"
     )
+    render_html = (
+        b'<!doctype html><html><head>'
+        b'<script type="module" src="/assets/render.js"></script>'
+        b"</head></html>"
+    )
     sdist_data_entries = {
         f"pretty_lattice-0.2.0/src/pretty_lattice/{rel}": b"{}"
         for rel in build_release.REQUIRED_PACKAGE_DATA_FILES
@@ -166,6 +193,30 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
     valid_sdist = tmp_path / "pretty_lattice-0.2.0.tar.gz"
     _write_tar_gz(
         valid_sdist,
+        {
+            "pretty_lattice-0.2.0/pyproject.toml": b"[project]\nname='pretty-lattice'\n",
+            "pretty_lattice-0.2.0/src/pretty_lattice/structures/scene_contract.json": (
+                b'{"version": 2}'
+            ),
+            **sdist_data_entries,
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/index.html": index_html,
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/render.html": render_html,
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/index.js": b"console.log(1)",
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/render.js": (
+                b"console.log(2)"
+            ),
+            "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/app.css": b"body{}",
+            (
+                "pretty_lattice-0.2.0/src/pretty_lattice/web_static/assets/"
+                "PrettyLatticeSymbols-Regular-abc.ttf"
+            ): b"ttf",
+        },
+    )
+    build_release.verify_sdist_static_assets(valid_sdist)
+
+    missing_render_sdist = tmp_path / "missing-render.tar.gz"
+    _write_tar_gz(
+        missing_render_sdist,
         {
             "pretty_lattice-0.2.0/pyproject.toml": b"[project]\nname='pretty-lattice'\n",
             "pretty_lattice-0.2.0/src/pretty_lattice/structures/scene_contract.json": (
@@ -181,7 +232,8 @@ def test_verify_sdist_static_assets_validates_required_entries(tmp_path: Path) -
             ): b"ttf",
         },
     )
-    build_release.verify_sdist_static_assets(valid_sdist)
+    with pytest.raises(SystemExit, match="src/pretty_lattice/web_static/render.html"):
+        build_release.verify_sdist_static_assets(missing_render_sdist)
 
     missing_contract_sdist = tmp_path / "missing-contract.tar.gz"
     _write_tar_gz(

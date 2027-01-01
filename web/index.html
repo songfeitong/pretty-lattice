@@ -5,55 +5,128 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #fafafa;
+        color: #282828;
+      }
+      html.dark,
+      html.dark body,
+      html.dark #root {
+        background: #181818;
+        color: #eeeeee;
+      }
       [data-startup-fallback] {
         box-sizing: border-box;
         display: grid;
         min-height: 100vh;
         place-items: center;
         padding: 24px;
-        color: #282828;
-        background: #fafafa;
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
           sans-serif;
       }
-      [data-startup-card] {
+      [data-startup-status] {
+        display: none;
+        align-items: center;
+        gap: 8px;
+        color: #666666;
+        font-size: 13px;
+        opacity: 0;
+      }
+      [data-startup-fallback][data-startup-state="loading"] [data-startup-status] {
+        display: inline-flex;
+        animation: startup-fade-in 180ms ease-out forwards;
+      }
+      html[data-motion="reduce"]
+        [data-startup-fallback][data-startup-state="loading"]
+        [data-startup-status] {
+        opacity: 1;
+        animation: none;
+      }
+      html.dark [data-startup-status] {
+        color: #a0a0a0;
+      }
+      [data-startup-spinner] {
         box-sizing: border-box;
-        width: min(560px, 100%);
+        width: 12px;
+        height: 12px;
+        border: 2px solid rgb(102 102 102 / 28%);
+        border-top-color: currentColor;
+        border-radius: 999px;
+        animation: startup-spin 450ms linear infinite;
+      }
+      html.dark [data-startup-spinner] {
+        border-color: rgb(160 160 160 / 28%);
+        border-top-color: currentColor;
+      }
+      [data-startup-card] {
+        display: none;
+        box-sizing: border-box;
+        width: min(520px, 100%);
         padding: 24px;
         border: 1px solid #e6e6e6;
-        border-radius: 8px;
-        background: #fff;
-        box-shadow: 0 18px 44px rgb(34 39 46 / 12%);
+        border-radius: 12px;
+        background: #ffffff;
+        box-shadow: 0 12px 32px rgb(0 0 0 / 6%);
+      }
+      html.dark [data-startup-card] {
+        border-color: #545454;
+        background: #282828;
+        box-shadow: none;
+      }
+      [data-startup-fallback][data-startup-state="error"] [data-startup-status] {
+        display: none;
+      }
+      [data-startup-fallback][data-startup-state="error"] [data-startup-card] {
+        display: block;
       }
       [data-startup-card] h1 {
-        margin: 0 0 10px;
-        font-size: 20px;
+        margin: 0 0 8px;
+        font-size: 17px;
+        font-weight: 600;
       }
       [data-startup-card] p {
         margin: 0;
-        color: #666;
+        color: #666666;
         font-size: 14px;
         line-height: 1.55;
       }
-      [data-startup-card] code {
-        color: #282828;
+      html.dark [data-startup-card] p {
+        color: #a8a8a8;
       }
-      @media (prefers-color-scheme: dark) {
-        [data-startup-fallback] {
-          color: #eee;
-          background: #181818;
+      [data-startup-card] code {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: #f2f2f2;
+        color: #282828;
+        font-size: 13px;
+      }
+      html.dark [data-startup-card] code {
+        background: #3a3a3a;
+        color: #eeeeee;
+      }
+      noscript [data-startup-card] {
+        display: block;
+      }
+      @keyframes startup-fade-in {
+        from {
+          opacity: 0;
         }
-        [data-startup-card] {
-          border-color: #545454;
-          background: #383838;
-          box-shadow: none;
+        to {
+          opacity: 1;
         }
-        [data-startup-card] p {
-          color: #b5b5b5;
+      }
+      @keyframes startup-spin {
+        to {
+          transform: rotate(360deg);
         }
-        [data-startup-card] code {
-          color: #eee;
-        }
+      }
+      html[data-motion="reduce"] [data-startup-spinner] {
+        animation: none;
       }
     </style>
     <script>
@@ -101,27 +174,37 @@
   <body>
     <div id="root">
       <main data-startup-fallback>
-        <section data-startup-card role="status">
-          <h1 data-startup-title>Starting Pretty Lattice…</h1>
-          <p data-startup-message>The local app is loading.</p>
-          <noscript>
-            <p>JavaScript is disabled. Enable it and reload this page.</p>
-          </noscript>
+        <div data-startup-status role="status">
+          <span data-startup-spinner aria-hidden="true"></span>
+          <span>Starting Pretty Lattice…</span>
+        </div>
+        <section data-startup-card role="alert">
+          <h1 data-startup-title>Pretty Lattice could not start</h1>
+          <p data-startup-message>
+            A browser resource failed to load. Reload this page, or return to the terminal and
+            restart with <code>prl --verbose</code>.
+          </p>
         </section>
+        <noscript>
+          <section data-startup-card role="alert">
+            <h1>Pretty Lattice requires JavaScript</h1>
+            <p>JavaScript is disabled. Enable it and reload this page.</p>
+          </section>
+        </noscript>
       </main>
     </div>
     <script>
-      window.setTimeout(() => {
-        const title = document.querySelector("[data-startup-title]");
-        const message = document.querySelector("[data-startup-message]");
-        if (!(title instanceof HTMLElement) || !(message instanceof HTMLElement)) return;
-
-        title.textContent = "Pretty Lattice could not start";
-        message.innerHTML =
-          "A browser resource failed to load. Reload this page, or return to the terminal and restart with <code>prl --verbose</code>.";
-        title.closest("[data-startup-card]")?.setAttribute("role", "alert");
-      }, 8000);
+      (() => {
+        const setStartupState = (state) => {
+          const fallback = document.querySelector("[data-startup-fallback]");
+          if (fallback instanceof HTMLElement) {
+            fallback.dataset.startupState = state;
+          }
+        };
+        window.setTimeout(() => setStartupState("loading"), 280);
+        window.setTimeout(() => setStartupState("error"), 8000);
+      })();
     </script>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/app/entry.tsx"></script>
   </body>
 </html>

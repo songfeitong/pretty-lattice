@@ -4,6 +4,7 @@ import type { ChangeEvent, ReactNode } from "react";
 
 import type { BondAlgorithm, SceneSpec } from "../src/api/scene";
 import {
+  LAUNCH_PREVIEW_HEADER,
   LAUNCH_TOKEN_HEADER,
   clearLaunchHash,
   launchUploadOptionsForSpec,
@@ -557,6 +558,113 @@ describe("GUI launch session (#launch=<token>)", () => {
       expect(exportState.aspectRatioLocked).toBe(false);
       expect(exportState.width).toBe(2001);
       expect(exportState.height).toBeLessThan(1500);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("uses precomputed /api/launch-session/preview immediately and fetches raw file lazily on recalculation", async () => {
+    window.history.replaceState(null, "", "/#launch=fast-token");
+
+    const launchPayload: LaunchSessionPayload = {
+      fileName: "SrTiO3.cif",
+      sourceSha256: SHA_TIO2,
+      spec: {
+        bonding: { algorithm: "minimum-distance" },
+        scene: { material: "glossy" },
+      },
+    };
+    const requestedPaths: string[] = [];
+
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), "http://127.0.0.1:5173");
+        requestedPaths.push(url.pathname);
+        if (url.pathname === "/api/launch-session") {
+          return new Response(JSON.stringify(launchPayload), {
+            headers: {
+              "content-type": "application/json",
+              [LAUNCH_PREVIEW_HEADER]: "1",
+            },
+            status: 200,
+          });
+        }
+        if (url.pathname === "/api/launch-session/file") {
+          return new Response("data_SrTiO3\n", {
+            headers: { "content-type": "application/octet-stream" },
+            status: 200,
+          });
+        }
+        if (url.pathname === "/api/launch-session/preview") {
+          return new Response(JSON.stringify(createTestScene("minimum-distance")), {
+            headers: { "content-type": "application/json" },
+            status: 200,
+          });
+        }
+        if (url.pathname === "/api/structure-preview") {
+          const bondAlgorithm =
+            (url.searchParams.get("bondAlgorithm") as BondAlgorithm | null) ?? "crystal-nn";
+          return new Response(JSON.stringify(createTestScene(bondAlgorithm)), {
+            headers: { "content-type": "application/json" },
+            status: 200,
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${url.toString()}`);
+      }) as typeof fetch,
+    );
+
+    try {
+      const store = createFigureWorkspaceStore();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <FigureWorkspaceProvider store={store}>{children}</FigureWorkspaceProvider>
+      );
+      const { result } = renderHook(
+        () =>
+          useStructurePreview({
+            onBondAlgorithmSceneLoaded: () => {},
+            onLaunchedSceneLoaded: (nextScene, figure) => {
+              store.initializeForLaunchedScene(nextScene, figure);
+            },
+            onPreviewCleared: () => {},
+            onResetAll: (nextScene) => {
+              store.resetAll(nextScene);
+            },
+            onResetForNewScene: () => {},
+          }),
+        { wrapper },
+      );
+
+      await waitFor(() => {
+        expect(result.current.previewStatus).toBe("ready");
+      });
+
+      expect(requestedPaths).toEqual([
+        "/api/launch-session",
+        "/api/launch-session/preview",
+      ]);
+      expect(result.current.selectedFileName).toBe("SrTiO3.cif");
+      expect(store.getState().figure.style.materialPreset).toBe("glossy");
+
+      // Recalculating (e.g. Reset All) lazily fetches the raw file once and re-uploads.
+      await act(async () => {
+        await result.current.handleResetAllSettings();
+      });
+
+      expect(requestedPaths).toEqual([
+        "/api/launch-session",
+        "/api/launch-session/preview",
+        "/api/launch-session/file",
+        "/api/structure-preview",
+      ]);
+      expect(result.current.bondAlgorithm).toBe("crystal-nn");
+
+      // Subsequent bond recalculations reuse the cached File without re-fetching /file.
+      await act(async () => {
+        await result.current.handleBondAlgorithmChange("minimum-distance");
+      });
+      expect(
+        requestedPaths.filter((path) => path === "/api/launch-session/file"),
+      ).toHaveLength(1);
     } finally {
       fetchSpy.mockRestore();
     }

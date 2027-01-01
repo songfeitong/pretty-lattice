@@ -24,11 +24,25 @@ function devFaviconPlugin(): Plugin {
   };
 }
 
+function devRenderRoutePlugin(): Plugin {
+  return {
+    name: "pretty-lattice-dev-render-route",
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (req.url === "/render" || req.url?.startsWith("/render?")) {
+          req.url = req.url.replace(/^\/render\b/, "/render.html");
+        }
+        next();
+      });
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     "import.meta.env.VITE_PRETTY_LATTICE_VERSION": JSON.stringify(prettyLatticeVersion),
   },
-  plugins: [devFaviconPlugin(), react(), tailwindcss()],
+  plugins: [devFaviconPlugin(), devRenderRoutePlugin(), react(), tailwindcss()],
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),
@@ -46,5 +60,11 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 2000,
+    rollupOptions: {
+      input: {
+        index: fileURLToPath(new URL("./index.html", import.meta.url)),
+        render: fileURLToPath(new URL("./render.html", import.meta.url)),
+      },
+    },
   },
 });

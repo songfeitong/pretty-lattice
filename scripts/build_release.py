@@ -90,10 +90,12 @@ def run(command: list[str], cwd: Path) -> None:
 
 def copy_web_dist() -> None:
     index_file = WEB_DIST / "index.html"
+    render_file = WEB_DIST / "render.html"
     assets_dir = WEB_DIST / "assets"
-    if not index_file.is_file() or not assets_dir.is_dir():
+    if not index_file.is_file() or not render_file.is_file() or not assets_dir.is_dir():
         raise SystemExit(
-            "Frontend build did not produce web/dist/index.html and web/dist/assets/."
+            "Frontend build did not produce web/dist/index.html, "
+            "web/dist/render.html, and web/dist/assets/."
         )
 
     if STATIC_ROOT.exists():
@@ -232,6 +234,15 @@ def verify_wheel_static_assets(wheel_path: Path) -> None:
                 expected = f"pretty_lattice/web_static/{asset_rel}"
                 if expected not in names:
                     missing.append(expected)
+        render_name = "pretty_lattice/web_static/render.html"
+        if render_name not in names:
+            missing.append(render_name)
+        else:
+            render_html = wheel.read(render_name).decode("utf-8")
+            for asset_rel in _extract_local_asset_references(render_html):
+                expected = f"pretty_lattice/web_static/{asset_rel}"
+                if expected not in names:
+                    missing.append(expected)
 
     if missing:
         lines = "\n".join(f"  - {name}" for name in missing)
@@ -282,6 +293,17 @@ def verify_sdist_static_assets(sdist_path: Path) -> None:
                     expected = f"{static_prefix}{asset_rel}"
                     if expected not in names:
                         missing.append(f"src/pretty_lattice/web_static/{asset_rel}")
+                render_entry = f"{static_prefix}render.html"
+                if render_entry not in members_by_name:
+                    missing.append("src/pretty_lattice/web_static/render.html")
+                else:
+                    extracted_render = archive.extractfile(members_by_name[render_entry])
+                    if extracted_render is not None:
+                        render_html = extracted_render.read().decode("utf-8")
+                        for asset_rel in _extract_local_asset_references(render_html):
+                            expected = f"{static_prefix}{asset_rel}"
+                            if expected not in names:
+                                missing.append(f"src/pretty_lattice/web_static/{asset_rel}")
 
     if missing:
         lines = "\n".join(f"  - {name}" for name in missing)

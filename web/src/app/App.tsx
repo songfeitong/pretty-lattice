@@ -1,5 +1,6 @@
 import { AlertTriangleIcon, FolderOpen, ImageDown, RefreshCw, RotateCcw } from "lucide-react";
 import {
+  type DragEvent,
   useCallback,
   useEffect,
   useMemo,
@@ -104,6 +105,8 @@ function AppContent() {
   );
   const [cameraInteractionStore] = useState(createCameraInteractionStore);
   const [previewFpsStore] = useState(createPreviewFpsStore);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragDepthRef = useRef(0);
   const viewportSize = useViewportSize();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const afterWorkspaceResetRef = useRef<(nextScene: SceneSpec | null) => void>(
@@ -158,6 +161,7 @@ function AppContent() {
     handleBondAlgorithmChange,
     handleBondCutoffOverridesChange,
     handleFileChange,
+    handleOpenFile,
     handleResetAllSettings,
     requestConnectivity,
     previewStatus,
@@ -388,6 +392,71 @@ function AppContent() {
     </ContextMenuContent>
   );
 
+  const hasDraggedFiles = (event: DragEvent<HTMLElement>) =>
+    Array.from(event.dataTransfer?.types ?? []).includes("Files");
+
+  const handleDragEnter = useCallback((event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingFile(true);
+  }, []);
+
+  const handleDragOver = useCallback((event: DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = "copy";
+    }
+  }, []);
+
+  const handleDragLeave = useCallback((event: DragEvent<HTMLElement>) => {
+    if (dragDepthRef.current === 0 && !hasDraggedFiles(event)) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingFile(false);
+    }
+  }, []);
+
+  const handleDrop = useCallback(
+    (event: DragEvent<HTMLElement>) => {
+      if (dragDepthRef.current === 0 && !hasDraggedFiles(event)) {
+        return;
+      }
+      event.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDraggingFile(false);
+      const droppedFile = event.dataTransfer?.files?.[0];
+      if (droppedFile) {
+        void handleOpenFile(droppedFile);
+      }
+    },
+    [handleOpenFile],
+  );
+
+  useEffect(() => {
+    const clearDragState = () => {
+      if (dragDepthRef.current === 0) {
+        return;
+      }
+      dragDepthRef.current = 0;
+      setIsDraggingFile(false);
+    };
+    window.addEventListener("blur", clearDragState);
+    window.addEventListener("dragend", clearDragState);
+    return () => {
+      window.removeEventListener("blur", clearDragState);
+      window.removeEventListener("dragend", clearDragState);
+    };
+  }, []);
+
   useEffect(() => {
     if (activeCommonPanelTab !== "export") {
       return;
@@ -397,7 +466,13 @@ function AppContent() {
   }, [activeCommonPanelTab, cameraOrientationVersion, syncProjectedSizeForExportTab]);
 
   return (
-    <main className="relative h-dvh min-w-80 overflow-hidden bg-background text-foreground">
+    <main
+      className="relative h-dvh min-w-80 overflow-hidden bg-background text-foreground"
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+    >
       <input
         ref={fileInputRef}
         type="file"
@@ -499,7 +574,12 @@ function AppContent() {
                     {t("preview.loadingStructure")}
                   </span>
                 ) : (
-                  t("preview.noStructureLoaded")
+                  <div className="flex flex-col items-center gap-1.5 text-center">
+                    <span>{t("preview.noStructureLoaded")}</span>
+                    <span className="text-xs text-muted-foreground/75">
+                      {t("preview.dropStructureHint")}
+                    </span>
+                  </div>
                 )}
               </div>
             )}
@@ -507,6 +587,19 @@ function AppContent() {
         </ContextMenuTrigger>
         {renderPreviewContextMenuContent()}
       </ContextMenu>
+
+      {isDraggingFile ? (
+        <div
+          aria-hidden="true"
+          data-testid="structure-drop-overlay"
+          className="pointer-events-none absolute inset-3 z-50 grid place-items-center rounded-2xl border border-dashed border-foreground/30 bg-background/80 backdrop-blur-xs"
+        >
+          <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/95 px-4 py-2 text-sm font-medium text-foreground shadow-lg shadow-foreground/5">
+            <FolderOpen className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span>{t("preview.dropStructureToOpen")}</span>
+          </div>
+        </div>
+      ) : null}
 
       {visibleScene ? (
         <OrientationGizmo

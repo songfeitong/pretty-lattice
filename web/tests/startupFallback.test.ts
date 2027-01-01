@@ -13,3 +13,12 @@ test("turns a stalled startup into an actionable browser message", () => {
   expect(indexHtml).toContain("prl --verbose");
   expect(indexHtml).toContain("setTimeout");
 });
+
+test("delays startup indicator without flashing a card box and syncs theme via html.dark", () => {
+  expect(indexHtml).toContain("html.dark");
+  expect(indexHtml).not.toContain("@media (prefers-color-scheme: dark)");
+  expect(indexHtml).toContain("startup-fade-in");
+  expect(indexHtml).toContain('data-startup-state="loading"');
+  expect(indexHtml).toContain('data-startup-state="error"');
+  expect(indexHtml).toContain("280");
+});

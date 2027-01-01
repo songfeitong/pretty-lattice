@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response
 from pretty_lattice._buffers import ASSET_PATTERN
 from pretty_lattice.render_protocol import MAX_RENDER_BYTES, MAX_RENDER_META_BYTES
 from pretty_lattice.server.launch_session import LaunchSession, verify_launch_token
+from pretty_lattice.server.prewarm import LaunchPreviewHTTPError, run_launch_session_preview
 from pretty_lattice.server.render_job import RenderError, RenderJob, RenderResult
 from pretty_lattice.structures.preview_limits import (
     MAX_STRUCTURE_UPLOAD_BYTES,
@@ -75,7 +76,7 @@ async def get_launch_session(
             "spec": session.spec_dict,
             "strict": session.strict,
         },
-        headers=_NO_STORE_HEADERS,
+        headers={**_NO_STORE_HEADERS, "X-Pretty-Lattice-Launch-Preview": "1"},
     )
 
 
@@ -93,6 +94,44 @@ async def get_launch_session_file(
         media_type="application/octet-stream",
         headers=_NO_STORE_HEADERS,
     )
+
+
+@launch_session_router.get("/launch-session/preview")
+async def get_launch_session_preview(
+    request: Request,
+    launch_token: str | None = Header(
+        default=None,
+        alias="x-pretty-lattice-launch-token",
+    ),
+) -> JSONResponse:
+    session = _require_launch_session(request, launch_token)
+    try:
+        prewarm = getattr(request.app.state, "launch_preview_prewarm", None)
+        if prewarm is not None:
+            try:
+                hit, scene = await prewarm.consume()
+            finally:
+                if (
+                    prewarm.consumed
+                    and getattr(request.app.state, "launch_preview_prewarm", None) is prewarm
+                ):
+                    request.app.state.launch_preview_prewarm = None
+        else:
+            hit, scene = False, None
+
+        if not hit:
+            scene = await run_launch_session_preview(
+                session,
+                cache=getattr(request.app.state, "structure_cache", None),
+                limiter=getattr(request.app.state, "preview_limiter", None),
+            )
+    except LaunchPreviewHTTPError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+            headers=_NO_STORE_HEADERS,
+        ) from exc
+    return JSONResponse(content=scene, headers=_NO_STORE_HEADERS)
 
 
 @router.get("/health")
@@ -123,6 +162,12 @@ async def create_structure_preview(
         normalized_cutoff_overrides = parse_bond_cutoff_overrides(raw_cutoff_overrides)
     except InvalidBondCutoffOverridesError as exc:
         raise HTTPException(status_code=400, detail={"message": str(exc)}) from exc
+
+    prewarm = getattr(request.app.state, "launch_preview_prewarm", None)
+    if prewarm is not None:
+        prewarm.discard_if_idle()
+        if prewarm.consumed:
+            request.app.state.launch_preview_prewarm = None
 
     StructureReadError, PreviewLimitExceeded, create_preview = _structure_preview_dependencies()
     cache = getattr(request.app.state, "structure_cache", None)

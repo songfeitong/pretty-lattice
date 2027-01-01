@@ -14,10 +14,6 @@ import {
 } from "../../export/prepareFigureExport";
 import { createCameraPoseSnapshot } from "../../scene/cameraPose";
 import {
-  createFigureExportFiles,
-  downloadFigureExportFiles,
-} from "../exportFigure";
-import {
   deriveExportProjectedScale,
   type ComponentOpacityState,
   type ComponentVisibilityState,
@@ -218,6 +214,9 @@ export function useFigureExportController({
       if (!prepared) {
         return;
       }
+      const { createFigureExportFiles, downloadFigureExportFiles } = await import(
+        "../exportFigure"
+      );
       const exportFiles = await createFigureExportFiles(prepared.options);
       await downloadFigureExportFiles(exportFiles, selectedFileName);
     } catch (error) {

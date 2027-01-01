@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 PACKAGE_NAME = "pretty-lattice"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
+FALLBACK_PORT_SPAN = 10
 LOCALHOST_DISPLAY_HOST = "localhost"
 LOGO_COLOR = "cyan"
 PROMPT_SYMBOL = "›"
@@ -45,6 +46,16 @@ def bind_listening_socket(
         return _bind_socket_for_port(host, requested_port)
     except OSError:
         if fallback_to_available_port and requested_port != 0:
+            # Prefer a small deterministic port span before ephemeral port 0 so
+            # browser localStorage preferences and static caches stay stable.
+            for offset in range(1, FALLBACK_PORT_SPAN + 1):
+                candidate = requested_port + offset
+                if candidate > 65535:
+                    break
+                try:
+                    return _bind_socket_for_port(host, candidate)
+                except OSError:
+                    continue
             return _bind_socket_for_port(host, 0)
         raise
 
@@ -116,7 +127,7 @@ def wait_for_server(host: str, port: int, timeout_seconds: float = 30.0) -> bool
             with socket.create_connection((probe_host, port), timeout=0.2):
                 return True
         except OSError:
-            time.sleep(0.05)
+            time.sleep(0.015)
 
     return False
 

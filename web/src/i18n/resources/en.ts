@@ -184,6 +184,8 @@ export const en = {
     crystalStructurePreview: "Crystal structure preview",
     loadingStructure: "Loading structure",
     noStructureLoaded: "No structure loaded",
+    dropStructureHint: "Drop a structure file here, or click Open",
+    dropStructureToOpen: "Drop structure file to open",
     structureFile: "Structure file",
   },
   settings: {

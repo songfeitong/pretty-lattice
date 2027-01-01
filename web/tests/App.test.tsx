@@ -857,6 +857,43 @@ describe("App", () => {
     await screen.findByTestId("lattice-canvas");
   });
 
+  test("opens a structure file when dropped onto the window", async () => {
+    queueFetchResponse(jsonResponse(sceneWithPeriodicImages()));
+    const { container } = render(<App />);
+    const main = container.querySelector("main")!;
+    const file = structureFile();
+
+    fireEvent.dragEnter(main, {
+      dataTransfer: { types: ["Files"] },
+    });
+    expect(screen.getByTestId("structure-drop-overlay").isConnected).toBe(true);
+
+    fireEvent.drop(main, {
+      dataTransfer: { files: [file], types: ["Files"] },
+    });
+
+    await screen.findByTestId("lattice-canvas");
+    expect(screen.queryByTestId("structure-drop-overlay")).toBeNull();
+    expect(fetchCalls).toHaveLength(1);
+  });
+
+  test("clears the drop overlay when dragleave omits Files or drag is cancelled", () => {
+    const { container } = render(<App />);
+    const main = container.querySelector("main")!;
+
+    fireEvent.dragEnter(main, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByTestId("structure-drop-overlay").isConnected).toBe(true);
+
+    fireEvent.dragLeave(main, { dataTransfer: { types: [] } });
+    expect(screen.queryByTestId("structure-drop-overlay")).toBeNull();
+
+    fireEvent.dragEnter(main, { dataTransfer: { types: ["Files"] } });
+    expect(screen.getByTestId("structure-drop-overlay").isConnected).toBe(true);
+
+    fireEvent(window, new Event("blur"));
+    expect(screen.queryByTestId("structure-drop-overlay")).toBeNull();
+  });
+
   test("does not restore a previously uploaded scene after the app remounts", async () => {
     const user = userEvent.setup();
     queueFetchResponse(jsonResponse(sceneWithPeriodicImages()));

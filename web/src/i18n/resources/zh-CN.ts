@@ -186,6 +186,8 @@ export const zhCN = {
     crystalStructurePreview: "晶体结构预览",
     loadingStructure: "正在加载结构",
     noStructureLoaded: "未加载结构",
+    dropStructureHint: "拖入结构文件至此，或点击打开",
+    dropStructureToOpen: "松开以打开结构文件",
     structureFile: "结构文件",
   },
   settings: {

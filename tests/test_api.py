@@ -819,6 +819,7 @@ async def test_launch_session_endpoints_require_matching_token_and_disable_cachi
 
     assert valid_meta.status_code == 200
     assert valid_meta.headers["cache-control"] == "no-store"
+    assert valid_meta.headers["x-pretty-lattice-launch-preview"] == "1"
     assert valid_meta.json() == {
         "fileName": "SrTiO3.cif",
         "sourceSha256": session.source_sha256,
@@ -830,6 +831,257 @@ async def test_launch_session_endpoints_require_matching_token_and_disable_cachi
     assert valid_file.headers["cache-control"] == "no-store"
     assert valid_file.headers["content-type"] == "application/octet-stream"
     assert valid_file.content == cif_path.read_bytes()
+
+
+@pytest.mark.anyio
+async def test_launch_session_preview_and_static_asset_headers(tmp_path: Path) -> None:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>GUI</title>")
+    (tmp_path / "render.html").write_text("<!doctype html><title>Render</title>")
+    (tmp_path / "assets" / "app-abc123.js").write_text("console.log('hi');")
+
+    cif_path = FIXTURE_DIR / "SrTiO3.cif"
+    spec_path = tmp_path / "fig.json"
+    spec_path.write_text(
+        json.dumps({"version": 1, "bonding": {"algorithm": "minimum-distance"}}),
+        encoding="utf-8",
+    )
+    session = create_launch_session(cif_path, spec_path=spec_path, token="tok-preview")
+    app = create_app(
+        static_root=tmp_path,
+        dev_static_fallback=False,
+        prewarm_structure_stack=False,
+        launch_session=session,
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        asset_resp = await client.get("/assets/app-abc123.js")
+        render_resp = await client.get("/render")
+        unauth_preview = await client.get("/api/launch-session/preview")
+        preview_resp = await client.get(
+            "/api/launch-session/preview",
+            headers={"x-pretty-lattice-launch-token": "tok-preview"},
+        )
+
+    assert asset_resp.status_code == 200
+    assert "immutable" in asset_resp.headers["cache-control"]
+    assert render_resp.status_code == 200
+    assert "<title>Render</title>" in render_resp.text
+    assert unauth_preview.status_code == 403
+    assert unauth_preview.headers["cache-control"] == "no-store"
+    assert preview_resp.status_code == 200
+    assert preview_resp.headers["cache-control"] == "no-store"
+    body = preview_resp.json()
+    assert body["bondAlgorithm"] == "minimum-distance"
+    assert body["summary"]["formula"] == "SrTiO3"
+
+
+@pytest.mark.anyio
+async def test_launch_session_lifespan_prewarm_concurrency_cancellation_and_retry(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    import anyio
+
+    import pretty_lattice.server.routes as routes_module
+
+    cif_path = FIXTURE_DIR / "SrTiO3.cif"
+    session = create_launch_session(cif_path, token="tok-lifespan")
+    calls = 0
+    started = threading.Event()
+    release = threading.Event()
+    real_build = prewarm_module._build_launch_session_preview_sync
+
+    def gated_build(sess, cache):
+        nonlocal calls
+        calls += 1
+        started.set()
+        release.wait(timeout=5.0)
+        return real_build(sess, cache)
+
+    monkeypatch.setattr(prewarm_module, "_build_launch_session_preview_sync", gated_build)
+    monkeypatch.setattr(
+        routes_module,
+        "_structure_preview_dependencies",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("launch preview must not import preview deps on event loop")
+        ),
+    )
+
+    app = create_app(
+        static_root=tmp_path,
+        dev_static_fallback=False,
+        prewarm_structure_stack=True,
+        launch_session=session,
+    )
+
+    async with app.router.lifespan_context(app):
+        assert await anyio.to_thread.run_sync(started.wait, 5.0)
+        prewarm = app.state.launch_preview_prewarm
+        assert prewarm is not None
+
+        # A cancelled waiter must not abort the shared prewarm computation.
+        with anyio.move_on_after(0.05):
+            await prewarm.consume()
+        assert not prewarm.consumed
+
+        # Two concurrent HTTP waiters share the single in-flight prewarm.
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            responses: list[object] = []
+
+            async def fetch_preview() -> None:
+                resp = await client.get(
+                    "/api/launch-session/preview",
+                    headers={"x-pretty-lattice-launch-token": "tok-lifespan"},
+                )
+                responses.append(resp)
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(fetch_preview)
+                tg.start_soon(fetch_preview)
+                await anyio.sleep(0.02)
+                release.set()
+
+        assert len(responses) == 2
+        for resp in responses:
+            assert resp.status_code == 200
+            assert resp.headers["cache-control"] == "no-store"
+            assert resp.json()["summary"]["formula"] == "SrTiO3"
+        assert calls == 1
+        # Once delivered, cached scene is released so memory is not pinned for app lifetime.
+        assert app.state.launch_preview_prewarm is None
+
+
+@pytest.mark.anyio
+async def test_launch_session_lifespan_prewarm_failure_maps_error_and_allows_retry(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    cif_path = FIXTURE_DIR / "SrTiO3.cif"
+    session = create_launch_session(cif_path, token="tok-retry")
+    attempts = 0
+    real_build = prewarm_module._build_launch_session_preview_sync
+
+    def flaky_build(sess, cache):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise prewarm_module.LaunchPreviewHTTPError(
+                400,
+                {"message": "Transient parse failure."},
+            )
+        return real_build(sess, cache)
+
+    monkeypatch.setattr(prewarm_module, "_build_launch_session_preview_sync", flaky_build)
+
+    app = create_app(
+        static_root=tmp_path,
+        dev_static_fallback=False,
+        prewarm_structure_stack=True,
+        launch_session=session,
+    )
+
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            first = await client.get(
+                "/api/launch-session/preview",
+                headers={"x-pretty-lattice-launch-token": "tok-retry"},
+            )
+            second = await client.get(
+                "/api/launch-session/preview",
+                headers={"x-pretty-lattice-launch-token": "tok-retry"},
+            )
+
+    assert first.status_code == 400
+    assert first.headers["cache-control"] == "no-store"
+    assert first.json()["detail"]["message"] == "Transient parse failure."
+    assert second.status_code == 200
+    assert second.headers["cache-control"] == "no-store"
+    assert second.json()["summary"]["formula"] == "SrTiO3"
+    assert attempts == 2
+
+
+@pytest.mark.anyio
+async def test_launch_session_prewarm_shares_preview_concurrency_limiter(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    import anyio
+
+    import pretty_lattice.server.preview_service as preview_service_module
+
+    cif_path = FIXTURE_DIR / "SrTiO3.cif"
+    session = create_launch_session(cif_path, token="tok-limiter")
+    prewarm_started = threading.Event()
+    release_prewarm = threading.Event()
+    active = 0
+    max_active = 0
+    lock = threading.Lock()
+    real_build = preview_service_module._build_structure_preview
+
+    def tracked_build(payload, **kwargs):
+        nonlocal active, max_active
+        with lock:
+            active += 1
+            max_active = max(max_active, active)
+            first_call = not prewarm_started.is_set()
+        try:
+            if first_call:
+                prewarm_started.set()
+                release_prewarm.wait(timeout=5.0)
+            return real_build(payload, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(preview_service_module, "_build_structure_preview", tracked_build)
+
+    app = create_app(
+        static_root=tmp_path,
+        dev_static_fallback=False,
+        prewarm_structure_stack=True,
+        launch_session=session,
+    )
+
+    async with app.router.lifespan_context(app):
+        assert await anyio.to_thread.run_sync(prewarm_started.wait, 5.0)
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            upload_result: list[object] = []
+
+            async def upload_file() -> None:
+                resp = await client.post(
+                    "/api/structure-preview",
+                    content=cif_path.read_bytes(),
+                    headers={"x-pretty-lattice-filename": "SrTiO3.cif"},
+                )
+                upload_result.append(resp)
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(upload_file)
+                await anyio.sleep(0.05)
+                # Upload must still be waiting on the shared limiter until prewarm releases.
+                assert upload_result == []
+                release_prewarm.set()
+
+        assert len(upload_result) == 1
+        assert upload_result[0].status_code == 200
+        assert max_active == 1
 
 
 def test_resolve_static_root_ignores_untrusted_cwd_web_dist(

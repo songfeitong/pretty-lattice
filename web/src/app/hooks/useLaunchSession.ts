@@ -4,6 +4,7 @@ import {
   isAbortError,
   type BondAlgorithm,
   type BondCutoffRange,
+  type SceneSpec,
 } from "../../api/scene";
 import {
   specNeedsConnectivity,
@@ -11,6 +12,7 @@ import {
 } from "../../model/figureSpecResolver";
 
 export const LAUNCH_TOKEN_HEADER = "x-pretty-lattice-launch-token";
+export const LAUNCH_PREVIEW_HEADER = "x-pretty-lattice-launch-preview";
 const LAUNCH_HASH_PREFIX = "#launch=";
 
 export interface LaunchSessionPayload {
@@ -27,7 +29,8 @@ export interface LaunchUploadOptions {
 }
 
 export interface FetchedLaunchSession {
-  file: File;
+  file: File | null;
+  scene: SceneSpec | null;
   session: LaunchSessionPayload;
 }
 
@@ -95,47 +98,90 @@ export function launchUploadOptionsForSpec(
   return options;
 }
 
-export async function fetchLaunchSession(
+async function fetchLaunchResource(
+  url: string,
+  label: string,
   token: string,
   signal?: AbortSignal,
-): Promise<FetchedLaunchSession> {
-  const headers = {
-    [LAUNCH_TOKEN_HEADER]: token,
-  };
-
-  async function get(url: string, label: string): Promise<Response> {
-    let response: Response;
-    try {
-      response = await fetch(url, { headers, method: "GET", signal });
-    } catch (error) {
-      if (isAbortError(error)) {
-        throw error;
-      }
-      throw new StructurePreviewError(
-        BACKEND_UNAVAILABLE_MESSAGE,
-        "backend-unavailable",
-      );
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: {
+        [LAUNCH_TOKEN_HEADER]: token,
+      },
+      method: "GET",
+      signal,
+    });
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
     }
-
-    if (!response.ok) {
-      const detail = await readLaunchErrorDetail(response);
-      throw new StructurePreviewError(
-        detail ?? `${label} could not be loaded (HTTP ${response.status}).`,
-        "preview-failed",
-      );
-    }
-    return response;
+    throw new StructurePreviewError(
+      BACKEND_UNAVAILABLE_MESSAGE,
+      "backend-unavailable",
+    );
   }
 
-  const sessionResponse = await get("/api/launch-session", "Launch session");
-  const session = (await sessionResponse.json()) as LaunchSessionPayload;
-  const fileResponse = await get("/api/launch-session/file", "Launch session file");
+  if (!response.ok) {
+    const detail = await readLaunchErrorDetail(response);
+    throw new StructurePreviewError(
+      detail ?? `${label} could not be loaded (HTTP ${response.status}).`,
+      "preview-failed",
+    );
+  }
+  return response;
+}
+
+export async function fetchLaunchSessionFile(
+  token: string,
+  fileName: string,
+  signal?: AbortSignal,
+): Promise<File> {
+  const fileResponse = await fetchLaunchResource(
+    "/api/launch-session/file",
+    "Launch session file",
+    token,
+    signal,
+  );
   const bytes = await fileResponse.arrayBuffer();
   const contentType =
     fileResponse.headers?.get("content-type") || "application/octet-stream";
-  const file = new File([bytes], session.fileName, { type: contentType });
+  return new File([bytes], fileName, { type: contentType });
+}
 
-  return { file, session };
+export async function fetchLaunchSession(
+  token: string,
+  signal?: AbortSignal,
+  options?: {
+    onSessionMetadata?: (session: LaunchSessionPayload) => void;
+  },
+): Promise<FetchedLaunchSession> {
+  const sessionResponse = await fetchLaunchResource(
+    "/api/launch-session",
+    "Launch session",
+    token,
+    signal,
+  );
+  const hasPrecomputedPreview =
+    sessionResponse.headers?.get(LAUNCH_PREVIEW_HEADER) === "1";
+  const session = (await sessionResponse.json()) as LaunchSessionPayload;
+  options?.onSessionMetadata?.(session);
+
+  if (hasPrecomputedPreview) {
+    // Render immediately from the server's prewarmed scene; fetch the raw file lazily on recalculation.
+    const previewResponse = await fetchLaunchResource(
+      "/api/launch-session/preview",
+      "Launch session preview",
+      token,
+      signal,
+    );
+    const scene = (await previewResponse.json()) as SceneSpec;
+    return { file: null, scene, session };
+  }
+
+  const file = await fetchLaunchSessionFile(token, session.fileName, signal);
+  return { file, scene: null, session };
 }
 
 async function readLaunchErrorDetail(

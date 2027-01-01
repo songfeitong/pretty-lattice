@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import anyio
 from anyio import CapacityLimiter
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
@@ -17,7 +18,10 @@ from starlette.types import Scope
 from pretty_lattice import __version__
 from pretty_lattice.server.cache import PREVIEW_TASK_CONCURRENCY, RecentStructureCache
 from pretty_lattice.server.launch_session import LaunchSession
-from pretty_lattice.server.prewarm import start_structure_preview_prewarm
+from pretty_lattice.server.prewarm import (
+    LaunchPreviewPrewarm,
+    start_structure_preview_prewarm,
+)
 from pretty_lattice.server.render_job import RenderJob
 from pretty_lattice.server.routes import launch_session_router, render_router, router, worker_router
 from pretty_lattice.server.static import resolve_static_root
@@ -26,8 +30,18 @@ if TYPE_CHECKING:
     from pretty_lattice.server.render_session import RenderSession
 
 RESPONSE_GZIP_MINIMUM_SIZE = 4 * 1024
-RESPONSE_GZIP_COMPRESSLEVEL = 6
+# Fast zlib cuts cold loopback CPU latency while keeping SSH/remote transfer compact.
+RESPONSE_GZIP_COMPRESSLEVEL = 1
+IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 PRECOMPRESSED_EXTENSIONS = (".woff2", ".png", ".jpg", ".jpeg", ".webp", ".gz", ".br")
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope):
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = IMMUTABLE_ASSET_CACHE_CONTROL
+        return response
 
 
 class _SelectiveGZipMiddleware:
@@ -71,6 +85,7 @@ def create_app(
     app.state.structure_cache = RecentStructureCache()
     app.state.preview_limiter = CapacityLimiter(PREVIEW_TASK_CONCURRENCY)
     app.state.launch_session = launch_session
+    app.state.launch_preview_prewarm = None
     app.add_middleware(
         _SelectiveGZipMiddleware,
         minimum_size=RESPONSE_GZIP_MINIMUM_SIZE,
@@ -92,9 +107,25 @@ def create_app(
 
 
 @asynccontextmanager
-async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    start_structure_preview_prewarm()
-    yield
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    launch_session = getattr(app.state, "launch_session", None)
+    if launch_session is not None:
+        async with anyio.create_task_group() as task_group:
+            prewarm = LaunchPreviewPrewarm(
+                launch_session,
+                cache=app.state.structure_cache,
+                limiter=app.state.preview_limiter,
+            )
+            app.state.launch_preview_prewarm = prewarm
+            task_group.start_soon(prewarm.run)
+            try:
+                yield
+            finally:
+                app.state.launch_preview_prewarm = None
+                task_group.cancel_scope.cancel()
+    else:
+        start_structure_preview_prewarm()
+        yield
 
 
 def _should_skip_gzip(path: str) -> bool:
@@ -131,9 +162,10 @@ def _mount_static_web(
 
     assets_root = resolved_static_root / "assets"
     index_file = resolved_static_root / "index.html"
+    render_file = resolved_static_root / "render.html"
 
     if assets_root.is_dir():
-        app.mount("/assets", StaticFiles(directory=assets_root), name="assets")
+        app.mount("/assets", _ImmutableStaticFiles(directory=assets_root), name="assets")
 
     spa_router = APIRouter(route_class=_NonApiRoute)
 
@@ -143,6 +175,8 @@ def _mount_static_web(
 
     @spa_router.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str) -> FileResponse:
+        if path == "render" and render_file.is_file():
+            return FileResponse(render_file)
         static_file = _resolve_static_file(resolved_static_root, path)
         if static_file is not None:
             return FileResponse(static_file)

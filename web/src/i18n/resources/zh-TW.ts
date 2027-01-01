@@ -186,6 +186,8 @@ export const zhTW = {
     crystalStructurePreview: "晶體結構預覽",
     loadingStructure: "正在載入結構",
     noStructureLoaded: "未載入結構",
+    dropStructureHint: "拖入結構檔案至此，或點擊開啟",
+    dropStructureToOpen: "放開以開啟結構檔案",
     structureFile: "結構檔案",
   },
   settings: {

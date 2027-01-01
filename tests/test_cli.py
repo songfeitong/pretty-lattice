@@ -59,6 +59,53 @@ def test_bind_listening_socket_falls_back_when_occupied() -> None:
             sock.close()
 
 
+def test_bind_listening_socket_fallback_order_ephemeral_and_upper_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempted: list[int] = []
+
+    def fake_bind_span(_host: str, port: int) -> tuple[_FakeSocket, int]:
+        attempted.append(port)
+        if port in {8765, 8766}:
+            raise OSError("address already in use")
+        return _FakeSocket(port), port
+
+    monkeypatch.setattr(launcher, "_bind_socket_for_port", fake_bind_span)
+    _, selected = launcher.bind_listening_socket(
+        "127.0.0.1",
+        8765,
+        fallback_to_available_port=True,
+    )
+    assert selected == 8767
+    assert attempted == [8765, 8766, 8767]
+
+    attempted.clear()
+
+    def fake_bind_all_busy(_host: str, port: int) -> tuple[_FakeSocket, int]:
+        attempted.append(port)
+        if port != 0:
+            raise OSError("address already in use")
+        return _FakeSocket(49152), 49152
+
+    monkeypatch.setattr(launcher, "_bind_socket_for_port", fake_bind_all_busy)
+    _, ephemeral = launcher.bind_listening_socket(
+        "127.0.0.1",
+        8765,
+        fallback_to_available_port=True,
+    )
+    assert ephemeral == 49152
+    assert attempted == [8765, *range(8766, 8766 + launcher.FALLBACK_PORT_SPAN), 0]
+
+    attempted.clear()
+    _, near_limit = launcher.bind_listening_socket(
+        "127.0.0.1",
+        65534,
+        fallback_to_available_port=True,
+    )
+    assert near_limit == 49152
+    assert attempted == [65534, 65535, 0]
+
+
 def test_bind_listening_socket_strict_port_raises_when_occupied() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
         occupied.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
