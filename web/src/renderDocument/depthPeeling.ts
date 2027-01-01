@@ -56,7 +56,11 @@ export function createDepthPeeling(width: number, height: number) {
     // r171 defines OPAQUE for NormalBlending and forces alpha to 1. NoBlending
     // keeps material.opacity * map.a intact for straight-alpha layer storage.
     if (peel) material.blending = NoBlending;
-    material.customProgramCacheKey = () => `${key}:document:${peel}:${material.toneMapped}`;
+    // On grazing triangles ANGLE/Metal's fixed-function depth can differ from
+    // gl_FragCoord.z enough to peel the same pixel repeatedly. Store the value
+    // we compare, except on legacy shells that rely on hardware polygon offset.
+    const writeDepth = peel && !material.polygonOffset;
+    material.customProgramCacheKey = () => `${key}:document:${peel}:${material.toneMapped}:${writeDepth}`;
     material.onBeforeCompile = (shader, gl) => {
       compile.call(material, shader, gl);
       // Three r171 skips canvas tone mapping and sRGB encoding on render targets.
@@ -77,7 +81,7 @@ export function createDepthPeeling(width: number, height: number) {
           uniform highp sampler2D previousDepth;
           uniform bool hasPrevious;
         ` + shader.fragmentShader.replace("#include <clipping_planes_fragment>",
-          "#include <clipping_planes_fragment>\n" + peelTest);
+          "#include <clipping_planes_fragment>\n" + peelTest + (writeDepth ? "gl_FragDepth = gl_FragCoord.z;\n" : ""));
       }
     };
   }

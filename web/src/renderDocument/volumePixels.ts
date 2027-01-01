@@ -1,5 +1,7 @@
 // Bundled only by volumePixels.test.ts for real browser WebGL2 checks.
-import { Material, MeshStandardMaterial, SphereGeometry, WebGLRenderer, type Scene } from "three";
+import {
+  BufferGeometry, Float32BufferAttribute, Material, MeshStandardMaterial, SphereGeometry, WebGLRenderer, type Scene,
+} from "three";
 
 import { fixture, tiltedPlane } from "../../tests/renderDocumentFixture";
 import type { FigureSpecWarning } from "../model/figureSpecResolver";
@@ -68,8 +70,7 @@ async function pixels(input: RenderDocument) {
   return { at, data, warnings: warnings.map(w => w.code) };
 }
 
-async function sphere(): Promise<MeshBuffer> {
-  const geometry = new SphereGeometry(0.85, 12, 8);
+async function binaryMesh(geometry: BufferGeometry): Promise<MeshBuffer> {
   const position = geometry.getAttribute("position"), normal = geometry.getAttribute("normal");
   const index = geometry.index!;
   const bytes = new Uint8Array(position.count * 24 + index.count * 4);
@@ -82,6 +83,23 @@ async function sphere(): Promise<MeshBuffer> {
     sha256: await register(bytes), layout: "p3f32-n3f32-i3u32-le", vertexCount: position.count,
     triangleCount: index.count / 3, meshOrigin: [0, 0, 0], opacity: 1, color: "#e73a72",
   };
+}
+
+async function grazingFaces() {
+  // Nine disjoint, nearly edge-on faces. Each hits one pixel at 48 px/Å.
+  // ANGLE/Metal used to peel these same fragments until overflow.
+  const geometry = new BufferGeometry();
+  const positions = Array.from({ length: 9 }, (_, i) => [
+    -43.5 / 48, (i + 0.421) / 48, 0,
+    -44.5 / 48, (i + 0.399) / 48, 0.3,
+    -32.5 / 48, (i + 0.641) / 48, 0.06,
+  ]).flat();
+  geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(Array.from({ length: positions.length / 3 }, (_, i) => i));
+  geometry.computeVertexNormals();
+  const mesh = await binaryMesh(geometry);
+  const { data, warnings } = await pixels(doc({ meshBuffers: [{ ...mesh, opacity: 0.5 }] }));
+  return { alpha: Array.from(data.filter((a, i) => i % 4 === 3 && a > 0)), warnings };
 }
 
 async function plane(rgba: number[], height = 1): Promise<SlicePlane> {
@@ -214,9 +232,9 @@ const result = document.createElement("pre");
 // Keep virtual time from jumping to the dump-dom deadline during async GPU queries and digests.
 const pending = setInterval(() => {}, 1);
 try {
-  const mesh = await sphere();
+  const mesh = await binaryMesh(new SphereGeometry(0.85, 12, 8));
   result.textContent = JSON.stringify({
-    meshes: await checkMeshes(mesh), slices: await checkSlices(), counts: await repeat(mesh),
+    meshes: await checkMeshes(mesh), grazing: await grazingFaces(), slices: await checkSlices(), counts: await repeat(mesh),
   });
 } catch (error) {
   result.textContent = JSON.stringify({ error: String(error), stack: (error as Error).stack });

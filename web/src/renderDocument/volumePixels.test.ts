@@ -22,7 +22,7 @@ if (browser) test("Chrome SwiftShader renders binary surfaces, depth-peeled RGBA
     ], { timeout: 40_000 });
     const output = proc.stdout.toString().match(/<pre>(.*?)<\/pre>/)?.[1];
     if (!output || proc.exitCode) throw new Error(proc.stderr.toString());
-    const { meshes, slices, counts, error, stack } = JSON.parse(output);
+    const { meshes, grazing, slices, counts, error, stack } = JSON.parse(output);
     if (error) throw new Error(error + stack);
     expect(meshes.front.driver).toContain("SwiftShader");
     expect(meshes.changed).toBeGreaterThan(500);
@@ -45,6 +45,7 @@ if (browser) test("Chrome SwiftShader renders binary surfaces, depth-peeled RGBA
     const overflow = ["transparent-depth-peeling-overflow"];
     expect(meshes.front.warnings).toEqual([]);
     expect(meshes.double.warnings).toEqual(overflow);
+    expect(grazing).toEqual({ alpha: Array(9).fill(128), warnings: [] });
     expect(slices.errors).toEqual([0, 0, 0]);
     expect(slices.layerError).toBe(0);
     expect(slices.corners).toEqual([[33, 145, 140, 255], [11, 22, 33, 255], [248, 16, 41, 255], [5, 99, 247, 255]]);
