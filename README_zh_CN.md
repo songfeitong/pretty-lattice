@@ -122,7 +122,7 @@ result = scene.render("SrTiO3.png", background="transparent")
 xy = result.project(scene.atoms.positions)
 ```
 
-可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/SKILL.md#python-engine-quickstart)。通过 `result.warnings` 查看软件渲染回退和导出警告。
+可直接运行的团簇和周期边示例见 [Python 快速上手](skills/pretty-lattice/references/python-scene.md)。通过 `result.warnings` 查看软件渲染回退和导出警告。
 
 ### 科研动画
 

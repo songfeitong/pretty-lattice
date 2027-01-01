@@ -121,7 +121,7 @@ result = scene.render("SrTiO3.png", background="transparent")
 xy = result.project(scene.atoms.positions)
 ```
 
-See the [Python quickstart](skills/pretty-lattice/SKILL.md#python-engine-quickstart)
+See the [Python quickstart](skills/pretty-lattice/references/python-scene.md)
 for runnable cluster and periodic edge examples. Check `result.warnings` for
 software fallback and export warnings.
 
