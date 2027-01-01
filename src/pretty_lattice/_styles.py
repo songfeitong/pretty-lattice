@@ -15,6 +15,7 @@ type Numeric = float | Sequence[float] | np.ndarray
 type Color = str | Sequence[str] | Sequence[float] | Sequence[Sequence[float]] | np.ndarray
 type Shadings = Shading | Sequence[Shading] | np.ndarray
 type Materials = MaterialPreset | None | Sequence[MaterialPreset | None] | np.ndarray
+type LegendTags = str | bool | None | Sequence[str | bool | None] | np.ndarray
 
 _UNSET = object()
 
@@ -103,6 +104,35 @@ def materials(value: Materials, count: int, source=None) -> np.ndarray:
     return out
 
 
+def legend_tags(value: LegendTags, count: int, source=None) -> np.ndarray:
+    """Validate optional per-item legend tags: str label, False to hide, True/None for auto."""
+
+    def normalize(item):
+        if item is None or item is True:
+            return None
+        if item is False:
+            return False
+        if isinstance(item, str):
+            if not item.strip():
+                raise ValueError("legend label must be a non-empty string.")
+            return item
+        raise ValueError("Expected legend to be a non-empty string, bool, or None.")
+
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value.item()
+    if value is None or isinstance(value, (bool, str)):
+        return np.full(count, normalize(value), dtype=object)
+    raw = np.asarray(value, dtype=object)
+    if raw.ndim == 1 and source is not None and len(raw) == source[0] and len(raw) != count:
+        raw = raw[source[1]]
+    if raw.shape != (count,):
+        raise ValueError(f"Expected {count} values for legend.")
+    out = np.empty(count, dtype=object)
+    for idx, item in enumerate(raw):
+        out[idx] = normalize(item)
+    return out
+
+
 class _View:
     def __init__(self, scene, indices=None):
         self._scene = scene
@@ -114,6 +144,7 @@ class _View:
             self._shading = np.full(len(self), "lit", dtype="U5")
             self._material = np.full(len(self), "", dtype="U13")
             self._visible = np.ones(len(self), dtype=bool)
+            self._legend = np.full(len(self), None, dtype=object)
 
     def __len__(self):
         return len(self._indices)
@@ -143,6 +174,11 @@ class _View:
     def visible(self):
         return self._root._visible[self._indices]
 
+    @property
+    def legend(self) -> tuple[str | bool | None, ...]:
+        """Per-item legend tag: explicit label, False to hide, or None for default."""
+        return tuple(self._root._legend[self._indices])
+
     def _source(self):
         return None
 
@@ -163,12 +199,14 @@ class _View:
         visible: bool | Sequence[bool] | np.ndarray | None = None,
         shading: Shadings | None = None,
         material: Materials = _UNSET,
+        legend: LegendTags = _UNSET,
     ) -> Self:
         """Style selected atoms or bonds, leaving omitted properties unchanged.
 
         Radius is in Å. Supply #RRGGBB or normalized RGB(A) colors and opacity
         in 0..1. Use material=<preset> to override scene.material (or None to
-        inherit), and shading="unlit" for colors independent of lighting.
+        inherit), shading="unlit" for colors independent of lighting, and
+        legend="Name" (or False to omit) to assign semantic legend labels.
         """
         n, source = len(self), self._source()
         updates = {}
@@ -190,6 +228,8 @@ class _View:
             updates["_material"] = materials(material, n, source)
         if visible is not None:
             updates["_visible"] = values(visible, n, "visible", kind="bool", source=source)
+        if legend is not _UNSET:
+            updates["_legend"] = legend_tags(legend, n, source)
         for attr, data in updates.items():
             getattr(self._root, attr)[self._indices] = data
         return self

@@ -189,10 +189,10 @@ function drawSphereSwatch(
     context.fill();
   } else {
     const grad = context.createRadialGradient(
-      cx - radius * 0.3,
-      cy - radius * 0.32,
+      cx + radius * 0.26,
+      cy - radius * 0.28,
       radius * 0.05,
-      cx + radius * 0.04,
+      cx - radius * 0.04,
       cy + radius * 0.04,
       radius * 1.08,
     );
@@ -225,8 +225,8 @@ function drawSphereSwatch(
 
     if (material === "glossy" || material === "metallic") {
       const specRadius = radius * (material === "metallic" ? 0.34 : 0.4);
-      const specCx = cx - radius * 0.33;
-      const specCy = cy - radius * 0.34;
+      const specCx = cx + radius * 0.29;
+      const specCy = cy - radius * 0.3;
       const spec = context.createRadialGradient(
         specCx,
         specCy,
@@ -303,9 +303,9 @@ function drawFaceSwatch(
       context.fillStyle = rgba(rgb, fillAlpha);
     } else {
       const grad = context.createLinearGradient(
-        cx - halfW,
-        cy - halfH,
         cx + halfW,
+        cy - halfH,
+        cx - halfW,
         cy + halfH,
       );
       grad.addColorStop(0, rgba(mixRgb(rgb, [255, 255, 255], 0.34), fillAlpha));
@@ -422,7 +422,7 @@ function drawIsosurfaceLobe(
     context.fill();
   } else {
     const shell = context.createRadialGradient(
-      cx - radius * 0.14,
+      cx + radius * 0.14,
       cy - radius * 0.14,
       radius * 0.08,
       cx,
@@ -436,10 +436,10 @@ function drawIsosurfaceLobe(
     context.fillStyle = shell;
     context.fill();
 
-    // Crisp restrained crescent highlight along upper-left contour.
+    // Crisp restrained crescent highlight along upper-right contour matching scene lighting.
     context.save();
     context.beginPath();
-    context.arc(cx, cy, Math.max(0.5, radius * 0.74), Math.PI * 1.08, Math.PI * 1.48);
+    context.arc(cx, cy, Math.max(0.5, radius * 0.74), Math.PI * 1.54, Math.PI * 1.92);
     context.strokeStyle = "rgba(255, 255, 255, 0.72)";
     context.lineWidth = Math.max(1, radius * 0.18);
     context.lineCap = "round";
@@ -609,6 +609,15 @@ function drawArrowSwatch(
     context.fillStyle = rgba(rgb, opacity);
   }
   context.fill();
+
+  const bgRgb = hexToRgb(options.backgroundColor ?? "#ffffff");
+  const bgLum = relativeLuminance(bgRgb);
+  if (Math.abs(relativeLuminance(rgb) - bgLum) < 0.16) {
+    context.strokeStyle =
+      bgLum >= 0.5 ? "rgba(15, 23, 42, 0.22)" : "rgba(255, 255, 255, 0.26)";
+    context.lineWidth = Math.max(0.75, baseSize * 0.045);
+    context.stroke();
+  }
 }
 
 function traceRoundedDiamond(

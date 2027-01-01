@@ -44,49 +44,60 @@ def scene_at(i):
             opacity=0.16,
             edges={"color": "#5B758B", "width_px": 3},
         )
-    scene.polygon(p[1:4], color=FACE, opacity=0.16, edges={"color": FACE, "width_px": 5})
+    scene.polygon(
+        p[1:4], color=FACE, opacity=0.16, edges={"color": FACE, "width_px": 5}, legend="Shared face"
+    )
     scene.camera = pl.Camera.cartesian([1, 0, np.tan(np.deg2rad(25))], up=[0, -1, 0])
     scene.frame = pl.Frame.fit(1060, 770, padding_px=44)
     return scene
 
 
-def compose(frame_index, result):
-    i = samples[frame_index]
-    fig = Figure(figsize=(19.2, 10.8), dpi=100)
-    canvas = FigureCanvasAgg(fig)
-    fig.figimage(np.asarray(result.image), xo=40, yo=150)
+def make_compose(legend_image):
+    legend_rgba = np.asarray(legend_image)
 
-    def label(x, y, text, size, color=INK, align="left"):
-        fig.text(x, y, text, size=size, color=color, ha=align, va="center", family="Geist")
+    def compose(frame_index, result):
+        i = samples[frame_index]
+        fig = Figure(figsize=(19.2, 10.8), dpi=100)
+        canvas = FigureCanvasAgg(fig)
+        fig.figimage(np.asarray(result.image), xo=40, yo=150)
+        fig.figimage(legend_rgba, xo=165, yo=84)
 
-    label(0.045, 0.91, "Li migration in lithium titanate", 38)
-    label(0.954, 0.91, f"{energy[i]:.1f} meV", 36, TEAL, "right")
-    for x, name, color in [(0.09, "Li", LI), (0.18, "O", OXYGEN), (0.27, "Shared face", FACE)]:
-        label(x, 0.095, "●", 22, color)
-        label(x + 0.022, 0.095, name, 24)
+        def label(x, y, text, size, color=INK, align="left"):
+            fig.text(x, y, text, size=size, color=color, ha=align, va="center", family="Geist")
 
-    ax = fig.add_axes([0.635, 0.275, 0.315, 0.425])
-    ax.set(
-        xlim=(-0.04, 1.45),
-        ylim=(-5, 138),
-        yticks=[0, 40, 80, 120],
-        xticks=[0, 0.35, 0.70, 1.05, 1.40],
-    )
-    ax.spines[:].set_visible(False)
-    ax.tick_params(labelsize=17, colors=MUTED, length=0, pad=12)
-    ax.grid(axis="y", color="#DFE6EC", linewidth=1)
-    ax.set_xlabel("Path coordinate (Å)", fontsize=22, color=INK, labelpad=18, family="Geist")
-    label(0.635, 0.75, "Relative energy (meV)", 23)
-    ax.plot(path, energy, color="#A9B8C8", lw=3)
-    ax.scatter(path[is_image], energy[is_image], s=138, color=INK, zorder=3)
-    ax.plot(path[: i + 1], energy[: i + 1], color=TEAL, lw=3)
-    ax.vlines(path[i], 0, energy[i], color=TEAL, lw=1.6, linestyles="dashed")
-    ax.scatter(path[i], energy[i], s=430, color=TEAL, edgecolor="white", lw=2, zorder=4)
-    status = f"NEB image {int(image_no[i]) + 1} of 5" if is_image[i] else "Interpolated geometry"
-    label(0.954, 0.095, status, 23, MUTED, "right")
-    canvas.draw()
-    return Image.fromarray(np.asarray(canvas.buffer_rgba())).convert("RGB")
+        label(0.045, 0.91, "Li migration in lithium titanate", 38)
+        label(0.954, 0.91, f"{energy[i]:.1f} meV", 36, TEAL, "right")
+
+        ax = fig.add_axes([0.635, 0.275, 0.315, 0.425])
+        ax.set(
+            xlim=(-0.04, 1.45),
+            ylim=(-5, 138),
+            yticks=[0, 40, 80, 120],
+            xticks=[0, 0.35, 0.70, 1.05, 1.40],
+        )
+        ax.spines[:].set_visible(False)
+        ax.tick_params(labelsize=17, colors=MUTED, length=0, pad=12)
+        ax.grid(axis="y", color="#DFE6EC", linewidth=1)
+        ax.set_xlabel("Path coordinate (Å)", fontsize=22, color=INK, labelpad=18, family="Geist")
+        label(0.635, 0.75, "Relative energy (meV)", 23)
+        ax.plot(path, energy, color="#A9B8C8", lw=3)
+        ax.scatter(path[is_image], energy[is_image], s=138, color=INK, zorder=3)
+        ax.plot(path[: i + 1], energy[: i + 1], color=TEAL, lw=3)
+        ax.vlines(path[i], 0, energy[i], color=TEAL, lw=1.6, linestyles="dashed")
+        ax.scatter(path[i], energy[i], s=430, color=TEAL, edgecolor="white", lw=2, zorder=4)
+        status = (
+            f"NEB image {int(image_no[i]) + 1} of 5" if is_image[i] else "Interpolated geometry"
+        )
+        label(0.954, 0.095, status, 23, MUTED, "right")
+        canvas.draw()
+        return Image.fromarray(np.asarray(canvas.buffer_rgba())).convert("RGB")
+
+    return compose
 
 
 if __name__ == "__main__":
-    print(pl.animate(map(scene_at, samples), "lithium.mp4", fps=24, compose=compose))
+    legend_image = scene_at(0).legend().render(font_size_px=34, text_color=INK).image
+    movie = pl.animate(
+        map(scene_at, samples), "lithium.mp4", fps=24, compose=make_compose(legend_image)
+    )
+    print(movie)

@@ -25,6 +25,7 @@ class SliceSummary:
     origin: tuple[float, float, float]
     u: tuple[float, float, float]
     v: tuple[float, float, float]
+    unit: str | None = None
 
 
 # Coarse samples of the corresponding Matplotlib palettes for minimal installations.
@@ -268,6 +269,14 @@ def rasterize(
         filter=filter,
     )
     summary = SliceSummary(
-        width, height, lo, hi, name, tuple(plane.origin), tuple(plane.u), tuple(plane.v)
+        width,
+        height,
+        lo,
+        hi,
+        name,
+        tuple(plane.origin),
+        tuple(plane.u),
+        tuple(plane.v),
+        volume.unit,
     )
     return summary, plane, data

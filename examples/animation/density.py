@@ -69,7 +69,13 @@ def molecule(xyz, rho):
     base.atoms.where(element="C").set(color=CARBON, radius=0.32)
     base.atoms.where(element="H").set(color=HYDROGEN, radius=0.235)
     base.bonds.set(radius=0.105, color="#91A3B3")
-    surface = base.isosurface(rho, level=LEVEL, opacity=0.45, color=SURFACE)
+    surface = base.isosurface(
+        rho,
+        level=LEVEL,
+        opacity=0.45,
+        color=SURFACE,
+        legend=f"Isosurface  {LEVEL:.2f} e/Å³",
+    )
     if surface.warnings or surface.touched_boundary or not surface.triangle_count:
         raise ValueError(f"Expected a complete isosurface inside the local box. Got {surface}")
     base.camera = pl.Camera.cartesian((0.15, -1, 0.72))
@@ -95,49 +101,41 @@ def frames(base, rho, heights=Z):
         yield scene
 
 
-def compose(i, frame):
-    image = Image.new("RGB", (1920, 1080), "white")
-    image.paste(frame.image, (40, 128))
-    cut = frame.slice_image().resize((632, 632), Image.Resampling.BICUBIC)
-    image.paste(cut, (1208, 174))
-    draw = ImageDraw.Draw(image)
+def make_compose(legend_image):
+    def compose(i, frame):
+        image = Image.new("RGB", (1920, 1080), "white")
+        image.paste(frame.image, (40, 128))
+        cut = frame.slice_image().resize((632, 632), Image.Resampling.BICUBIC)
+        image.paste(cut, (1208, 174))
+        image.paste(legend_image, (72, 958), mask=legend_image)
+        draw = ImageDraw.Draw(image)
 
-    def text(x, y, label, size, color=INK, anchor="lm"):
-        draw.text((x, y), label, font=ImageFont.truetype(FONT, size), fill=color, anchor=anchor)
+        def text(x, y, label, size, color=INK, anchor="lm"):
+            draw.text((x, y), label, font=ImageFont.truetype(FONT, size), fill=color, anchor=anchor)
 
-    text(80, 84, "Electron density in crystalline benzene", 55)
-    text(1390, 84, "Plane offset", 39, MUTED)
-    text(1840, 84, f"{Z[i]:+.2f} Å".replace("-", "−"), 45, TEAL, "rm")
-    for x, color, label in [
-        (80, CARBON, "C"),
-        (207, HYDROGEN, "H"),
-        (347, SURFACE, f"Isosurface   {LEVEL:.2f} e/Å³"),
-    ]:
-        draw.ellipse(
-            (x, 971, x + 28, 999),
-            fill=color,
-            outline="#9DB0BB" if color == HYDROGEN else color,
-            width=2,
-        )
-        text(x + 45, 985, label, 34)
-    draw.line((1244, 764, 1244 + 632 / 6.1, 764), fill=INK, width=5)
-    text(1296, 734, "1 Å", 26, INK, "mm")
-    text(1208, 870, "Electron density (e/Å³)", 31)
-    scale = np.rint(255 * CMAP(np.linspace(0, 1, 632)[None, :])).astype(np.uint8)
-    image.paste(Image.fromarray(scale).resize((632, 23)), (1208, 915))
-    marker = 1208 + np.interp(LEVEL, LIMITS, (0, 631))
-    draw.polygon([(marker - 9, 900), (marker + 9, 900), (marker, 912)], fill=INK)
-    ticks = np.linspace(*LIMITS, 7)
-    for j, val in enumerate(ticks):
-        text(
-            1208 + 631 * j / (len(ticks) - 1),
-            978,
-            ("≥" if val == LIMITS[1] else "") + f"{val:g}",
-            29,
-            MUTED,
-            "lm" if j == 0 else "rm" if j == len(ticks) - 1 else "mm",
-        )
-    return image
+        text(80, 84, "Electron density in crystalline benzene", 55)
+        text(1390, 84, "Plane offset", 39, MUTED)
+        text(1840, 84, f"{Z[i]:+.2f} Å".replace("-", "−"), 45, TEAL, "rm")
+        draw.line((1244, 764, 1244 + 632 / 6.1, 764), fill=INK, width=5)
+        text(1296, 734, "1 Å", 26, INK, "mm")
+        text(1208, 870, "Electron density (e/Å³)", 31)
+        scale = np.rint(255 * CMAP(np.linspace(0, 1, 632)[None, :])).astype(np.uint8)
+        image.paste(Image.fromarray(scale).resize((632, 23)), (1208, 915))
+        marker = 1208 + np.interp(LEVEL, LIMITS, (0, 631))
+        draw.polygon([(marker - 9, 900), (marker + 9, 900), (marker, 912)], fill=INK)
+        ticks = np.linspace(*LIMITS, 7)
+        for j, val in enumerate(ticks):
+            text(
+                1208 + 631 * j / (len(ticks) - 1),
+                978,
+                ("≥" if val == LIMITS[1] else "") + f"{val:g}",
+                29,
+                MUTED,
+                "lm" if j == 0 else "rm" if j == len(ticks) - 1 else "mm",
+            )
+        return image
+
+    return compose
 
 
 if __name__ == "__main__":
@@ -145,4 +143,8 @@ if __name__ == "__main__":
         raise SystemExit("Usage: python density.py /path/to/example_08_01/qe/rhoae.cube")
     xyz, field = from_cube(sys.argv[1])
     base = molecule(xyz, field)
-    print(pl.animate(frames(base, field), "density.mp4", fps=30, compose=compose))
+    legend_image = base.legend().render(font_size_px=34, text_color=INK).image
+    movie = pl.animate(
+        frames(base, field), "density.mp4", fps=30, compose=make_compose(legend_image)
+    )
+    print(movie)

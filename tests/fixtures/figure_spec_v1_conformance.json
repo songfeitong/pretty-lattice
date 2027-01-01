@@ -126,7 +126,8 @@
         },
         "legend": {
           "visible": true,
-          "layout": "horizontal"
+          "layout": "horizontal",
+          "swatchSizing": "relative"
         }
       }
     },
@@ -420,6 +421,17 @@
         }
       },
       "expectedPath": "/export"
+    },
+    {
+      "name": "invalid-legend-swatch-sizing",
+      "spec": {
+        "version": 1,
+        "legend": {
+          "visible": true,
+          "swatchSizing": "proportional"
+        }
+      },
+      "expectedPath": "/legend/swatchSizing"
     },
     {
       "name": "all-visible-layers-disabled",

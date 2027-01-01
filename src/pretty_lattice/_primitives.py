@@ -14,6 +14,7 @@ from ._fonts import check_font_budget, read_font
 from ._styles import Color, Materials, Numeric, Shadings, colors, materials, shadings, values
 from ._volumetric import VolumePrimitives
 from .geometry import _array, frame_from_edges
+from .legend import LegendEntry, _SceneLegendRecord
 from .render_document import (
     MAX_CYLINDERS,
     Arrow,
@@ -168,6 +169,14 @@ class _Between:
         return starts, ends, (len(edges.src), edges.source_edge_index)
 
 
+def _check_legend_label(legend: str | None) -> str | None:
+    if legend is None:
+        return None
+    if not isinstance(legend, str) or not legend.strip():
+        raise ValueError("legend must be a non-empty string.")
+    return legend
+
+
 class Cylinders(_Between):
     def __call__(
         self,
@@ -182,6 +191,7 @@ class Cylinders(_Between):
         shading: Shadings = "lit",
         material: Materials = None,
         clearance: float = 0.0,
+        legend: str | None = None,
     ) -> None:
         """Draw cylinders with radius and end clearance in Å, opacity in 0..1.
 
@@ -199,6 +209,7 @@ class Cylinders(_Between):
             opacity,
             shading,
             material,
+            legend,
         )
 
     def between(
@@ -213,6 +224,7 @@ class Cylinders(_Between):
         shading: Shadings = "lit",
         material: Materials = None,
         clearance: Clearance = 0.0,
+        legend: str | None = None,
     ) -> None:
         """Draw edge cylinders with radius in Å and opacity in 0..1.
 
@@ -228,6 +240,7 @@ class Cylinders(_Between):
             opacity,
             shading,
             material,
+            legend,
         )
 
     def _add(
@@ -242,7 +255,9 @@ class Cylinders(_Between):
         opacity,
         shading,
         material,
+        legend,
     ):
+        label = _check_legend_label(legend)
         n = len(starts)
         modes = shadings(shading, n, source)
         mats = materials(material, n, source)
@@ -266,6 +281,21 @@ class Cylinders(_Between):
                 for i in range(n)
             ]
         )
+        if label is not None and n:
+            self.scene._legend_items.append(
+                _SceneLegendRecord(
+                    LegendEntry(
+                        label=label,
+                        kind="line",
+                        color=str(left[0]),
+                        secondary_color=str(right[0]) if right[0] != left[0] else None,
+                        opacity=float(alphas[0]),
+                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
+                        shading=str(modes[0]),  # type: ignore[arg-type]
+                    ),
+                    inherit_material=not mats[0],
+                )
+            )
 
 
 class Arrows(_Between):
@@ -281,6 +311,7 @@ class Arrows(_Between):
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
         material: Materials = None,
+        legend: str | None = None,
     ) -> None:
         """Draw arrows from starts to tips. Shaft and head dimensions are in Å.
 
@@ -296,6 +327,7 @@ class Arrows(_Between):
             opacity,
             shading,
             material,
+            legend,
         )
 
     def between(
@@ -310,6 +342,7 @@ class Arrows(_Between):
         shading: Shadings = "lit",
         material: Materials = None,
         clearance: Clearance = "atoms",
+        legend: str | None = None,
     ) -> None:
         """Draw arrows along edges, trimmed to visible atom surfaces by default.
 
@@ -326,6 +359,7 @@ class Arrows(_Between):
             opacity,
             shading,
             material,
+            legend,
         )
 
     def _add(
@@ -340,7 +374,9 @@ class Arrows(_Between):
         opacity,
         shading,
         material,
+        legend,
     ):
+        label = _check_legend_label(legend)
         n = len(starts)
         modes = shadings(shading, n, source)
         mats = materials(material, n, source)
@@ -372,6 +408,20 @@ class Arrows(_Between):
                 for i in range(n)
             ]
         )
+        if label is not None and n:
+            self.scene._legend_items.append(
+                _SceneLegendRecord(
+                    LegendEntry(
+                        label=label,
+                        kind="arrow",
+                        color=str(rgb[0]),
+                        opacity=float(alphas[0]),
+                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
+                        shading=str(modes[0]),  # type: ignore[arg-type]
+                    ),
+                    inherit_material=not mats[0],
+                )
+            )
 
 
 class Primitives(VolumePrimitives):
@@ -383,6 +433,7 @@ class Primitives(VolumePrimitives):
         self._meshes = []
         self._lines = []
         self._labels = []
+        self._legend_items: list[_SceneLegendRecord] = []
         self._font_assets: dict[str, bytes] = {}
         self.arrows = Arrows(self)
         self.cylinders = Cylinders(self)
@@ -396,8 +447,10 @@ class Primitives(VolumePrimitives):
         opacity: Numeric = 1.0,
         shading: Shadings = "lit",
         material: Materials = None,
+        legend: str | None = None,
     ) -> None:
         """Draw spheres with radii in Å, #RRGGBB or normalized RGB(A), opacity in 0..1."""
+        label = _check_legend_label(legend)
         points = _points(centers)
         n = len(points)
         modes = shadings(shading, n)
@@ -417,6 +470,21 @@ class Primitives(VolumePrimitives):
                 for i in range(n)
             ]
         )
+        if label is not None and n:
+            self._legend_items.append(
+                _SceneLegendRecord(
+                    LegendEntry(
+                        label=label,
+                        kind="sphere",
+                        color=str(rgb[0]),
+                        opacity=float(alpha[0]),
+                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
+                        shading=str(modes[0]),  # type: ignore[arg-type]
+                        radius=float(radii[0]),
+                    ),
+                    inherit_material=not mats[0],
+                )
+            )
 
     def lines(
         self,
@@ -427,19 +495,27 @@ class Primitives(VolumePrimitives):
         color: Color = "#202020",
         opacity: Numeric = 1.0,
         dash: DashPattern | None = None,
+        legend: str | None = None,
     ) -> None:
         """Draw lines with width_px in final image pixels.
 
         Both distances in dash=(length, gap) are in world Ångströms.
         Use #RRGGBB or normalized RGB(A) colors and opacity in 0..1.
         """
+        label = _check_legend_label(legend)
         a, b = _segments(starts, ends)
         n = len(a)
         widths = values(width_px, n, "width_px")
         rgb, alpha = _styles(color, opacity, n)
+        dash_tuple = None
         if isinstance(dash, (tuple, list)):
             length, gap = dash
             dash = dict(length=length, gap=gap)
+            dash_tuple = (float(length), float(gap))
+        elif isinstance(dash, dict):
+            dash_tuple = (float(dash["length"]), float(dash["gap"]))
+        elif isinstance(dash, Dash):
+            dash_tuple = (float(dash.length), float(dash.gap))
         self._lines.extend(
             [
                 Line(
@@ -453,6 +529,21 @@ class Primitives(VolumePrimitives):
                 for i in range(n)
             ]
         )
+        if label is not None and n:
+            self._legend_items.append(
+                _SceneLegendRecord(
+                    LegendEntry(
+                        label=label,
+                        kind="line",
+                        color=str(rgb[0]),
+                        opacity=float(alpha[0]),
+                        shading="unlit",
+                        dash=dash_tuple,
+                        line_width=float(np.clip(widths[0] / 2.5, 0.5, 2.2)),
+                    ),
+                    inherit_material=False,
+                )
+            )
 
     def labels(
         self,
@@ -525,8 +616,10 @@ class Primitives(VolumePrimitives):
         normals: ArrayLike | None = None,
         flat_shading: bool = False,
         side: Literal["front", "double"] = "double",
+        legend: str | None = None,
     ) -> None:
         """Draw indexed triangles. Vertices use Å and edge widths use px."""
+        label = _check_legend_label(legend)
         rgb, alpha = _styles(color, opacity, 1)
         mat = materials(material, 1)[0]
         indices = _array(triangles, (len(triangles), 3), "triangles", integer=True)
@@ -539,20 +632,37 @@ class Primitives(VolumePrimitives):
             extra["normals"] = _points(normals).tolist()
         if mat:
             extra["material"] = mat
-        self._meshes.append(
-            Mesh(
-                vertices=_points(vertices).tolist(),
-                triangles=indices.tolist(),
-                color=rgb[0],
-                opacity=alpha[0],
-                depthMode="shell",
-                shading=shading,
-                edges=edges,
-                flatShading=flat_shading,
-                side=side,
-                **extra,
-            )
+        mesh_obj = Mesh(
+            vertices=_points(vertices).tolist(),
+            triangles=indices.tolist(),
+            color=rgb[0],
+            opacity=alpha[0],
+            depthMode="shell",
+            shading=shading,
+            edges=edges,
+            flatShading=flat_shading,
+            side=side,
+            **extra,
         )
+        self._meshes.append(mesh_obj)
+        if label is not None:
+            edge_obj = mesh_obj.edges
+            self._legend_items.append(
+                _SceneLegendRecord(
+                    LegendEntry(
+                        label=label,
+                        kind="face",
+                        color=mesh_obj.color,
+                        opacity=mesh_obj.opacity,
+                        material=str(mat) or "modern-matte",  # type: ignore[arg-type]
+                        shading=mesh_obj.shading,
+                        edge_color=edge_obj.color if edge_obj is not None else None,
+                        edge_opacity=edge_obj.opacity if edge_obj is not None else None,
+                        edge_width_px=edge_obj.widthPx if edge_obj is not None else None,
+                    ),
+                    inherit_material=not mat,
+                )
+            )
 
     def polygon(
         self,
@@ -565,6 +675,7 @@ class Primitives(VolumePrimitives):
         material: MaterialPreset | None = None,
         flat_shading: bool = False,
         side: Literal["front", "double"] = "double",
+        legend: str | None = None,
     ) -> None:
         """Draw a planar convex polygon in boundary order. Vertices use Å and edge widths use px."""
         points = _points(vertices)
@@ -591,4 +702,5 @@ class Primitives(VolumePrimitives):
             material=material,
             flat_shading=flat_shading,
             side=side,
+            legend=legend,
         )

@@ -3,20 +3,30 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from copy import deepcopy
 from functools import partial
 from itertools import product
-from typing import TYPE_CHECKING, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
 
+from ._fonts import check_font_budget
 from ._primitives import DashPattern, EdgeTable, Primitives
 from ._structure import StructureSnapshot
 from ._styles import AtomView, BondView, Color, Numeric
 from .camera import Camera, Frame, _CrystalCamera
 from .geometry import _array
+from .legend import Legend, LegendEntry
 from .palettes import element_color, element_radius
-from .render_document import Cylinder, RenderDocument, Sphere
+from .render_document import (
+    Cylinder,
+    LegendLayout,
+    LegendPosition,
+    LegendSwatchSizing,
+    RenderDocument,
+    Sphere,
+)
 from .rendering import RenderResult, _render
 
 if TYPE_CHECKING:
@@ -215,8 +225,141 @@ class Scene(Primitives):
             for mb, auto in zip(self._mesh_buffers, self._isosurface_auto_material, strict=True)
         ]
 
+    def legend(
+        self,
+        *,
+        include_atoms: bool = True,
+        layout: LegendLayout = "horizontal",
+        position: LegendPosition | None = None,
+        swatch_sizing: LegendSwatchSizing = "uniform",
+        font_size_px: float | None = None,
+        font=None,
+        text_color: Color | None = None,
+        background: str = "transparent",
+        swatch_size_px: float | None = None,
+        padding_px: float | None = None,
+        gap_px: float | None = None,
+        item_gap_px: float | None = None,
+        text_gap_px: float | None = None,
+    ) -> Legend:
+        """Build an editable Legend from visible atoms and tagged scene primitives."""
+        entries: list[LegendEntry] = []
+
+        if include_atoms:
+            atoms = self.atoms
+            atom_groups: dict[tuple, list[float]] = {}
+            atom_meta: dict[tuple, LegendEntry] = {}
+            for i in np.flatnonzero(atoms._visible):
+                opacity = float(atoms._opacity[i])
+                tag = atoms._legend[i]
+                if opacity <= 1e-4 or tag is False:
+                    continue
+                label = tag if isinstance(tag, str) else str(self._elements[i])
+                if not label:
+                    continue
+                color = str(atoms._colors[i]) or "#808080"
+                mat = str(atoms._material[i]) or self.material
+                shading = str(atoms._shading[i])
+                key = (label, color, round(opacity, 4), mat, shading)
+                if key not in atom_groups:
+                    atom_groups[key] = []
+                    atom_meta[key] = LegendEntry(
+                        label=label,
+                        kind="sphere",
+                        color=color,
+                        opacity=opacity,
+                        material=mat,  # type: ignore[arg-type]
+                        shading=shading,  # type: ignore[arg-type]
+                    )
+                atom_groups[key].append(float(atoms._radii[i]))
+            for key, entry in atom_meta.items():
+                radii = atom_groups[key]
+                median_r = float(np.median(radii))
+                entries.append(
+                    LegendEntry(
+                        label=entry.label,
+                        kind="sphere",
+                        color=entry.color,
+                        opacity=entry.opacity,
+                        material=entry.material,
+                        shading=entry.shading,
+                        radius=median_r,
+                    )
+                )
+
+        seen_extra: set[tuple] = set()
+        bonds = self.bonds
+        atoms = self.atoms
+        for k in np.flatnonzero(bonds._visible):
+            tag = bonds._legend[k]
+            opacity = float(bonds._opacity[k])
+            i, j = self._pairs[k]
+            if not isinstance(tag, str) or opacity <= 1e-4:
+                continue
+            if not (atoms._visible[i] and atoms._visible[j]):
+                continue
+            left = str(bonds._colors[k] or atoms._colors[i])
+            right = str(bonds._colors[k] or atoms._colors[j])
+            mat = str(bonds._material[k]) or self.material
+            shading = str(bonds._shading[k])
+            secondary = right if right != left else None
+            sig = (tag, "line", left, secondary, round(opacity, 4), mat, shading, None, None)
+            if sig not in seen_extra:
+                seen_extra.add(sig)
+                entries.append(
+                    LegendEntry(
+                        label=tag,
+                        kind="line",
+                        color=left,
+                        secondary_color=secondary,
+                        opacity=opacity,
+                        material=mat,  # type: ignore[arg-type]
+                        shading=shading,  # type: ignore[arg-type]
+                    )
+                )
+
+        for record in self._legend_items:
+            resolved = record.resolve(self.material)
+            sig = (
+                resolved.label,
+                resolved.kind,
+                resolved.color,
+                resolved.secondary_color,
+                round(resolved.opacity, 4),
+                resolved.material,
+                resolved.shading,
+                resolved.edge_color,
+                resolved.dash,
+            )
+            if sig not in seen_extra:
+                seen_extra.add(sig)
+                entries.append(resolved)
+
+        return Legend(
+            entries,
+            layout=layout,
+            position=position,
+            swatch_sizing=swatch_sizing,
+            font_size_px=font_size_px,
+            font=font,
+            text_color=text_color,
+            background=background,
+            swatch_size_px=swatch_size_px,
+            padding_px=padding_px,
+            gap_px=gap_px,
+            item_gap_px=item_gap_px,
+            text_gap_px=text_gap_px,
+        )
+
     def compile(
-        self, *, format="png", supersampling=2, mesh_quality="high", frame=None, background=None
+        self,
+        *,
+        format="png",
+        supersampling=2,
+        mesh_quality="high",
+        frame=None,
+        background=None,
+        legend: bool | Legend | Mapping[str, Any] | None = None,
     ) -> RenderDocument:
         camera = self.camera
         if isinstance(camera, _CrystalCamera):
@@ -225,6 +368,22 @@ class Scene(Primitives):
         if isinstance(fog, (tuple, list)):
             start, amount = fog
             fog = dict(start=start, amount=amount)
+        font_assets = dict(self._font_assets)
+        extra: dict[str, Any] = {}
+        if legend is not None and legend is not False:
+            if legend is True:
+                legend_obj = self.legend()
+            elif isinstance(legend, Legend):
+                legend_obj = legend
+            elif isinstance(legend, Mapping):
+                legend_obj = self.legend(**legend)
+            else:
+                raise TypeError("Expected legend to be bool, Legend, mapping of options, or None.")
+            doc_legend, legend_fonts = legend_obj.to_document_legend()
+            if legend_fonts:
+                font_assets.update(legend_fonts)
+                check_font_budget(font_assets)
+            extra["legend"] = doc_legend
         return (
             RenderDocument(
                 version=1,
@@ -243,8 +402,9 @@ class Scene(Primitives):
                 lines=deepcopy(self._lines),
                 labels=deepcopy(self._labels),
                 export=dict(format=format, supersampling=supersampling, meshQuality=mesh_quality),
+                **extra,
             )
-            .with_font_assets(self._font_assets)
+            .with_font_assets(font_assets)
             .with_buffer_assets(self._buffer_assets)
         )
 
@@ -258,6 +418,7 @@ class Scene(Primitives):
         pixels_per_angstrom=None,
         padding_px=48,
         background=None,
+        legend: bool | Legend | Mapping[str, Any] | None = None,
         supersampling=2,
         mesh_quality="high",
         backend="auto",
@@ -281,6 +442,7 @@ class Scene(Primitives):
             pixels_per_angstrom=pixels_per_angstrom,
             padding_px=padding_px,
             background=background,
+            legend=legend,
             supersampling=supersampling,
             mesh_quality=mesh_quality,
         )

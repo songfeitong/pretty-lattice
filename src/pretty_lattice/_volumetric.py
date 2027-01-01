@@ -17,6 +17,7 @@ from ._marching_cubes import extract
 from ._slices import SliceSummary, rasterize
 from ._styles import Color, colors, materials, values
 from .geometry import _array
+from .legend import LegendEntry, _SceneLegendRecord
 from .render_document import MaterialPreset, MeshBuffer, Shading, SlicePlane
 from .volume import Volume
 
@@ -71,6 +72,7 @@ class VolumePrimitives:
         shading: Shading = "lit",
         material: MaterialPreset | None = None,
         flat_shading: bool = False,
+        legend: str | tuple[str, str] | None = None,
     ) -> IsosurfaceSummary:
         """Extract a level in volume.unit. Bounds are fractional and may span many cells.
 
@@ -82,6 +84,22 @@ class VolumePrimitives:
             raise ValueError("Expected a finite level, positive for bipolar surfaces.")
         if inside not in ("above", "below") or side not in ("auto", "front", "double"):
             raise ValueError("Invalid inside or side.")
+        if legend is not None:
+            if isinstance(legend, str):
+                if not legend.strip():
+                    raise ValueError("legend must be a non-empty string.")
+            elif (
+                isinstance(legend, tuple)
+                and len(legend) == 2
+                and all(isinstance(item, str) and item.strip() for item in legend)
+            ):
+                if not bipolar:
+                    raise ValueError("A two-label legend tuple requires bipolar=True.")
+            else:
+                raise ValueError(
+                    "Expected legend to be a non-empty string or "
+                    "a (positive, negative) string pair."
+                )
         mat = materials(material, 1)[0]
         if cap is None:
             cap = all(volume.pbc)
@@ -131,6 +149,46 @@ class VolumePrimitives:
         self._mesh_buffers.extend(meshes)
         self._isosurface_auto_material.extend([not mat] * len(meshes))
         self._buffer_assets = assets
+        if legend is not None:
+            pos_rgb, pos_alpha = colors(levels[0][2], 1)
+            op_val = float(values(opacity, 1, "opacity")[0])
+            pos_op = op_val * (1.0 if pos_alpha is None else float(pos_alpha[0]))
+            if isinstance(legend, tuple):
+                neg_rgb, neg_alpha = colors(levels[1][2], 1)
+                neg_op = op_val * (1.0 if neg_alpha is None else float(neg_alpha[0]))
+                for label_text, rgb_val, op_item in (
+                    (legend[0], str(pos_rgb[0]), pos_op),
+                    (legend[1], str(neg_rgb[0]), neg_op),
+                ):
+                    self._legend_items.append(
+                        _SceneLegendRecord(
+                            LegendEntry(
+                                label=label_text,
+                                kind="isosurface",
+                                color=rgb_val,
+                                opacity=op_item,
+                                material=str(mat) or "glossy",  # type: ignore[arg-type]
+                                shading=shading,
+                            ),
+                            auto_isosurface_material=not mat,
+                        )
+                    )
+            else:
+                neg_hex = str(colors(levels[1][2], 1)[0][0]) if bipolar else None
+                self._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=legend,
+                            kind="isosurface",
+                            color=str(pos_rgb[0]),
+                            secondary_color=neg_hex,
+                            opacity=pos_op,
+                            material=str(mat) or "glossy",  # type: ignore[arg-type]
+                            shading=shading,
+                        ),
+                        auto_isosurface_material=not mat,
+                    )
+                )
         return IsosurfaceSummary(
             tuple(item[0] for item in levels),
             sum(m.vertexCount for m in meshes),

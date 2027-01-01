@@ -24,7 +24,8 @@ if TYPE_CHECKING:
     from . import geometry, palettes
     from .animation import AnimationResult, animate
     from .camera import Camera, Frame
-    from .render_document import RenderDocument
+    from .legend import Legend, LegendEntry, LegendResult
+    from .render_document import LegendDocument, RenderDocument
     from .rendering import RenderProjection, RenderResult, Session
     from .scene import Scene
     from .volume import Volume
@@ -35,6 +36,10 @@ __all__ = [
     "AnimationResult",
     "Camera",
     "Frame",
+    "Legend",
+    "LegendDocument",
+    "LegendEntry",
+    "LegendResult",
     "RenderDocument",
     "RenderProjection",
     "RenderResult",
@@ -51,6 +56,10 @@ _MODULES = {
     "animate": "animation",
     "Camera": "camera",
     "Frame": "camera",
+    "Legend": "legend",
+    "LegendDocument": "render_document",
+    "LegendEntry": "legend",
+    "LegendResult": "legend",
     "RenderDocument": "render_document",
     "RenderProjection": "rendering",
     "RenderResult": "rendering",

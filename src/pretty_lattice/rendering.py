@@ -17,6 +17,8 @@ from .camera import Frame
 from .render_document import ProjectionMetadata
 
 if TYPE_CHECKING:
+    from .legend import Legend, LegendEntry, LegendResult
+    from .render_document import LegendDocument
     from .render_protocol import Backend, RenderWarning
     from .scene import Scene
 
@@ -108,6 +110,7 @@ def _render(
     pixels_per_angstrom=None,
     padding_px=48,
     background=None,
+    legend=None,
     supersampling=2,
     mesh_quality="high",
 ) -> RenderResult:
@@ -127,6 +130,7 @@ def _render(
         format=format or suffix or "png",
         frame=frame,
         background=background,
+        legend=legend,
         supersampling=supersampling,
         mesh_quality=mesh_quality,
     )
@@ -178,6 +182,26 @@ class Session:
 
     def render(self, scene: Scene, output=None, **options) -> RenderResult:
         return _render(scene, output, self._session.render_document, **options)
+
+    def render_legend(
+        self, legend: Legend | LegendDocument, output=None, **options
+    ) -> LegendResult:
+        """Render a standalone Legend or LegendDocument inside this warm browser session."""
+        from .legend import _render_legend
+
+        return _render_legend(legend, output, self._session.render_legend, **options)
+
+    def render_swatch(
+        self,
+        legend: Legend,
+        target: int | str | LegendEntry,
+        output=None,
+        **options,
+    ) -> LegendResult:
+        """Render one transparent swatch icon inside this warm browser session."""
+        from .legend import _render_swatch
+
+        return _render_swatch(legend, target, output, self._session.render_legend, **options)
 
     def render_frames(
         self,

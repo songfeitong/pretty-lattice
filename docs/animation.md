@@ -189,6 +189,12 @@ pl.animate(stretch(), "numbered.mp4", compose=stamp)
 
 Use `result.project(xyz, convention="canvas")` for Pillow and
 `result.project(xyz)` for Matplotlib with `imshow(origin="upper")`.
+For publication legends in multi-panel layouts or animations, tag semantic
+subsets or primitives with `legend="Name"` and render `scene.legend()` once
+outside the frame loop (`legend_img = base.legend().render().image`, or
+`legend.render_swatch("Name")` for a single transparent icon) so layout stays
+constant across frames. For standalone stills, pass `legend=True` to
+`scene.render()`.
 See [real data examples](../examples/animation/README.md) for time labels,
 dynamic hydrogen bonds and a synchronized energy curve.
 
