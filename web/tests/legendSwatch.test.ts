@@ -173,4 +173,136 @@ describe("legendSwatch", () => {
     expect(lambertLegendSwatchBackground("#08bc85", "glossy")).toContain("0.56");
     expect(lambertLegendSwatchBackground("#08bc85", "metallic")).toContain("0.62");
   });
+
+  test("skips drawing zero-opacity swatches while preserving explicit visible face edges", () => {
+    for (const kind of ["sphere", "isosurface", "line", "arrow"] as const) {
+      const rec = makeRecordingContext();
+      drawLegendSwatch(rec.ctx, { color: "#08bc85", kind, opacity: 0 }, 0, 0, 24, 24, 24, "#ffffff");
+      expect(rec.ops).toEqual(["save", "restore"]);
+    }
+
+    const emptyFace = makeRecordingContext();
+    drawLegendSwatch(
+      emptyFace.ctx,
+      { color: "#7352cc", kind: "face", opacity: 0 },
+      0,
+      0,
+      24,
+      24,
+      24,
+      "#ffffff",
+    );
+    expect(emptyFace.ops).not.toContain("fill");
+    expect(emptyFace.ops).not.toContain("stroke");
+
+    const edgedFace = makeRecordingContext();
+    drawLegendSwatch(
+      edgedFace.ctx,
+      { color: "#7352cc", edgeColor: "#7352cc", edgeOpacity: 1, kind: "face", opacity: 0 },
+      0,
+      0,
+      24,
+      24,
+      24,
+      "#ffffff",
+    );
+    expect(edgedFace.ops).not.toContain("fill");
+    expect(edgedFace.ops).toContain("stroke");
+  });
+
+  test("keeps dual-color gradient and open round-cap gap on dashed lines", () => {
+    const rec = makeRecordingContext();
+    drawLegendSwatch(
+      rec.ctx,
+      {
+        color: "#058079",
+        dash: { gap: 1, length: 2 },
+        kind: "line",
+        secondaryColor: "#5364bc",
+        shading: "unlit",
+      },
+      0,
+      0,
+      swatchSlotWidth({ color: "#058079", kind: "line" }, 28),
+      28,
+      28,
+      "#ffffff",
+    );
+    expect(rec.ops).toContain("linearGradient");
+    const nonEmptyDash = rec.dashes.find((d) => d.length === 2);
+    expect(nonEmptyDash).toBeDefined();
+    // Gap must exceed stroke width (~4.76 px at 28 px) so round caps leave a visible break.
+    expect(nonEmptyDash![1]!).toBeGreaterThan(28 * 0.17 * 1.4);
+  });
+
+  test("deriveExportLegendItems is order-independent across mixed site overrides and skips zero-opacity elements", async () => {
+    const { deriveExportLegendItems } = await import("../src/export/legendExport");
+    const { atomObjectStyleKey, createDefaultStyle, setAtomOverrideProperty } = await import("../src/model");
+    type AtomSpec = import("../src/api/scene").AtomSpec;
+    type SceneSpec = import("../src/api/scene").SceneSpec;
+
+    const baseAtom: Omit<AtomSpec, "id" | "siteId" | "siteIndex"> = {
+      element: "O",
+      fractionalPosition: [0, 0, 0],
+      imageOffset: [0, 0, 0],
+      imageReasons: [],
+      isPeriodicImage: false,
+      position: [0, 0, 0],
+      visibilityDependencies: [],
+      visibilityDependencyGroups: [],
+    };
+    const atomA: AtomSpec = { ...baseAtom, id: "O-0", siteId: "O-0", siteIndex: 0 };
+    const atomB: AtomSpec = { ...baseAtom, id: "O-1", siteId: "O-1", siteIndex: 1 };
+    const atomC: AtomSpec = { ...baseAtom, element: "H", id: "H-2", siteId: "H-2", siteIndex: 2 };
+    const mkScene = (atoms: AtomSpec[]): SceneSpec => ({
+      atoms,
+      bondAlgorithm: "crystal-nn",
+      bondFamilies: [],
+      bonds: [],
+      cell: { vectors: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] },
+      connectivity: "ready",
+      polyhedra: [],
+      summary: {
+        atomCount: atoms.length,
+        cell: { a: "1", alpha: "90", b: "1", beta: "90", c: "1", gamma: "90" },
+        formula: "O2H",
+        symmetry: {
+          available: false,
+          crystalSystem: null,
+          latticeSystem: null,
+          pointGroup: null,
+          pointGroupSchoenflies: null,
+          spaceGroup: null,
+          spaceGroupNumber: null,
+        },
+      },
+    });
+
+    let style = createDefaultStyle();
+    style = {
+      ...style,
+      objectStyles: setAtomOverrideProperty(
+        style.objectStyles,
+        atomObjectStyleKey(atomA),
+        "color",
+        "#0000ff",
+      ),
+    };
+    style = {
+      ...style,
+      objectStyles: setAtomOverrideProperty(
+        style.objectStyles,
+        atomObjectStyleKey(atomC),
+        "opacity",
+        0,
+      ),
+    };
+
+    const forward = deriveExportLegendItems(mkScene([atomA, atomB, atomC]), style);
+    const reversed = deriveExportLegendItems(mkScene([atomB, atomA, atomC]), style);
+    expect(forward).toHaveLength(1);
+    expect(forward[0]!.label).toBe("O");
+    expect(forward[0]!.swatch.color).toBe(reversed[0]!.swatch.color);
+    expect(forward[0]!.swatch.color).not.toBe("#0000ff");
+  });
 });

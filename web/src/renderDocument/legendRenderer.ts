@@ -91,11 +91,14 @@ function resolveLegendStyle(
   const position = legend.position ?? (layout === "vertical" ? "right" : "bottom");
   const fontSizePx = legend.fontSizePx ?? defaultFontSizePx;
   const swatchSizePx = legend.swatchSizePx ?? Math.round(fontSizePx * 0.95);
-  const paddingPx = legend.paddingPx ?? Math.round(fontSizePx * 0.25);
-  const itemGapPx =
-    legend.itemGapPx ?? Math.round(fontSizePx * (layout === "vertical" ? 0.8 : 1.05));
-  const textGapPx = legend.textGapPx ?? Math.round(fontSizePx * 0.45);
-  const gapPx = legend.gapPx ?? Math.round(fontSizePx * 0.75);
+  // Quantize spacing to integer pixels so canvas dimensions, draw offsets and
+  // projection adjustments always agree exactly.
+  const paddingPx = Math.round(legend.paddingPx ?? fontSizePx * 0.25);
+  const itemGapPx = Math.round(
+    legend.itemGapPx ?? fontSizePx * (layout === "vertical" ? 0.8 : 1.05),
+  );
+  const textGapPx = Math.round(legend.textGapPx ?? fontSizePx * 0.45);
+  const gapPx = Math.round(legend.gapPx ?? fontSizePx * 0.75);
   const textColor = legend.textColor ?? defaultTextColorForBackground(background);
   return {
     fontSizePx,
@@ -136,17 +139,55 @@ function layoutLegendBlock(
           warnings,
         )
       : { runs: [], width: 0 };
+    // Compute actual glyph ink bounds so superscripts (e.g. Å³) and fallback
+    // fonts never clip against the canvas edge even when paddingPx === 0.
+    let inkAbove = halfCapPx;
+    let inkBelow = halfCapPx;
+    let inkLeftOverhang = 0;
+    let inkRightWidth = text.width;
+    if (hasText && text.runs.length) {
+      let cursor = 0;
+      for (const run of text.runs) {
+        inkAbove = Math.max(inkAbove, run.bbox.maxY);
+        inkBelow = Math.max(inkBelow, -run.bbox.minY);
+        inkLeftOverhang = Math.max(inkLeftOverhang, -(cursor + run.bbox.minX));
+        inkRightWidth = Math.max(inkRightWidth, cursor + run.bbox.maxX);
+        cursor += run.width;
+      }
+    }
     const slotWidth = Math.max(
       Math.ceil(style.swatchSizePx * (swatch.scale ?? 1)),
       swatchSlotWidth(swatch, style.swatchSizePx),
     );
-    return { entry, hasText, slotWidth, swatch, text };
+    return {
+      entry,
+      hasText,
+      inkAbove,
+      inkBelow,
+      inkLeftOverhang,
+      inkRightWidth,
+      slotWidth,
+      swatch,
+      text,
+    };
   });
 
   const anyText = measured.some((m) => m.hasText);
   const swatchHeight = Math.ceil(style.swatchSizePx * maxScale);
-  const textLineHeight = anyText ? Math.ceil(style.fontSizePx * 1.15) : 0;
-  const itemHeight = Math.max(swatchHeight, textLineHeight);
+  const maxInkAbove = anyText ? Math.max(...measured.filter((m) => m.hasText).map((m) => m.inkAbove)) : 0;
+  const maxInkBelow = anyText ? Math.max(...measured.filter((m) => m.hasText).map((m) => m.inkBelow)) : 0;
+  const maxHalfExtent = Math.max(
+    swatchHeight / 2,
+    anyText ? Math.max(maxInkAbove - halfCapPx, maxInkBelow + halfCapPx, style.fontSizePx * 0.575) : 0,
+  );
+  // Ensure centered baseline y_center + halfCapPx leaves room for both maxInkAbove and maxInkBelow.
+  const requiredAboveCenter = Math.max(swatchHeight / 2, anyText ? maxInkAbove - halfCapPx : 0);
+  const requiredBelowCenter = Math.max(swatchHeight / 2, anyText ? maxInkBelow + halfCapPx : 0);
+  const centerYOffset = Math.ceil(Math.max(requiredAboveCenter, maxHalfExtent));
+  const itemHeight = Math.max(
+    swatchHeight,
+    Math.ceil(centerYOffset + Math.max(requiredBelowCenter, swatchHeight / 2)),
+  );
   const maxSlotWidth = Math.max(1, ...measured.map((m) => m.slotWidth));
 
   const items: {
@@ -167,8 +208,8 @@ function layoutLegendBlock(
       const y = style.paddingPx + index * (itemHeight + style.itemGapPx);
       items.push({ slotWidth: maxSlotWidth, swatch: m.swatch, x, y });
       if (m.hasText) {
-        let cursor = x + maxSlotWidth + style.textGapPx;
-        const baselineY = y + itemHeight / 2 + halfCapPx;
+        let cursor = x + maxSlotWidth + style.textGapPx + Math.ceil(m.inkLeftOverhang);
+        const baselineY = y + centerYOffset + halfCapPx;
         const runs = m.text.runs.map((run) => {
           const positioned = { ...run, x: cursor };
           cursor += run.width;
@@ -187,7 +228,10 @@ function layoutLegendBlock(
           text: m.entry.label,
           valign: "middle",
         });
-        maxRowWidth = Math.max(maxRowWidth, maxSlotWidth + style.textGapPx + Math.ceil(m.text.width));
+        maxRowWidth = Math.max(
+          maxRowWidth,
+          maxSlotWidth + style.textGapPx + Math.ceil(m.inkLeftOverhang + m.inkRightWidth),
+        );
       } else {
         maxRowWidth = Math.max(maxRowWidth, maxSlotWidth);
       }
@@ -209,8 +253,8 @@ function layoutLegendBlock(
       items.push({ slotWidth: m.slotWidth, swatch: m.swatch, x, y });
       let itemWidth = m.slotWidth;
       if (m.hasText) {
-        let textCursor = x + m.slotWidth + style.textGapPx;
-        const baselineY = y + itemHeight / 2 + halfCapPx;
+        let textCursor = x + m.slotWidth + style.textGapPx + Math.ceil(m.inkLeftOverhang);
+        const baselineY = y + centerYOffset + halfCapPx;
         const runs = m.text.runs.map((run) => {
           const positioned = { ...run, x: textCursor };
           textCursor += run.width;
@@ -229,7 +273,7 @@ function layoutLegendBlock(
           text: m.entry.label,
           valign: "middle",
         });
-        itemWidth = m.slotWidth + style.textGapPx + Math.ceil(m.text.width);
+        itemWidth = m.slotWidth + style.textGapPx + Math.ceil(m.inkLeftOverhang + m.inkRightWidth);
       }
       cursorX += itemWidth + (index < measured.length - 1 ? style.itemGapPx : 0);
     });
@@ -237,7 +281,7 @@ function layoutLegendBlock(
     height = Math.max(1, Math.ceil(style.paddingPx * 2 + itemHeight));
   }
 
-  return { height, itemHeight, items, labels, width };
+  return { centerYOffset, height, itemHeight, items, labels, width };
 }
 
 function renderSwatchesCanvas(
@@ -268,13 +312,14 @@ function renderSwatchesCanvas(
 
   const swatchBg = contrastBackground === "transparent" ? null : contrastBackground;
   for (const item of layout.items) {
+    // Center swatches on the same optical centerYOffset as the text cap-height.
     drawLegendSwatch(
       context,
       item.swatch,
       item.x,
       item.y,
       item.slotWidth,
-      layout.itemHeight,
+      layout.centerYOffset * 2,
       style.swatchSizePx,
       swatchBg,
     );
@@ -439,7 +484,6 @@ export async function encodeDocumentWithLegend(
       ? shiftLabels(layoutLabels(prepared, fonts, warnings), sceneX, sceneY)
       : [];
     const legendLabels = shiftLabels(block.labels, legX, legY);
-    const allLabels = [...sceneLabels, ...legendLabels];
 
     const ppa = projection.pixelsPerAngstrom;
     const adjustedProjection: ProjectionMetadata = {
@@ -453,8 +497,18 @@ export async function encodeDocumentWithLegend(
     };
 
     if (doc.export.format === "png") {
-      if (allLabels.length) {
-        drawLaidOutLabelsOnCanvas(ctx, allLabels, fonts);
+      if (sceneLabels.length) {
+        // Clip scene labels to the original scene viewport so overflow labels
+        // never bleed into the legend strip.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sceneX, sceneY, sceneW, sceneH);
+        ctx.clip();
+        drawLaidOutLabelsOnCanvas(ctx, sceneLabels, fonts);
+        ctx.restore();
+      }
+      if (legendLabels.length) {
+        drawLaidOutLabelsOnCanvas(ctx, legendLabels, fonts);
       }
       return {
         blob: await canvasToPngBlob(composite),
@@ -469,8 +523,19 @@ export async function encodeDocumentWithLegend(
       height: totalH,
       width: totalW,
     });
-    if (allLabels.length) {
-      await drawDocumentLabels(page, allLabels, fonts, FONT_FEATURES);
+    if (sceneLabels.length) {
+      const { clip, endPath, popGraphicsState, pushGraphicsState, rectangle } = await import("pdf-lib");
+      page.pushOperators(
+        pushGraphicsState(),
+        rectangle(sceneX, totalH - sceneY - sceneH, sceneW, sceneH),
+        clip(),
+        endPath(),
+      );
+      await drawDocumentLabels(page, sceneLabels, fonts, FONT_FEATURES);
+      page.pushOperators(popGraphicsState());
+    }
+    if (legendLabels.length) {
+      await drawDocumentLabels(page, legendLabels, fonts, FONT_FEATURES);
     }
     return {
       blob: await savePdfBlob(pdf),

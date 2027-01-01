@@ -300,10 +300,25 @@ class Scene(Primitives):
                 continue
             left = str(bonds._colors[k] or atoms._colors[i])
             right = str(bonds._colors[k] or atoms._colors[j])
+            if right != left:
+                left, right = sorted((left, right))
             mat = str(bonds._material[k]) or self.material
             shading = str(bonds._shading[k])
             secondary = right if right != left else None
-            sig = (tag, "line", left, secondary, round(opacity, 4), mat, shading, None, None)
+            sig = (
+                tag,
+                "line",
+                left,
+                secondary,
+                round(opacity, 4),
+                mat,
+                shading,
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
             if sig not in seen_extra:
                 seen_extra.add(sig)
                 entries.append(
@@ -329,7 +344,10 @@ class Scene(Primitives):
                 resolved.material,
                 resolved.shading,
                 resolved.edge_color,
+                None if resolved.edge_opacity is None else round(resolved.edge_opacity, 4),
+                None if resolved.edge_width_px is None else round(resolved.edge_width_px, 4),
                 resolved.dash,
+                None if resolved.line_width is None else round(resolved.line_width, 4),
             )
             if sig not in seen_extra:
                 seen_extra.add(sig)

@@ -176,6 +176,9 @@ function drawSphereSwatch(
   },
 ): void {
   const { backgroundColor, baseSize, color, cx, cy, material, opacity, scale, shading } = options;
+  if (opacity <= 1e-4) {
+    return;
+  }
   const diameter = baseSize * scale;
   const radius = Math.max(1, diameter / 2);
   const rgb = hexToRgb(color);
@@ -293,8 +296,9 @@ function drawFaceSwatch(
   const rgb = hexToRgb(color);
   const isFlat = shading === "unlit" || material === "2d";
 
-  // Keep very low-opacity faces (e.g. 0.16) subtly legible inside a tiny swatch.
-  const fillAlpha = opacity > 0 ? clamp(opacity * 0.9 + 0.08, 0.16, 0.92) : 0;
+  // Keep very low-opacity faces (e.g. 0.16) subtly legible inside a tiny swatch,
+  // while leaving opacity === 0 genuinely unfilled (preserving explicit edges if visible).
+  const fillAlpha = opacity > 1e-4 ? clamp(opacity * 0.9 + 0.08, 0.16, 0.92) : 0;
 
   traceRoundedDiamond(context, cx, cy, halfW, halfH, size * 0.08);
 
@@ -316,8 +320,16 @@ function drawFaceSwatch(
     context.fill();
   }
 
+  const hasExplicitEdge = edgeColor !== null && edgeOpacity > 1e-4;
+  if (fillAlpha <= 0 && !hasExplicitEdge) {
+    return;
+  }
+
   const borderRgb = hexToRgb(edgeColor ?? color);
   const borderAlpha = edgeColor ? edgeOpacity : clamp(Math.max(opacity + 0.32, 0.58), 0, 0.92);
+  if (borderAlpha <= 1e-4) {
+    return;
+  }
   const scaledStroke = edgeWidthPx
     ? clamp(size * 0.075 * Math.sqrt(edgeWidthPx / 2), size * 0.075, size * 0.145)
     : size * 0.095;
@@ -409,6 +421,9 @@ function drawIsosurfaceLobe(
   shading: LegendSwatchShading,
   backgroundColor: string | null,
 ): void {
+  if (opacity <= 1e-4) {
+    return;
+  }
   const rgb = hexToRgb(color);
   const isFlat = shading === "unlit" || material === "2d";
   const bodyAlpha = clamp(opacity * 0.75 + 0.16, 0.24, 0.85);
@@ -493,6 +508,9 @@ function drawLineSwatch(
     shading,
     slotWidth,
   } = options;
+  if (opacity <= 1e-4) {
+    return;
+  }
   const halfLen = Math.max(baseSize * 0.45, slotWidth * 0.46);
   const x0 = cx - halfLen;
   const x1 = cx + halfLen;
@@ -504,16 +522,32 @@ function drawLineSwatch(
   context.lineCap = "round";
 
   if (dash && dash.length > 0 && dash.gap > 0) {
-    const ratio = clamp(dash.length / (dash.length + dash.gap), 0.25, 0.78);
-    // Keep 3 clean dashes across the swatch slot regardless of world Angstrom units.
-    const cycle = span / (2 + ratio);
-    const dashPx = Math.max(strokeWidth * 0.9, cycle * ratio);
-    const gapPx = Math.max(strokeWidth * 0.85, cycle * (1 - ratio));
+    const ratio = clamp(dash.length / (dash.length + dash.gap), 0.25, 0.72);
+    // Round caps extend each dash by strokeWidth/2 on both ends, so gapPx must
+    // exceed strokeWidth to guarantee an open visible gap.
+    const usableSpan = Math.max(strokeWidth * 4, span - strokeWidth);
+    const minGapPx = strokeWidth * 1.45;
+    let cycle = usableSpan / (2 + ratio);
+    let gapPx = Math.max(minGapPx, cycle * (1 - ratio));
+    let dashPx = Math.max(strokeWidth * 0.5, cycle - gapPx);
+    if (2 * cycle + dashPx > usableSpan) {
+      cycle = (usableSpan + gapPx) / 3;
+      dashPx = Math.max(strokeWidth * 0.45, cycle - gapPx);
+    }
     context.beginPath();
     context.setLineDash([dashPx, gapPx]);
     context.moveTo(x0 + strokeWidth * 0.5, cy);
     context.lineTo(x1 - strokeWidth * 0.5, cy);
-    context.strokeStyle = rgba(rgb, opacity);
+    if (secondaryColor) {
+      const grad = context.createLinearGradient(x0, cy, x1, cy);
+      grad.addColorStop(0, rgba(rgb, opacity));
+      grad.addColorStop(0.49, rgba(rgb, opacity));
+      grad.addColorStop(0.51, rgba(hexToRgb(secondaryColor), opacity));
+      grad.addColorStop(1, rgba(hexToRgb(secondaryColor), opacity));
+      context.strokeStyle = grad;
+    } else {
+      context.strokeStyle = rgba(rgb, opacity);
+    }
     context.lineWidth = strokeWidth;
     context.stroke();
     context.setLineDash([]);
@@ -579,6 +613,9 @@ function drawArrowSwatch(
   },
 ): void {
   const { baseSize, color, cx, cy, material, opacity, shading, slotWidth } = options;
+  if (opacity <= 1e-4) {
+    return;
+  }
   const halfLen = Math.max(baseSize * 0.45, slotWidth * 0.46);
   const x0 = cx - halfLen;
   const xTip = cx + halfLen;

@@ -112,9 +112,10 @@ class VolumePrimitives:
                 (-float(level), False, "#247184" if negative_color is None else negative_color)
             )
         meshes, warnings = [], []
+        extracted_sides: list[tuple[int, MeshBuffer]] = []
         assets = dict(self._buffer_assets)
         touched = False
-        for threshold, above, style in levels:
+        for side_index, (threshold, above, style) in enumerate(levels):
             rgb, alpha = colors(style, 1)
             opacity_value = values(opacity, 1, "opacity")[0]
             surface = extract(volume, threshold, above, cap, bounds)
@@ -129,44 +130,37 @@ class VolumePrimitives:
             mode = "front" if cap or not surface.touched_boundary else "double"
             data = surface.pack()
             digest = hashlib.sha256(data).hexdigest()
-            meshes.append(
-                MeshBuffer(
-                    sha256=digest,
-                    layout="p3f32-n3f32-i3u32-le",
-                    meshOrigin=surface.origin.tolist(),
-                    vertexCount=len(surface.positions),
-                    triangleCount=len(surface.triangles),
-                    color=rgb[0],
-                    opacity=opacity_value * (1 if alpha is None else alpha[0]),
-                    shading=shading,
-                    side=mode if side == "auto" else side,
-                    flatShading=flat_shading,
-                    **({"material": mat} if mat else {}),
-                )
+            mesh_buffer = MeshBuffer(
+                sha256=digest,
+                layout="p3f32-n3f32-i3u32-le",
+                meshOrigin=surface.origin.tolist(),
+                vertexCount=len(surface.positions),
+                triangleCount=len(surface.triangles),
+                color=rgb[0],
+                opacity=opacity_value * (1 if alpha is None else alpha[0]),
+                shading=shading,
+                side=mode if side == "auto" else side,
+                flatShading=flat_shading,
+                **({"material": mat} if mat else {}),
             )
+            meshes.append(mesh_buffer)
+            if mesh_buffer.opacity > 1e-4:
+                extracted_sides.append((side_index, mesh_buffer))
             assets[digest] = data
         check_buffer_budget(assets)
         self._mesh_buffers.extend(meshes)
         self._isosurface_auto_material.extend([not mat] * len(meshes))
         self._buffer_assets = assets
-        if legend is not None:
-            pos_rgb, pos_alpha = colors(levels[0][2], 1)
-            op_val = float(values(opacity, 1, "opacity")[0])
-            pos_op = op_val * (1.0 if pos_alpha is None else float(pos_alpha[0]))
+        if legend is not None and extracted_sides:
             if isinstance(legend, tuple):
-                neg_rgb, neg_alpha = colors(levels[1][2], 1)
-                neg_op = op_val * (1.0 if neg_alpha is None else float(neg_alpha[0]))
-                for label_text, rgb_val, op_item in (
-                    (legend[0], str(pos_rgb[0]), pos_op),
-                    (legend[1], str(neg_rgb[0]), neg_op),
-                ):
+                for side_index, mesh_buffer in extracted_sides:
                     self._legend_items.append(
                         _SceneLegendRecord(
                             LegendEntry(
-                                label=label_text,
+                                label=legend[side_index],
                                 kind="isosurface",
-                                color=rgb_val,
-                                opacity=op_item,
+                                color=mesh_buffer.color,
+                                opacity=mesh_buffer.opacity,
                                 material=str(mat) or "glossy",  # type: ignore[arg-type]
                                 shading=shading,
                             ),
@@ -174,15 +168,16 @@ class VolumePrimitives:
                         )
                     )
             else:
-                neg_hex = str(colors(levels[1][2], 1)[0][0]) if bipolar else None
+                primary = extracted_sides[0][1]
+                secondary_color = extracted_sides[1][1].color if len(extracted_sides) > 1 else None
                 self._legend_items.append(
                     _SceneLegendRecord(
                         LegendEntry(
                             label=legend,
                             kind="isosurface",
-                            color=str(pos_rgb[0]),
-                            secondary_color=neg_hex,
-                            opacity=pos_op,
+                            color=primary.color,
+                            secondary_color=secondary_color,
+                            opacity=primary.opacity,
                             material=str(mat) or "glossy",  # type: ignore[arg-type]
                             shading=shading,
                         ),

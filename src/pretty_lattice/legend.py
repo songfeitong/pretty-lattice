@@ -550,7 +550,7 @@ class Legend:
             entries=[entry.to_spec(resolved_scale=1.0, label="")],
             layout="horizontal",
             background=_background(background),
-            fontSizePx=max(12.0, float(size_px)),
+            fontSizePx=24.0,
             swatchSizePx=float(size_px),
             paddingPx=float(pad),
             export=LegendExport(format=format, supersampling=supersampling),
@@ -682,15 +682,40 @@ def _render_legend(
     padding_px=None,
     item_gap_px=None,
     text_gap_px=None,
-    supersampling=2,
+    supersampling=None,
 ) -> LegendResult:
     start = time.monotonic()
     if isinstance(legend, LegendDocument):
+        overrides = {
+            "layout": layout,
+            "swatch_sizing": swatch_sizing,
+            "font_size_px": font_size_px,
+            "font": font,
+            "text_color": text_color,
+            "background": background,
+            "swatch_size_px": swatch_size_px,
+            "padding_px": padding_px,
+            "item_gap_px": item_gap_px,
+            "text_gap_px": text_gap_px,
+            "supersampling": supersampling,
+        }
+        provided = [name for name, val in overrides.items() if val is not None]
+        if provided:
+            raise ValueError(
+                f"Cannot override {', '.join(provided)} when rendering a compiled LegendDocument."
+            )
+        suffix = Path(output).suffix.lower().lstrip(".") if output is not None else ""
+        if format is not None and format != legend.export.format:
+            raise ValueError("format conflicts with the compiled LegendDocument export format.")
+        if suffix and suffix != legend.export.format:
+            raise ValueError(
+                "Output extension conflicts with the compiled LegendDocument export format."
+            )
         doc = legend
     else:
         doc = legend.compile(
             format=_resolve_output_format(output, format),
-            supersampling=supersampling,
+            supersampling=2 if supersampling is None else supersampling,
             layout=layout,
             swatch_sizing=swatch_sizing,
             font_size_px=font_size_px,

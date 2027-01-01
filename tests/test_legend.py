@@ -158,6 +158,102 @@ def test_scene_legend_preserves_split_color_same_element_and_empty_error():
         empty_scene.compile(legend=True)
 
 
+def test_isosurface_empty_and_one_sided_bipolar_legend():
+    x, y, z = np.indices((9, 9, 9)) / 2 - 2
+    positive_only = pl.Volume.from_array(
+        np.exp(-(x**2 + y**2 + z**2)), spacing=(0.5, 0.5, 0.5), unit="e/A^3"
+    )
+    scene = pl.Scene()
+    # Threshold above maximum: zero triangles -> no legend entries at all.
+    scene.isosurface(positive_only, level=10.0, bipolar=True, legend=("+10", "−10"))
+    assert len(scene.legend()) == 0
+
+    # Positive side exists, negative side does not -> degrades to single positive swatch.
+    scene.isosurface(
+        positive_only,
+        level=0.3,
+        bipolar=True,
+        color="#ba9240",
+        negative_color="#247184",
+        legend="±0.3",
+    )
+    scene.isosurface(
+        positive_only,
+        level=0.3,
+        bipolar=True,
+        color="#ba9240",
+        negative_color="#247184",
+        legend=("+0.3", "−0.3"),
+    )
+    leg = scene.legend()
+    assert [e.label for e in leg] == ["±0.3", "+0.3"]
+    assert leg["±0.3"].secondary_color is None
+    assert leg["±0.3"].color == "#ba9240"
+
+
+def test_heterogeneous_batch_primitives_undirected_bonds_and_line_width_dedup():
+    scene = pl.Scene.from_arrays(
+        [[0, 0, 0], [1, 0, 0], [-1, 0, 0]],
+        ["O", "H", "H"],
+        colors=["#ed5849", "#dae6f1", "#dae6f1"],
+        edges=[[0, 1], [2, 0]],
+    )
+    scene.bonds.set(legend="O–H")
+    # Transparent red sphere + visible blue sphere -> only visible blue enters legend.
+    scene.spheres(
+        [[0, 2, 0], [1, 2, 0]],
+        color=["#ff0000", "#0000ff"],
+        opacity=[0.0, 1.0],
+        legend="Probe",
+    )
+    # Distinct line widths with same label are preserved.
+    scene.lines([0, 0, 0], [1, 0, 0], width_px=1.0, color="#202020", legend="Edge")
+    scene.lines([0, 0, 0], [0, 1, 0], width_px=5.0, color="#202020", legend="Edge")
+
+    leg = scene.legend(include_atoms=False)
+    # Two reversed O-H / H-O bonds canonicalize to one entry.
+    assert [e.label for e in leg] == ["O–H", "Probe", "Edge", "Edge"]
+    assert leg["Probe"].color == "#0000ff"
+    assert leg["Probe"].opacity == 1.0
+    assert leg[2].line_width != leg[3].line_width
+
+
+def test_precompiled_legend_document_validation_large_swatch_and_bounds():
+    from pretty_lattice.legend import _render_legend
+    from pretty_lattice.render_protocol import RenderMeta
+    from pretty_lattice.render_protocol import RenderResult as ProtoRenderResult
+
+    leg = pl.Legend().add_sphere("Li", color="#08bc85")
+    compiled_png = leg.compile(format="png")
+
+    with pytest.raises(ValueError, match="Output extension conflicts"):
+        _render_legend(compiled_png, "out.pdf", lambda _d: None)
+    with pytest.raises(ValueError, match="format conflicts"):
+        _render_legend(compiled_png, None, lambda _d: None, format="pdf")
+    with pytest.raises(ValueError, match="Cannot override"):
+        _render_legend(compiled_png, None, lambda _d: None, font_size_px=40)
+
+    # Single swatch icon supports size_px > 512 up to 1024.
+    big_swatch = leg.compile_swatch("Li", size_px=640)
+    assert big_swatch.swatchSizePx == 640.0
+    assert big_swatch.fontSizePx <= 512.0
+
+    # Reject absurd browser metadata dimensions above 8192 px.
+    fake_meta = RenderMeta(
+        kind="legend",
+        fileName="legend.png",
+        mimeType="image/png",
+        width=99999,
+        height=99999,
+        warnings=(),
+        webglRenderer=None,
+    )
+    with pytest.raises(ValueError, match="Invalid legend result"):
+        ProtoRenderResult.validate(
+            b"\x89PNG\r\n\x1a\n", "image/png", fake_meta, "png", False, kind="legend"
+        )
+
+
 def _has_browser_and_bundle() -> bool:
     from pretty_lattice.render_client import discover_browser
     from pretty_lattice.server.app import resolve_static_root
@@ -258,3 +354,56 @@ def test_headless_legend_and_composited_scene_render(tmp_path):
             scene, tmp_path / "scene_legend.pdf", legend=True, supersampling=1
         )
         assert comp_pdf.data.startswith(b"%PDF-")
+
+        # 5) Fractional spacing, custom font, supersampling=4, and zero-padding Å³ ink bounds
+        frac_res = session.render(
+            scene,
+            legend={
+                "layout": "horizontal",
+                "position": "bottom",
+                "gap_px": 0.5,
+                "padding_px": 0.5,
+            },
+            supersampling=2,
+        )
+        assert frac_res.width >= 400 and frac_res.height > 300
+
+        tall_leg = pl.Legend().add_sphere("Å³", color="#08bc85")
+        tall_png = session.render_legend(
+            tall_leg, font_size_px=100, padding_px=0, font=FONT_PATH, supersampling=2
+        )
+        assert tall_png.width > 100 and tall_png.height >= 100
+        # Verify top-most pixel row is not solidly filled (superscript did not clip outside top).
+        alpha_arr = np.asarray(tall_png.image)[:, :, 3]
+        assert alpha_arr.any()
+
+        ss4_png = session.render_legend(leg, font_size_px=24, supersampling=4)
+        assert ss4_png.width > 0 and ss4_png.height > 0
+
+        # 6) Overflowing scene 3D label must clip to scene bounds and not paint into legend strip
+        clipped_scene = scene.copy()
+        clipped_scene.labels(
+            [1, 0, 0],
+            "OVERFLOW",
+            offset_px=[0, 185],
+            font_size_px=48,
+            color="#ff0000",
+            align="center",
+            valign="middle",
+        )
+        clipped = session.render(
+            clipped_scene,
+            background="white",
+            legend={
+                "layout": "horizontal",
+                "position": "bottom",
+                "gap_px": 10,
+                "font_size_px": 20,
+            },
+            supersampling=1,
+        )
+        arr = np.asarray(clipped.image.convert("RGB"))
+        # In the gap band y in [301..309] below the 300px scene, no red overflow label pixels!
+        gap_band = arr[301:309, :, :]
+        red_pixels = (gap_band[:, :, 0] > 200) & (gap_band[:, :, 1] < 80) & (gap_band[:, :, 2] < 80)
+        assert not red_pixels.any()

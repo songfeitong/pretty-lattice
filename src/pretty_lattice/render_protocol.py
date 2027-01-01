@@ -27,6 +27,7 @@ MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_QUEUED_DOCUMENT_BYTES = 64 * 1024 * 1024
 MAX_RENDER_BYTES = 64 * 1024 * 1024
 MAX_RENDER_META_BYTES = 4 * 1024 * 1024
+MAX_RENDER_DIMENSION = 8192
 
 OUTPUT_TYPES = {
     "png": ("image/png", b"\x89PNG\r\n\x1a\n"),
@@ -59,13 +60,14 @@ def _encode_legend(
     document: LegendDocument | bytes, *, raw: bytes | None = None
 ) -> tuple[bytes, LegendDocument]:
     if isinstance(document, bytes):
-        raw = document
+        if len(document) > MAX_DOCUMENT_BYTES:
+            raise ValueError("Legend document exceeds 16 MiB.")
+        document = LegendDocument.model_validate_json(document)
+        raw = document.model_dump_json().encode()
     elif raw is None:
         raw = document.model_dump_json().encode()
     if len(raw) > MAX_DOCUMENT_BYTES:
         raise ValueError("Legend document exceeds 16 MiB.")
-    if isinstance(document, bytes):
-        document = LegendDocument.model_validate_json(raw)
     document.validate_font_assets()
     total = len(raw) + sum(map(len, document.font_assets.values()))
     if total > MAX_DOCUMENT_PAYLOAD_BYTES:
@@ -142,6 +144,8 @@ class RenderResult:
                     or expected_height is None
                     or meta.width < expected_width
                     or meta.height < expected_height
+                    or meta.width > MAX_RENDER_DIMENSION
+                    or meta.height > MAX_RENDER_DIMENSION
                     or (meta.width, meta.height) != (projection.widthPx, projection.heightPx)
                 ):
                     raise ValueError("Expanded document dimensions do not match frame.")
@@ -155,6 +159,10 @@ class RenderResult:
                 output_format not in ("png", "pdf")
                 or meta.resolvedSpec is not None
                 or meta.projection is not None
+                or meta.width is None
+                or meta.height is None
+                or meta.width > MAX_RENDER_DIMENSION
+                or meta.height > MAX_RENDER_DIMENSION
             ):
                 raise ValueError("Invalid legend result.")
         expected, magic = OUTPUT_TYPES[output_format]

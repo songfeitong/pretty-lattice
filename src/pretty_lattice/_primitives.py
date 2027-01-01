@@ -282,20 +282,31 @@ class Cylinders(_Between):
             ]
         )
         if label is not None and n:
-            self.scene._legend_items.append(
-                _SceneLegendRecord(
-                    LegendEntry(
-                        label=label,
-                        kind="line",
-                        color=str(left[0]),
-                        secondary_color=str(right[0]) if right[0] != left[0] else None,
-                        opacity=float(alphas[0]),
-                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
-                        shading=str(modes[0]),  # type: ignore[arg-type]
-                    ),
-                    inherit_material=not mats[0],
+            seen_batch: set[tuple] = set()
+            for i in range(n):
+                if float(alphas[i]) <= 1e-4:
+                    continue
+                c0, c1 = str(left[i]), str(right[i])
+                secondary = c1 if c1 != c0 else None
+                mat_i, mode_i = str(mats[i]), str(modes[i])
+                key = (c0, secondary, round(float(alphas[i]), 4), mat_i, mode_i)
+                if key in seen_batch:
+                    continue
+                seen_batch.add(key)
+                self.scene._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=label,
+                            kind="line",
+                            color=c0,
+                            secondary_color=secondary,
+                            opacity=float(alphas[i]),
+                            material=mat_i or "modern-matte",  # type: ignore[arg-type]
+                            shading=mode_i,  # type: ignore[arg-type]
+                        ),
+                        inherit_material=not mat_i,
+                    )
                 )
-            )
 
 
 class Arrows(_Between):
@@ -409,19 +420,28 @@ class Arrows(_Between):
             ]
         )
         if label is not None and n:
-            self.scene._legend_items.append(
-                _SceneLegendRecord(
-                    LegendEntry(
-                        label=label,
-                        kind="arrow",
-                        color=str(rgb[0]),
-                        opacity=float(alphas[0]),
-                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
-                        shading=str(modes[0]),  # type: ignore[arg-type]
-                    ),
-                    inherit_material=not mats[0],
+            seen_batch: set[tuple] = set()
+            for i in range(n):
+                if float(alphas[i]) <= 1e-4:
+                    continue
+                c0, mat_i, mode_i = str(rgb[i]), str(mats[i]), str(modes[i])
+                key = (c0, round(float(alphas[i]), 4), mat_i, mode_i)
+                if key in seen_batch:
+                    continue
+                seen_batch.add(key)
+                self.scene._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=label,
+                            kind="arrow",
+                            color=c0,
+                            opacity=float(alphas[i]),
+                            material=mat_i or "modern-matte",  # type: ignore[arg-type]
+                            shading=mode_i,  # type: ignore[arg-type]
+                        ),
+                        inherit_material=not mat_i,
+                    )
                 )
-            )
 
 
 class Primitives(VolumePrimitives):
@@ -471,20 +491,32 @@ class Primitives(VolumePrimitives):
             ]
         )
         if label is not None and n:
-            self._legend_items.append(
-                _SceneLegendRecord(
-                    LegendEntry(
-                        label=label,
-                        kind="sphere",
-                        color=str(rgb[0]),
-                        opacity=float(alpha[0]),
-                        material=str(mats[0]) or "modern-matte",  # type: ignore[arg-type]
-                        shading=str(modes[0]),  # type: ignore[arg-type]
-                        radius=float(radii[0]),
-                    ),
-                    inherit_material=not mats[0],
+            groups: dict[tuple, list[float]] = {}
+            group_meta: dict[tuple, tuple[str, float, str, str]] = {}
+            for i in range(n):
+                if float(alpha[i]) <= 1e-4:
+                    continue
+                c0, mat_i, mode_i = str(rgb[i]), str(mats[i]), str(modes[i])
+                key = (c0, round(float(alpha[i]), 4), mat_i, mode_i)
+                if key not in groups:
+                    groups[key] = []
+                    group_meta[key] = (c0, float(alpha[i]), mat_i, mode_i)
+                groups[key].append(float(radii[i]))
+            for key, (c0, op_i, mat_i, mode_i) in group_meta.items():
+                self._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=label,
+                            kind="sphere",
+                            color=c0,
+                            opacity=op_i,
+                            material=mat_i or "modern-matte",  # type: ignore[arg-type]
+                            shading=mode_i,  # type: ignore[arg-type]
+                            radius=float(np.median(groups[key])),
+                        ),
+                        inherit_material=not mat_i,
+                    )
                 )
-            )
 
     def lines(
         self,
@@ -530,20 +562,30 @@ class Primitives(VolumePrimitives):
             ]
         )
         if label is not None and n:
-            self._legend_items.append(
-                _SceneLegendRecord(
-                    LegendEntry(
-                        label=label,
-                        kind="line",
-                        color=str(rgb[0]),
-                        opacity=float(alpha[0]),
-                        shading="unlit",
-                        dash=dash_tuple,
-                        line_width=float(np.clip(widths[0] / 2.5, 0.5, 2.2)),
-                    ),
-                    inherit_material=False,
+            seen_batch: set[tuple] = set()
+            for i in range(n):
+                if float(alpha[i]) <= 1e-4:
+                    continue
+                c0 = str(rgb[i])
+                lw = float(np.clip(widths[i] / 2.5, 0.5, 2.2))
+                key = (c0, round(float(alpha[i]), 4), round(lw, 4))
+                if key in seen_batch:
+                    continue
+                seen_batch.add(key)
+                self._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=label,
+                            kind="line",
+                            color=c0,
+                            opacity=float(alpha[i]),
+                            shading="unlit",
+                            dash=dash_tuple,
+                            line_width=lw,
+                        ),
+                        inherit_material=False,
+                    )
                 )
-            )
 
     def labels(
         self,
@@ -645,24 +687,26 @@ class Primitives(VolumePrimitives):
             **extra,
         )
         self._meshes.append(mesh_obj)
-        if label is not None:
+        if label is not None and len(mesh_obj.triangles):
             edge_obj = mesh_obj.edges
-            self._legend_items.append(
-                _SceneLegendRecord(
-                    LegendEntry(
-                        label=label,
-                        kind="face",
-                        color=mesh_obj.color,
-                        opacity=mesh_obj.opacity,
-                        material=str(mat) or "modern-matte",  # type: ignore[arg-type]
-                        shading=mesh_obj.shading,
-                        edge_color=edge_obj.color if edge_obj is not None else None,
-                        edge_opacity=edge_obj.opacity if edge_obj is not None else None,
-                        edge_width_px=edge_obj.widthPx if edge_obj is not None else None,
-                    ),
-                    inherit_material=not mat,
+            edge_visible = edge_obj is not None and edge_obj.opacity > 1e-4
+            if mesh_obj.opacity > 1e-4 or edge_visible:
+                self._legend_items.append(
+                    _SceneLegendRecord(
+                        LegendEntry(
+                            label=label,
+                            kind="face",
+                            color=mesh_obj.color,
+                            opacity=mesh_obj.opacity,
+                            material=str(mat) or "modern-matte",  # type: ignore[arg-type]
+                            shading=mesh_obj.shading,
+                            edge_color=edge_obj.color if edge_visible else None,
+                            edge_opacity=edge_obj.opacity if edge_visible else None,
+                            edge_width_px=edge_obj.widthPx if edge_visible else None,
+                        ),
+                        inherit_material=not mat,
+                    )
                 )
-            )
 
     def polygon(
         self,

@@ -91,27 +91,77 @@ export function deriveExportLegendItems(
     style,
   );
   const atomOpacity = options.atomOpacity ?? 100;
-  const resolved: { color: string; element: string; opacity: number; radius: number }[] = [];
-  const seenElements = new Set<string>();
+  const elementOrder: string[] = [];
+  const visibleByElement = new Map<
+    string,
+    { atom: AtomSpec; color: string; opacity: number; radius: number }[]
+  >();
 
   for (const atom of visibleScene.atoms) {
-    if (atom.isPeriodicImage || seenElements.has(atom.element)) {
+    if (atom.isPeriodicImage) {
       continue;
     }
-    seenElements.add(atom.element);
     const appearance = resolveAtomAppearance({
       atom,
       colorOverrides: elementColorOverrides,
       colorScheme,
       style: { ...style, atomOpacity },
     });
-    resolved.push({
+    if (!appearance.visible || appearance.opacity <= 0.01) {
+      continue;
+    }
+    let group = visibleByElement.get(atom.element);
+    if (!group) {
+      group = [];
+      visibleByElement.set(atom.element, group);
+      elementOrder.push(atom.element);
+    }
+    group.push({
+      atom,
       color: appearance.color,
-      element: atom.element,
       opacity: appearance.opacity / 100,
       radius: appearance.radius,
     });
   }
+
+  // Resolve each element order-independently: if all visible sites of an element
+  // share one appearance (e.g. a single overridden site), reflect it; if sites
+  // differ, use the canonical element-level appearance so atom ordering never
+  // flips the swatch color.
+  const elementOnlyStyle: StyleState = {
+    ...style,
+    objectStyles: {
+      ...style.objectStyles,
+      atomOverrides: {},
+    },
+  };
+  const resolved = elementOrder.map((element) => {
+    const group = visibleByElement.get(element)!;
+    const first = group[0]!;
+    const uniformColor = group.every((item) => item.color === first.color);
+    const uniformOpacity = group.every((item) => Math.abs(item.opacity - first.opacity) <= 1e-4);
+    const uniformRadius = group.every((item) => Math.abs(item.radius - first.radius) <= 1e-4);
+    if (uniformColor && uniformOpacity && uniformRadius) {
+      return {
+        color: first.color,
+        element,
+        opacity: first.opacity,
+        radius: first.radius,
+      };
+    }
+    const canonical = resolveAtomAppearance({
+      atom: first.atom,
+      colorOverrides: elementColorOverrides,
+      colorScheme,
+      style: { ...elementOnlyStyle, atomOpacity },
+    });
+    return {
+      color: uniformColor ? first.color : canonical.color,
+      element,
+      opacity: uniformOpacity ? first.opacity : canonical.opacity / 100,
+      radius: uniformRadius ? first.radius : canonical.radius,
+    };
+  });
 
   const scales =
     options.swatchSizing === "relative"

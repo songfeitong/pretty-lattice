@@ -157,7 +157,7 @@ function validateEntry(raw: unknown, path: string): DocumentLegendEntry {
   const obj = asObject(raw, path);
   checkAllowedKeys(obj, ENTRY_KEYS, path);
 
-  if (typeof obj.label !== "string" || obj.label.length > MAX_LABEL_LENGTH) {
+  if (typeof obj.label !== "string" || [...obj.label].length > MAX_LABEL_LENGTH) {
     invalid(`${path}/label`, `expected a string up to ${MAX_LABEL_LENGTH} characters`);
   }
   const kind = checkChoice(obj.kind, LEGEND_SWATCH_KINDS, `${path}/kind`);
@@ -294,24 +294,33 @@ const EXPORT_KEYS = new Set(["format", "supersampling"]);
 export function validateLegendDocument(raw: unknown): LegendDocument {
   const obj = asObject(raw, "");
   checkAllowedKeys(obj, STANDALONE_LEGEND_KEYS, "");
-  const version = checkChoice(obj.version, [1] as const, "/version");
+  const version =
+    obj.version === undefined ? 1 : checkChoice(obj.version, [1] as const, "/version");
   const entries = validateEntries(obj.entries, "/entries");
-  const layout = checkChoice(obj.layout, ["horizontal", "vertical"] as const, "/layout");
+  const layout =
+    obj.layout === undefined
+      ? "horizontal"
+      : checkChoice(obj.layout, ["horizontal", "vertical"] as const, "/layout");
   const background =
-    obj.background === "transparent"
+    obj.background === undefined || obj.background === "transparent"
       ? "transparent"
       : checkHex(obj.background, "/background");
-  const fontSizePx = checkPositive(obj.fontSizePx, "/fontSizePx");
+  const fontSizePx =
+    obj.fontSizePx === undefined ? 28 : checkPositive(obj.fontSizePx, "/fontSizePx");
   if (fontSizePx > 512) invalid("/fontSizePx", "must be <= 512");
 
-  const expObj = asObject(obj.export, "/export");
-  checkAllowedKeys(expObj, EXPORT_KEYS, "/export");
-  const format = checkChoice(expObj.format, ["png", "pdf"] as const, "/export/format");
-  const supersampling = checkChoice(
-    expObj.supersampling,
-    [1, 2, 4] as const,
-    "/export/supersampling",
-  );
+  let format: "png" | "pdf" = "png";
+  let supersampling: 1 | 2 | 4 = 2;
+  if (obj.export !== undefined) {
+    const expObj = asObject(obj.export, "/export");
+    checkAllowedKeys(expObj, EXPORT_KEYS, "/export");
+    format = checkChoice(expObj.format, ["png", "pdf"] as const, "/export/format");
+    supersampling = checkChoice(
+      expObj.supersampling,
+      [1, 2, 4] as const,
+      "/export/supersampling",
+    );
+  }
 
   const doc: LegendDocument = {
     background,

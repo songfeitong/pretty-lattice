@@ -110,4 +110,21 @@ describe("legendDocument schema", () => {
       }),
     ).toThrow(/maximum number of distinct custom fonts is 16/);
   });
+
+  test("applies matching defaults for omitted standalone fields and counts Unicode code points", () => {
+    const minimal = validateLegendDocument({
+      entries: [{ label: "😀".repeat(256), kind: "sphere", color: "#08bc85" }],
+    });
+    expect(minimal.version).toBe(1);
+    expect(minimal.layout).toBe("horizontal");
+    expect(minimal.background).toBe("transparent");
+    expect(minimal.fontSizePx).toBe(28);
+    expect(minimal.export).toEqual({ format: "png", supersampling: 2 });
+
+    expect(() =>
+      validateLegendDocument({
+        entries: [{ label: "😀".repeat(257), kind: "sphere", color: "#08bc85" }],
+      }),
+    ).toThrow(/256 characters/);
+  });
 });
