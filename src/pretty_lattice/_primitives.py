@@ -11,9 +11,10 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ._fonts import check_font_budget, read_font
+from ._mesh_diagnostics import warn_mesh_normals
 from ._styles import Color, Materials, Numeric, Shadings, colors, materials, shadings, values
 from ._volumetric import VolumePrimitives
-from .geometry import _array, frame_from_edges
+from .geometry import HullTopology, _array, convex_hull, frame_from_edges
 from .legend import LegendEntry, _SceneLegendRecord
 from .render_document import (
     MAX_CYLINDERS,
@@ -653,6 +654,7 @@ class Primitives(VolumePrimitives):
         color: Color = "#808080",
         opacity: float = 1.0,
         edges: EdgeStyle | None = None,
+        edge_indices: ArrayLike | None = None,
         shading: Shading = "lit",
         material: MaterialPreset | None = None,
         normals: ArrayLike | None = None,
@@ -660,7 +662,12 @@ class Primitives(VolumePrimitives):
         side: Literal["front", "double"] = "double",
         legend: str | None = None,
     ) -> None:
-        """Draw indexed triangles. Vertices use Å and edge widths use px."""
+        """Draw indexed triangles. Vertices use Å and edge widths use px.
+
+        With edges set, edge_indices selects explicit triangle edges (index pairs)
+        instead of inferring creases. For a convex shell use polyhedron() to
+        orient the faces and hide triangulation diagonals automatically.
+        """
         label = _check_legend_label(legend)
         rgb, alpha = _styles(color, opacity, 1)
         mat = materials(material, 1)[0]
@@ -670,12 +677,16 @@ class Primitives(VolumePrimitives):
             if "width_px" in edges:
                 edges["widthPx"] = edges.pop("width_px")
         extra = {}
+        if edge_indices is not None:
+            pairs = _array(edge_indices, (len(edge_indices), 2), "edge_indices", integer=True)
+            extra["edgeIndices"] = pairs.tolist()
         if normals is not None:
             extra["normals"] = _points(normals).tolist()
         if mat:
             extra["material"] = mat
+        points = _points(vertices)
         mesh_obj = Mesh(
-            vertices=_points(vertices).tolist(),
+            vertices=points.tolist(),
             triangles=indices.tolist(),
             color=rgb[0],
             opacity=alpha[0],
@@ -686,6 +697,7 @@ class Primitives(VolumePrimitives):
             side=side,
             **extra,
         )
+        warn_mesh_normals(mesh_obj, self.material, points, indices)
         self._meshes.append(mesh_obj)
         if label is not None and len(mesh_obj.triangles):
             edge_obj = mesh_obj.edges
@@ -707,6 +719,48 @@ class Primitives(VolumePrimitives):
                         inherit_material=not mat,
                     )
                 )
+
+    def polyhedron(
+        self,
+        vertices: ArrayLike,
+        *,
+        topology: HullTopology | None = None,
+        color: Color = "#808080",
+        opacity: float = 1.0,
+        edges: EdgeStyle | None = None,
+        shading: Shading = "lit",
+        material: MaterialPreset | None = None,
+        flat_shading: bool = True,
+        side: Literal["front", "double"] = "double",
+        legend: str | None = None,
+    ) -> None:
+        """Draw the outward-facing convex hull of Cartesian positions in Å.
+
+        Supply the ligand positions, including any periodic images. For a
+        vibrating cage, pass topology=pl.geometry.convex_hull(reference) with
+        vertices in that same order to preserve faces and edges across frames.
+        Omit topology to rebuild the hull when coordination changes.
+        """
+        if topology is None:
+            topology = convex_hull(vertices)
+            vertices, triangles = topology.vertices, topology.triangles
+        elif isinstance(topology, HullTopology):
+            triangles = topology.triangles_for(vertices)
+        else:
+            raise TypeError("Expected topology from pl.geometry.convex_hull().")
+        self.mesh(
+            vertices,
+            triangles,
+            color=color,
+            opacity=opacity,
+            edges=edges,
+            edge_indices=topology.edges if edges is not None else None,
+            shading=shading,
+            material=material,
+            flat_shading=flat_shading,
+            side=side,
+            legend=legend,
+        )
 
     def polygon(
         self,

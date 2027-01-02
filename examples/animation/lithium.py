@@ -8,7 +8,6 @@ from matplotlib import font_manager
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from PIL import Image
-from scipy.spatial import ConvexHull
 
 import pretty_lattice as pl
 
@@ -26,6 +25,12 @@ is_image = image_no == np.floor(image_no)
 # Pause at each computed structure. Other samples interpolate positions for display.
 samples = np.repeat(np.arange(len(path)), np.where(is_image, 14, 1))
 
+# Oxygen identities and cage connectivity stay fixed along this path.
+cages = [
+    (ids, color, pl.geometry.convex_hull(xyz[0, ids]))
+    for ids, color in [([1, 2, 3, 4, 5, 6], "#87ADCE"), ([1, 2, 3, 7], "#AB9BE8")]
+]
+
 
 def scene_at(i):
     lo, hi = int(np.floor(image_no[i])), int(np.ceil(image_no[i]))
@@ -33,16 +38,18 @@ def scene_at(i):
     scene = pl.Scene.from_arrays(
         p, ["Li"] + ["O"] * 7, colors=[LI] + [OXYGEN] * 7, radii=[0.4] + [0.235] * 7
     )
-    # The two oxygen cages share their first three vertices. Draw that face once.
-    for ids, color in [([1, 2, 3, 4, 5, 6], "#87ADCE"), ([1, 2, 3, 7], "#AB9BE8")]:
+    # Local vertices 0, 1, 2 form the shared triangle. Draw it and its edges only once.
+    for ids, color, cage in cages:
         vertices = p[ids]
-        faces = ConvexHull(vertices).simplices
+        triangles = cage.triangles_for(vertices)
         scene.mesh(
             vertices,
-            faces[faces.max(axis=1) > 2],
+            triangles[triangles.max(axis=1) > 2],
             color=color,
             opacity=0.16,
+            flat_shading=True,
             edges={"color": "#5B758B", "width_px": 3},
+            edge_indices=cage.edges[cage.edges.max(axis=1) > 2],
         )
     scene.polygon(
         p[1:4], color=FACE, opacity=0.16, edges={"color": FACE, "width_px": 5}, legend="Shared face"

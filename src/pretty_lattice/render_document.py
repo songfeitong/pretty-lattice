@@ -48,6 +48,7 @@ HexColor = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$"), AfterValidator(st
 Fraction = Annotated[float, Field(ge=0, le=1)]
 Dimension = Annotated[int, Field(ge=64, le=6000)]
 Triangle = Annotated[list[int], Field(min_length=3, max_length=3)]
+Edge = Annotated[list[int], Field(min_length=2, max_length=2)]
 
 
 def _integer(value: object) -> int:
@@ -186,16 +187,17 @@ class Mesh(_MaterialModel):
     opacity: Fraction
     depthMode: Literal["shell"]
     edges: MeshEdges | None
+    edgeIndices: list[Edge] | None = Field(default=None, min_length=1, max_length=1_500_000)
     shading: Shading = "lit"
     normals: list[Vec3] | None = None
     flatShading: bool = False
     side: Literal["front", "double"] = "double"
 
-    @field_validator("normals", mode="before")
+    @field_validator("normals", "edgeIndices", mode="before")
     @classmethod
-    def _reject_null_normals(cls, value):
+    def _reject_null_arrays(cls, value, info):
         if value is None:
-            raise ValueError("Omit normals instead of passing null.")
+            raise ValueError(f"Omit {info.field_name} instead of passing null.")
         return value
 
     @model_serializer(mode="wrap")
@@ -205,6 +207,8 @@ class Mesh(_MaterialModel):
             result.pop("material", None)
         if self.normals is None:
             result.pop("normals", None)
+        if self.edgeIndices is None:
+            result.pop("edgeIndices", None)
         if not self.flatShading:
             result.pop("flatShading", None)
         if self.side == "double":
@@ -220,6 +224,13 @@ class Mesh(_MaterialModel):
                 math.hypot(*n) <= 1e-12 for n in self.normals
             ):
                 raise ValueError("Expected one non-zero normal per vertex.")
+        pending = set()
+        if self.edgeIndices is not None:
+            if self.edges is None or len(self.edgeIndices) > 3 * len(self.triangles):
+                raise ValueError("edgeIndices requires an edge style and triangle edges.")
+            pending = {(min(i, j), max(i, j)) for i, j in self.edgeIndices}
+            if len(pending) != len(self.edgeIndices):
+                raise ValueError("Duplicate edge in edgeIndices.")
         for i, j, k in self.triangles:
             if min(i, j, k) < 0 or max(i, j, k) >= len(self.vertices):
                 raise ValueError("Triangle index out of bounds.")
@@ -228,6 +239,11 @@ class Mesh(_MaterialModel):
             ac = [c[d] - a[d] for d in range(3)]
             if not any(_cross(ab, ac)):
                 raise ValueError("Degenerate triangle.")
+            if pending:
+                for u, v in ((i, j), (j, k), (k, i)):
+                    pending.discard((min(u, v), max(u, v)))
+        if pending:
+            raise ValueError("edgeIndices must reference edges of the supplied triangles.")
         return self
 
 

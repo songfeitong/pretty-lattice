@@ -123,6 +123,9 @@ result = scene.render("SrTiO3.png", background="transparent", legend=True)
 xy = result.project(scene.atoms.positions)
 ```
 
+From a source checkout, use [`scene.polyhedron(positions)`](skills/pretty-lattice/references/python-scene.md#coordination-polyhedra)
+to draw a coordination cage or [reuse its topology across frames](docs/animation.md#animate-a-coordination-polyhedron).
+
 See the [Python quickstart](skills/pretty-lattice/references/python-scene.md)
 for runnable cluster and periodic edge examples, or point your coding agent at
 the bundled [Pretty Lattice Agent Skill](skills/pretty-lattice/SKILL.md) (CLI,

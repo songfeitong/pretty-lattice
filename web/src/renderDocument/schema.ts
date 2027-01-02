@@ -138,6 +138,17 @@ const meshPaint = {
 const MAX_TRIANGLES = 500_000;
 const MAX_BUFFERS = 64;
 const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+function edgePair(value: unknown, path: string): [number, number] {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(Number.isSafeInteger)) {
+    invalid(path, "expected two integer indices");
+  }
+  return value as [number, number];
+}
+
+function edgeKey(a: number, b: number) {
+  return a < b ? `${a},${b}` : `${b},${a}`;
+}
+
 const mesh = object({
   vertices: array(vec3),
   triangles: array(vec3, MAX_TRIANGLES),
@@ -145,6 +156,7 @@ const mesh = object({
   ...meshPaint,
   depthMode: choice("shell"),
   edges: nullable(object(stroke)),
+  edgeIndices: optional(array(edgePair, 3 * MAX_TRIANGLES)),
 });
 
 const meshBuffer = object({
@@ -303,7 +315,7 @@ export function validateRenderDocument(value: unknown): RenderDocument {
   const ab = new Vector3();
   const ac = new Vector3();
   let count = 0;
-  doc.meshes.forEach(({ vertices, triangles, edges, normals, flatShading }, index) => {
+  doc.meshes.forEach(({ vertices, triangles, edges, edgeIndices, normals, flatShading }, index) => {
     if (normals) {
       const path = `/meshes/${index}`;
       if (flatShading) invalid(`${path}/flatShading`, "flat shading conflicts with explicit normals");
@@ -315,6 +327,12 @@ export function validateRenderDocument(value: unknown): RenderDocument {
     if (edges && triangles.length) checkStyle(edges, `/meshes/${index}/edges`);
     count += triangles.length;
     if (count > MAX_TRIANGLES) invalid("/meshes", "total triangle budget exceeded");
+    const edgePath = `/meshes/${index}/edgeIndices`;
+    if (edgeIndices && (!edges || !edgeIndices.length || edgeIndices.length > 3 * triangles.length)) {
+      invalid(edgePath, "expected an edge style and triangle edges");
+    }
+    const pending = edgeIndices && new Set(edgeIndices.map(([a, b]) => edgeKey(a, b)));
+    if (pending && pending.size !== edgeIndices!.length) invalid(edgePath, "duplicate edge");
     triangles.forEach(([a, b, c], i) => {
       if (a === b || b === c || a === c ||
           ![a, b, c].every(v => Number.isInteger(v) && v >= 0 && v < vertices.length)) {
@@ -329,7 +347,13 @@ export function validateRenderDocument(value: unknown): RenderDocument {
       if (normal.x === 0 && normal.y === 0 && normal.z === 0) {
         invalid(`/meshes/${index}/triangles/${i}`, "degenerate triangle");
       }
+      if (pending?.size) {
+        pending.delete(edgeKey(a, b));
+        pending.delete(edgeKey(b, c));
+        pending.delete(edgeKey(c, a));
+      }
     });
+    if (pending?.size) invalid(edgePath, "expected edges of the supplied triangles");
   });
   doc.meshBuffers?.forEach(({ triangleCount }, i) => {
     count += triangleCount;

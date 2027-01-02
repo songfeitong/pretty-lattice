@@ -74,6 +74,44 @@ movie = pl.animate(stretch(), "stretch.mp4", fps=30)
   `padding_px=48` by default. Use `supersampling=1, mesh_quality="low"`
   for quick drafts.
 
+## Animate a coordination polyhedron
+
+For a single frame, `scene.polyhedron(oxygen, opacity=0.25)` builds an outward
+convex shell with flat shading. For small motions with fixed connectivity,
+compute the topology once to keep the same triangles and edges throughout.
+This synthetic example stretches a TiO₆ octahedron along its vertical axis.
+
+```python
+import numpy as np
+import pretty_lattice as pl
+
+reference = 2 * np.vstack((np.eye(3), -np.eye(3)))
+hull = pl.geometry.convex_hull(reference)
+
+def distort():
+    for phase in np.linspace(0, 2 * np.pi, 60, endpoint=False):
+        oxygen = reference * [1, 1, 1 + 0.1 * np.sin(phase)]
+        scene = pl.Scene.from_arrays(np.vstack(([0, 0, 0], oxygen)), ["Ti"] + ["O"] * 6)
+        scene.polyhedron(oxygen, topology=hull, color="#598AC0", opacity=0.25,
+                         edges={"color": "#31506B", "width_px": 2})
+        yield scene
+
+pl.animate(distort(), "octahedron.mp4", size=(960, 540), fps=30,
+           camera=pl.Camera.cartesian((1, 1.35, 0.95), up=(0, 0, 1)))
+```
+
+Supply Cartesian positions in Å. Keep the same vertex order and choose
+[periodic images](../skills/pretty-lattice/references/python-scene.md#coordination-polyhedra)
+around the center before building each cage. If neighbors or connectivity
+change, omit `topology=` and rebuild from the current neighbors. Check a run
+of consecutive frames for sudden changes in lighting or edges.
+
+For two cages with a shared face, the [lithium migration example](../examples/animation/lithium.py)
+uses `hull.triangles_for(vertices)` and `hull.edges` to draw only the outer
+shells, then adds the common triangle once. Passing raw SciPy
+`ConvexHull.simplices` to a smooth lit mesh can make adjacent normals cancel
+and cause flicker.
+
 ## Move the camera
 
 Keep the target near the center of the object. A positive orbit angle rotates

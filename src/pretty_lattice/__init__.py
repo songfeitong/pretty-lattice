@@ -3,8 +3,8 @@
 Scene holds atoms, bonds, geometry and labels. Camera sets the view, Frame
 controls output size and scale, and Session reuses a browser across renders.
 Volume supplies scalar fields for isosurfaces and slices. animate() renders
-structures or scenes to MP4. The geometry module provides periodic image,
-path and local frame helpers.
+structures or scenes to MP4. The geometry module provides convex hulls,
+periodic images, paths and local frames.
 
     import pretty_lattice as pl
 

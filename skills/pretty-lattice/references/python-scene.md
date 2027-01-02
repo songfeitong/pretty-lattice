@@ -70,6 +70,35 @@ result = scene.render("edges.pdf", size=(1000, 500))
 - `arrows.between` defaults to `clearance="atoms"` (trims to visible atom surfaces; pass `clearance=0` for full segments); `scene.arrows(starts, ends, ...)` draws standalone Cartesian arrows. `cylinders.between` defaults to `clearance=0`.
 - `pl.geometry` provides periodic image, path, and local-frame helpers; `pl.palettes` exposes color schemes.
 
+## Coordination Polyhedra
+
+If `pl.Scene.polyhedron` is missing (e.g. PyPI 0.3.0), use a current source
+checkout with its matching web bundle. Pass at least four distinct,
+noncoplanar Cartesian positions (Å) to `scene.polyhedron()`.
+Select the neighbors and their periodic images first. For example, three oxygen
+sites and their translated copies surround a Ti at the origin in this ideal cell.
+
+```python
+import numpy as np
+import pretty_lattice as pl
+
+oxygen = pl.geometry.image_positions(
+    positions=2 * np.eye(3), cell=4 * np.eye(3),
+    indices=[0, 1, 2, 0, 1, 2],
+    images=[[0, 0, 0]] * 3 + [[-1, 0, 0], [0, -1, 0], [0, 0, -1]],
+)
+scene = pl.Scene.from_arrays(np.vstack(([0, 0, 0], oxygen)), ["Ti"] + ["O"] * 6)
+scene.polyhedron(oxygen, color="#598AC0", opacity=0.25,
+                 edges={"color": "#31506B", "width_px": 2}, legend="TiO₆")
+scene.camera = pl.Camera.cartesian((1, 1.35, 0.95))
+scene.render("octahedron.png")
+```
+
+- The convex shell has outward triangles and flat shading by default. Omit `edges` for a surface alone. Use `scene.polygon()` for a single planar convex face in boundary order.
+- For [small distortions](animation.md#key-operational-invariants), compute `hull = pl.geometry.convex_hull(oxygen)` once. Pass `topology=hull` to keep the same triangles and edge pairs as positions change. Preserve vertex identity and order. Rebuild when coordination changes.
+- For custom geometry, `hull.triangles`, polygon loops in `hull.faces` and boundary pairs in `hull.edges` index the original vertex order. `hull.triangles_for(vertices)` checks a new configuration before reusing the indices. To highlight a shared face, remove its triangles and perimeter edges from **both** cages, draw each remaining shell with `scene.mesh(vertices, triangles, flat_shading=True, edges=style, edge_indices=pairs)`, then draw the face and its outline once with `scene.polygon()`.
+- For a smooth lit `scene.mesh()` with automatic normals, inconsistent triangle winding can cancel vertex normals and cause flicker. Watch for a Python `UserWarning` when adding the mesh. The SDK preserves your triangles. Orient adjacent triangles so they traverse each shared edge in opposite directions. Avoid passing SciPy `ConvexHull.simplices` directly.
+
 ## Disordered Sites & Custom Fonts
 
 ```python
@@ -92,5 +121,5 @@ scene.render("mixed-sites.pdf")
 - **Scale across panels**: Use `pl.Frame.fixed(width_px, height_px, pixels_per_angstrom=...)` for identical physical scale across panels.
 - **Cameras**: `Camera.crystal(view=..., plane=..., up=..., roll_degrees=0)` accepts integer or float vectors (pass `up=(0, 0, 1)` to keep `c` upright on off-axis views). `Camera.from_matrix(R)` expects a world-to-camera rotation with rows `[right, up, outward]` (`outward` points toward the viewer); pass `convention="camera_to_world"` if axes are columns.
 - **2D projection**: `result.project(xyz)` returns Matplotlib pixel centers matching `imshow(..., origin="upper")` (`(0, 0)` at first pixel center). Pass `convention="canvas"` (+0.5 on both axes) for HTML Canvas coordinates.
-- **Colors & materials**: Accepts `#RRGGBB` or RGB(A) arrays in `0..1` (alpha multiplies `opacity`). Background accepts `"white"`, `"black"`, `"transparent"`, or `#RRGGBB`. Per-object `material` overrides work on `atoms.set()`, `bonds.set()`, `spheres()`, `cylinders()`, `arrows()`, `mesh()`, `polygon()`, and `isosurface()`; `shading="unlit"` takes precedence over material lighting.
+- **Colors & materials**: Accepts `#RRGGBB` or RGB(A) arrays in `0..1` (alpha multiplies `opacity`). Background accepts `"white"`, `"black"`, `"transparent"`, or `#RRGGBB`. Per-object `material` overrides work on `atoms.set()`, `bonds.set()`, `spheres()`, `cylinders()`, `arrows()`, `mesh()`, `polygon()`, `polyhedron()`, and `isosurface()`. `shading="unlit"` takes precedence over material lighting.
 - **PDF & headless GPU**: PDF labels are native vector text over raster geometry (check `missing-glyph` warnings). On headless Linux, `backend="auto"` tries ANGLE EGL and caches a SwiftShader fallback for the session (`webgl2-gpu-fallback-to-software`); pass `backend="gpu"` to forbid fallback.

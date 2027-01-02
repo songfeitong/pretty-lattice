@@ -59,6 +59,7 @@ pl.animate(scan(), "scan.mp4", fps=24)
 
 ## Key Operational Invariants
 
+- **Moving coordination cages** — Compute `hull = pl.geometry.convex_hull(oxygen_0)` once for a small distortion, then call `scene.polyhedron(oxygen_i, topology=hull, opacity=0.25)` in each fresh scene. Keep atom IDs, vertex order and periodic images consistent. If neighbors or connectivity change, recompute the cage from current coordinates without `topology=`. Preview consecutive frames to catch flicker. See [coordination polyhedra](python-scene.md#coordination-polyhedra) for shared faces and mesh warnings.
 - **Input iterables**: Passing `iread("md.traj")` directly keeps raw coordinates and the first view with no inferred bonds; yield `Scene` instances whenever geometry, styling, or labels change. Generators are consumed once per call.
 - **Shared fit vs streaming**: Using `size=` scans the entire sequence to compute a shared orthographic fit and stages selected documents temporarily. For long streams or large changing meshes, pass `frame=pl.Frame.fixed(w, h, pixels_per_angstrom=...)` with an explicit `camera.target` to stream without staging.
 - **Orbiting a static scene**: Yield copies with `scene.camera = pl.Camera.orbit(start, 360 * i / n)` for `i in range(n)`, with `start.target` centered on the structure.

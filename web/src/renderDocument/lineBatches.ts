@@ -55,7 +55,12 @@ export function* lineSegments(prepared: PreparedRenderDocument): Generator<Segme
       buckets = new Map();
       seenByStyle.set(styleKey, buckets);
     }
-    const p = extractPolyhedronEdgePositions(meshPositions(mesh, origin), mesh.triangles.flat());
+    // A fixed cage can flex without gaining a diagonal across a polygonal face.
+    const p = mesh.edgeIndices
+      ? mesh.edgeIndices.flatMap(([a, b]) => [
+          ...localPoint(mesh.vertices[a]!, origin), ...localPoint(mesh.vertices[b]!, origin),
+        ])
+      : extractPolyhedronEdgePositions(meshPositions(mesh, origin), mesh.triangles.flat());
     for (let i = 0; i < p.length; i += 6) {
       const start: Vec3 = [p[i]!, p[i + 1]!, p[i + 2]!];
       const end: Vec3 = [p[i + 3]!, p[i + 4]!, p[i + 5]!];

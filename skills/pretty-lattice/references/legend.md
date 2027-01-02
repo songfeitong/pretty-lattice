@@ -45,7 +45,7 @@ leg.add_line("Diffusion path", color="#4f8cc9", dash=(2, 1))
 result = scene.render("semantic.pdf", background="white", legend=leg)
 ```
 
-Supported primitive tags: `atoms.set(legend=str|False)`, `bonds.set(legend=str)`, `spheres/cylinders/arrows/lines/polygon/mesh(..., legend=str)`, and `isosurface(..., legend=str | tuple[str, str])`.
+Supported primitive tags: `atoms.set(legend=str|False)`, `bonds.set(legend=str)`, `spheres/cylinders/arrows/lines/polygon/polyhedron/mesh(..., legend=str)`, and `isosurface(..., legend=str | tuple[str, str])`.
 Editable helpers on `Legend`: `.rename()`, `.remove()`, `.reorder()`, `.copy()`, `.add_sphere()`, `.add_face()`, `.add_isosurface()`, `.add_line()`, `.add_arrow()`.
 
 ## 3. Standalone Legend & Single Transparent Swatches (for Matplotlib / Pillow)

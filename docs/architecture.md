@@ -15,6 +15,14 @@ Pretty Lattice renders publication figures from crystal structures and Cartesian
 - For **crystal figures** (`kind: "crystal"`), Python reads a structure file and builds a `SceneSpec` with cell, symmetry, periodic images, bonds and coordination polyhedra. The web model resolves a sparse `FigureSpec v1` against that scene. The GUI and `prl render` use the crystallographic camera and `prepareFigureExport()` for PNG, JPEG, PDF and ZIP output, including optional legends and axes.
 - For **Cartesian scenes** (`kind: "document"`), the Python SDK compiles `Scene`, `Camera` and `Frame` into a `RenderDocument v1` with optional in-memory font and binary buffer assets. The web renderer in `renderDocument/` validates the document, projects primitives at double precision, renders geometry and labels to PNG or PDF, and returns projection metadata for `RenderResult.project()`. Optional `RenderDocument.legend` composites a discrete legend around the frame while updating `ProjectionMetadata`. Standalone `LegendDocument` jobs (`kind: "legend"`) render transparent legend bars or individual swatch icons via the shared subtle-3D Canvas swatch engine (`legendSwatch.ts`) also used by `prl render --legend` (while the interactive GUI legend mirrors the same restrained radial visual grammar in CSS). This path bypasses the crystal spec resolver.
 
+The crystal pipeline and `Scene.polyhedron` share the outward hull construction
+in `structures/polyhedra.py`. The SDK retains polygon loops as well as triangles.
+For a fixed topology, optional inline mesh `edgeIndices` preserve the original
+boundary even when a face bends. Python and the browser validate these pairs
+against the triangle edges. Other meshes retain automatic crease detection.
+General meshes can represent open surfaces, so diagnostics warn about unstable
+smooth normals without changing the supplied winding.
+
 [Scientific animations](animation.md) reuse the Cartesian path and one local
 `Session`. A fixed frame streams directly. With fit sizing, Python unions
 projected bounds across the sequence, including indexed mesh vertices and

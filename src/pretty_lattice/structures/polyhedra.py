@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from pymatgen.core import Structure
 from scipy.spatial import ConvexHull, QhullError
@@ -149,9 +150,20 @@ def _is_crystal_toolkit_polyhedron_center(
     return True
 
 
+@dataclass(frozen=True)
+class _HullMesh:
+    triangles: list[list[int]]
+    faces: list[list[int]]
+
+
 def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[int]]:
+    mesh = _hull_from_positions(positions)
+    return mesh.triangles if mesh else []
+
+
+def _hull_from_positions(positions: list[list[float]]) -> _HullMesh | None:
     if len(positions) < 4:
-        return []
+        return None
 
     # Center coordinates locally so hull triangulation and plane tolerances are
     # translation-invariant across periodic images.
@@ -161,7 +173,7 @@ def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[
     try:
         hull = ConvexHull(centered_positions)
     except (QhullError, ValueError):
-        return []
+        return None
 
     raw_hull_triangles = _outward_hull_triangles(
         centered_positions,
@@ -176,15 +188,15 @@ def _polyhedron_faces_from_positions(positions: list[list[float]]) -> list[list[
         drop_degenerate=True,
     )
     if not raw_hull_triangles:
-        return []
+        return None
 
     if filtered_hull_triangles:
-        merged_faces = _merge_coplanar_hull_faces(centered_positions, filtered_hull_triangles)
-        if _is_closed_oriented_manifold(merged_faces):
-            return merged_faces
+        merged = _merge_coplanar_hull_faces(centered_positions, filtered_hull_triangles)
+        if merged and _is_closed_oriented_manifold(merged.triangles):
+            return merged
     if _is_closed_oriented_manifold(raw_hull_triangles):
-        return raw_hull_triangles
-    return []
+        return _HullMesh(raw_hull_triangles, raw_hull_triangles)
+    return None
 
 
 def _outward_hull_triangles(
@@ -222,7 +234,7 @@ def _outward_hull_triangles(
 def _merge_coplanar_hull_faces(
     centered_positions: list[list[float]],
     hull_triangles: list[list[int]],
-) -> list[list[int]]:
+) -> _HullMesh | None:
     origin = [0.0, 0.0, 0.0]
     normals: list[list[float]] = []
     offsets: list[float] = []
@@ -233,7 +245,7 @@ def _merge_coplanar_hull_faces(
         face_positions = [centered_positions[index] for index in triangle]
         plane = _outward_facet_plane(face_positions, hull_centroid=origin)
         if plane is None:
-            return []
+            return None
         normal, offset = plane
         normals.append(normal)
         offsets.append(offset)
@@ -256,6 +268,7 @@ def _merge_coplanar_hull_faces(
     )
 
     visited: set[int] = set()
+    triangles: list[list[int]] = []
     faces: list[list[int]] = []
 
     for seed_index in seed_order:
@@ -294,6 +307,7 @@ def _merge_coplanar_hull_faces(
                     queue.append(neighbor)
 
         if len(component) == 1:
+            triangles.append(hull_triangles[seed_index])
             faces.append(hull_triangles[seed_index])
             continue
 
@@ -302,7 +316,7 @@ def _merge_coplanar_hull_faces(
             triangles=[hull_triangles[idx] for idx in component],
         )
         if boundary_cycle is None:
-            return []
+            return None
 
         triangulated = _triangulate_coplanar_cycle(
             centered_positions=centered_positions,
@@ -310,10 +324,11 @@ def _merge_coplanar_hull_faces(
             normal=seed_normal,
         )
         if triangulated is None:
-            return []
-        faces.extend(triangulated)
+            return None
+        triangles.extend(triangulated)
+        faces.append(boundary_cycle)
 
-    return faces
+    return _HullMesh(triangles, faces)
 
 
 def _facets_are_coplanar(

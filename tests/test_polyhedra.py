@@ -249,7 +249,7 @@ def test_polyhedron_faces_fall_back_to_convex_hull_when_merge_is_not_manifold(
     monkeypatch.setattr(
         polyhedra_module,
         "_merge_coplanar_hull_faces",
-        lambda _positions, _triangles: [[0, 1, 2]],
+        lambda _positions, _triangles: polyhedra_module._HullMesh([[0, 1, 2]], [[0, 1, 2]]),
     )
 
     faces = polyhedra_module._polyhedron_faces_from_positions(cube_positions)
